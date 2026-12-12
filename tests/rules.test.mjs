@@ -69,8 +69,10 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     await putNew(recovered.collections.fleetaccounts[0].fields);
     const after = await snap(await read());
     t2('fleet snapshot: emulator authenticated restore preserves exact typed fields', verifyRestoredContent(before, after));
-    const absent = await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/snapshot-restore-fixture').get());
-    t2('fleet snapshot: restoration never writes a public fleet document', !absent.exists);
+    await env.withSecurityRulesDisabled(async c => {
+      const absent = await c.firestore().doc('fleets/snapshot-restore-fixture').get();
+      t2('fleet snapshot: restoration never writes a public fleet document', !absent.exists);
+    });
   } catch {
     t2('fleet snapshot: emulator restoration integration failed', false);
   } finally {
