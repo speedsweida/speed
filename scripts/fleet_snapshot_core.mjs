@@ -150,7 +150,7 @@ function planFleetWrites(before) {
   const accounts = new Map(before.collections.fleetaccounts.map(d => [d.name, d]));
   const targets = new Map(expected.collections.fleetaccounts.map(d => [d.name, d]));
   const version = d => {
-    if (typeof d.updateTime !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z$/.test(d.updateTime))
+    if (typeof d.updateTime !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(d.updateTime))
       throw new Error('missing document version');
     return {updateTime:d.updateTime};
   };
@@ -189,11 +189,13 @@ function planSelfTest() {
   let bad=clone();delete bad.collections.fleets[0].updateTime;rejects(()=>planFleetWrites(bad));
   bad=clone();delete bad.collections.fleetaccounts[0].updateTime;rejects(()=>planFleetWrites(bad));
   bad=clone();bad.collections.fleetaccounts[0].fields.share={integerValue:'9'};rejects(()=>planFleetWrites(bad));
+  bad=clone();bad.collections.fleets[0].updateTime='not-a-timestamp';rejects(()=>planFleetWrites(bad));
+  bad=clone();bad.collections.fleets[0].updateTime='2026-12-12T12:00:00Z';assert(planFleetWrites(bad)[0].writes[1].currentDocument.updateTime===bad.collections.fleets[0].updateTime);
   return checks;
 }
 
 async function selfTest() {
-  if (planSelfTest() !== 10) throw new Error('fleet write plan checks failed');
+  if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
   // Return the original count of typed-snapshot assertions for the current CI caller.
