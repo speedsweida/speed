@@ -141,7 +141,59 @@ function splitSelfTest() {
   return checks;
 }
 
+// Prepare Firestore REST Write arrays only, never send them. Each fleet is one
+// atomic commit with optimistic version checks. The adapter must use a pinned
+// read snapshot, freeze financial writers, and re-read on any failed precondition.
+// No marker write, no credentials and no production entry point.
+function planFleetWrites(before) {
+  const expected = expectedFleetSplit(before);
+  const accounts = new Map(before.collections.fleetaccounts.map(d => [d.name, d]));
+  const targets = new Map(expected.collections.fleetaccounts.map(d => [d.name, d]));
+  const version = d => {
+    if (typeof d.updateTime !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?Z$/.test(d.updateTime))
+      throw new Error('missing document version');
+    return {updateTime:d.updateTime};
+  };
+  return before.collections.fleets.flatMap(fleet => {
+    const mask = fleetFinancialKeys.filter(k=>Object.hasOwn(fleet.fields || {},k));
+    if (!mask.length) return [];
+    const name=before.root+'/fleetaccounts/'+fleet.name.slice(fleet.name.lastIndexOf('/')+1);
+    const old=accounts.get(name), target=targets.get(name);
+    // An existing identical account is verified, not rewritten. If either
+    // document changed since the snapshot the entire commit must fail.
+    const writes=[old ? {verify:name,currentDocument:version(old)} :
+      {update:{name,fields:target.fields},currentDocument:{exists:false}},
+      {update:{name:fleet.name,fields:{}},updateMask:{fieldPaths:mask},currentDocument:version(fleet)}];
+    return [{fleet:fleet.name,writes}];
+  });
+}
+function planSelfTest() {
+  const root='projects/fixture/databases/(default)/documents', at='2026-12-12T12:00:00.123456Z';
+  const d=(c,id,fields)=>({name:root+'/'+c+'/'+id,fields,updateTime:at});
+  const val={integerValue:'0'}, exp={arrayValue:{values:[]}};
+  const before={version:1,root,scope:['fleets','fleetaccounts'],collections:{
+    fleets:[d('fleets','a',{share:val,exp,status:{stringValue:'approved'}}),d('fleets','b',{share:val}),d('fleets','c',{status:{stringValue:'approved'}})],
+    fleetaccounts:[d('fleetaccounts','b',{share:val})]
+  }};
+  let checks=0; const assert=ok=>{if(!ok)throw new Error('fleet write plan fixture failed');checks++};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
+  const original=canonical(before), plans=planFleetWrites(before);
+  assert(plans.length===2 && canonical(before)===original);
+  assert(plans.every(p=>p.writes.length===2));
+  assert(canonical(plans[0].writes[0])===canonical({update:{name:root+'/fleetaccounts/a',fields:{share:val,exp}},currentDocument:{exists:false}}));
+  assert(canonical(plans[0].writes[1])===canonical({update:{name:root+'/fleets/a',fields:{}},updateMask:{fieldPaths:['exp','share']},currentDocument:{updateTime:at}}));
+  assert(canonical(plans[1].writes[0])===canonical({verify:root+'/fleetaccounts/b',currentDocument:{updateTime:at}}));
+  assert(plans[1].writes[1].currentDocument.updateTime===at);
+  assert(planFleetWrites(expectedFleetSplit(before)).length===0);
+  const clone=()=>JSON.parse(original);
+  let bad=clone();delete bad.collections.fleets[0].updateTime;rejects(()=>planFleetWrites(bad));
+  bad=clone();delete bad.collections.fleetaccounts[0].updateTime;rejects(()=>planFleetWrites(bad));
+  bad=clone();bad.collections.fleetaccounts[0].fields.share={integerValue:'9'};rejects(()=>planFleetWrites(bad));
+  return checks;
+}
+
 async function selfTest() {
+  if (planSelfTest() !== 10) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
   // Return the original count of typed-snapshot assertions for the current CI caller.
@@ -177,4 +229,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, selfTest};
+export {captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
