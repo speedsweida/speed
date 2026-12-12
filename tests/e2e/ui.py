@@ -16,7 +16,8 @@ for i in range(40):
 pros={f'd{i}':{'name':['Karim','Rami','Fadi'][i],'status':'approved','online':i<2,'seen':now,'skills':['taxi','food'],'fleet':'flX','fleetName':'Taxi Wissam','at':'soueida-centre','wk':{time.strftime('%Y-%m-%d'):90+i*30}} for i in range(3)}
 seed={'private':{'resX':{'role':'resto','resto':{'fn':'Sami','ln':'A','ph':'0990000003','rn':'Chez Sami','ra':'soueida-centre'}},'flX':{'role':'fleet','fleet':{'fn':'Wissam','co':'Taxi Wissam','ph':'0990'}},'cliX':{'role':'client','client':{'fn':'Lina','ln':'L','ph':'0990000002','vil':'soueida-centre'}}},
  'restos':{'resX':{'name':'Chez Sami','phone':'0990000003','owner':'Sami A','status':'approved','open':True,'at':'soueida-centre','cui':'grill','menu':[{'id':'m1','n':'Shawarma','p':2,'av':True,'cat':'Grillades','stock':12},{'id':'m2','n':'Pepsi','p':1,'av':True,'cat':'Boissons'},{'id':'m3','n':'Menu Shawarma','p':4,'av':True,'cat':'Menus','combo':['Shawarma','Frites','Pepsi']}]}},
- 'fleets':{'flX':{'name':'Taxi Wissam','owner':'Wissam K','phone':'0990','status':'approved','nv':4,'code':'ABC234','vehicles':[{'id':'v1','plate':'123456','model':'Kia Rio','type':0,'ins':'2027-01-02'},{'id':'v2','plate':'654321','model':'Hyundai','type':0}],'share':20}},
+ 'fleets':{'flX':{'name':'Taxi Wissam','owner':'Wissam K','phone':'0990','status':'approved','nv':4,'code':'ABC234','vehicles':[{'id':'v1','plate':'123456','model':'Kia Rio','type':0,'ins':'2027-01-02'},{'id':'v2','plate':'654321','model':'Hyundai','type':0}]}},
+ 'fleetaccounts':{'flX':{'share':20}},
  'pros':pros,'orders':O,'wallets':{'resX':{'bal':42.5}}}
 W=int(sys.argv[1]) if len(sys.argv)>1 else 1280; H=int(sys.argv[2]) if len(sys.argv)>2 else 860
 LANGS=sys.argv[3].split(',') if len(sys.argv)>3 else ['fr']

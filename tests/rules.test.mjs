@@ -1,11 +1,85 @@
 // Tests des règles Firestore (portefeuille, verrouillage des infos) : lancés sur GitHub Actions avec l'émulateur
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent } from '../scripts/fleet_snapshot_core.mjs';
+import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
 async function t(name, p, ok) { try { await (ok ? assertSucceeds(p) : assertFails(p)); pass++; console.log('✓', name); } catch (e) { fail++; console.log('✗', name, '\n   ', e.message.split('\n')[0]); } }
+// Offline typed snapshot fixture checks; no production access.
+try { t2('fleet snapshot: all 15 offline fixture assertions pass', (await snapshotSelfTest()) === 15); }
+catch { t2('fleet snapshot: offline fixture checks failed', false); }
+
+// Restoration integration fixture. All requests are hard-coded to the same local
+// emulator project as initializeTestEnvironment above. No production adapter,
+// credentials, persistent files or network destination other than loopback.
+{
+  const root = 'projects/speed-test/databases/(default)/documents';
+  const base = 'http://127.0.0.1:8080/v1/' + root;
+  const relative = 'fleetaccounts/snapshot-restore-fixture';
+  const name = root + '/' + relative;
+  const fixture = {
+    share: {integerValue: '0'},
+    hmax: {nullValue: null},
+    shares: {mapValue: {fields: {example: {doubleValue: 1.25}}}},
+    exp: {arrayValue: {values: [{stringValue: 'اختبار'}, {integerValue: '9223372036854775807'}]}},
+    contracts: {mapValue: {fields: {
+      signed: {timestampValue: '2026-01-02T03:04:05.123456Z'},
+      evidence: {bytesValue: 'AAEC/w=='},
+      point: {geoPointValue: {latitude: 1, longitude: 2}},
+      ref: {referenceValue: root + '/pros/fixture-only'}
+    }}}
+  };
+  const key = randomBytes(32);
+  let plain, decrypted, created = false;
+  const rest = async (suffix, body, method = 'POST') => {
+    const response = await fetch(base + suffix, {
+      method, headers: {Authorization: 'Bearer owner', 'Content-Type': 'application/json'},
+      ...(body === undefined ? {} : {body: JSON.stringify(body)})
+    });
+    if (!response.ok) throw new Error('emulator HTTP ' + response.status);
+    return response.json();
+  };
+  const read = async () => {
+    const result = await rest(':batchGet', {documents: [name]});
+    const entry = Array.isArray(result) && result.find(x => x.found && x.found.name === name);
+    if (!entry || !entry.readTime) throw new Error('fixture document absent');
+    return entry;
+  };
+  const snap = entry => captureSnapshot({root, scope: ['fleetaccounts'], readTime: entry.readTime,
+    // This is a one-document fixture adapter, not a collection-wide backup.
+    readPage: async () => ({documents: [entry.found]})
+  });
+  const putNew = fields => rest(':commit', {writes: [{update: {name, fields}, currentDocument: {exists: false}}]});
+  try {
+    await putNew(fixture);
+    created = true;
+    const before = await snap(await read());
+    plain = Buffer.from(JSON.stringify(before));
+    const envelope = sealSnapshot(plain, key, 'speed-test/emulator-restore-fixture');
+    decrypted = openSnapshot(envelope, key, 'speed-test/emulator-restore-fixture');
+    const recovered = JSON.parse(decrypted.toString('utf8'));
+    let conflict = false;
+    try { await putNew(recovered.collections.fleetaccounts[0].fields); } catch { conflict = true; }
+    t2('fleet snapshot: restore refuses an existing destination', conflict && verifyRestoredContent(before, await snap(await read())));
+    await rest('/' + relative, undefined, 'DELETE');
+    await putNew(recovered.collections.fleetaccounts[0].fields);
+    const after = await snap(await read());
+    t2('fleet snapshot: emulator authenticated restore preserves exact typed fields', verifyRestoredContent(before, after));
+    await env.withSecurityRulesDisabled(async c => {
+      const absent = await c.firestore().doc('fleets/snapshot-restore-fixture').get();
+      t2('fleet snapshot: restoration never writes a public fleet document', !absent.exists);
+    });
+  } catch {
+    t2('fleet snapshot: emulator restoration integration failed', false);
+  } finally {
+    key.fill(0); plain?.fill(0); decrypted?.fill(0);
+    if (created) await env.withSecurityRulesDisabled(c => c.firestore().doc(relative).delete());
+  }
+}
 await env.withSecurityRulesDisabled(async c => {
   const d = c.firestore();
   await d.doc('admins/boss').set({ role: 'owner', active: true });
@@ -413,6 +487,136 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('owner reads the activity log', fo.collection('fleetlog').where('fleet', '==', 'fo').get(), true);
   await t('employee cannot read the activity log', fs.collection('fleetlog').where('fleet', '==', 'fo').get(), false);
   await t('outsider cannot write in the fleet log', fx.doc('fleetlog/000000000000003_abcd').set({ fleet: 'fo', by: 'fx', a: 'x', d: '', at: Date.now() }), false);
+}
+
+// --- confidentialité du document financier Fleet : données entièrement fictives ---
+{
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/fp-owner').set({ name: 'F Privacy', status: 'approved', vehicles: [], exp: [{ amt: 42 }], share: 0, shares: {}, hmax: 8, contracts: { d: { t: 'sal', v: 900 } } });
+    await db.doc('fleets/fp-other').set({ name: 'Other', status: 'approved', vehicles: [] });
+    for (const [u, fleet, perms] of [['fp-dr', 'fp-owner', ['drivers']], ['fp-map', 'fp-owner', ['map']], ['fp-veh', 'fp-owner', ['vehicles']], ['fp-acc', 'fp-owner', ['accounts']], ['fp-out', 'fp-other', ['accounts']]]) {
+      await db.doc('fstaff/' + u).set({ fleet, perms });
+    }
+    await db.doc('admins/fp-admin-dr').set({ role: 'staff', active: true, perms: { drivers: true } });
+    await db.doc('admins/fp-auditor').set({ role: 'staff', active: true, perms: { audit: true } });
+    await db.doc('admins/fp-fin-only').set({ role: 'staff', active: true, perms: { finance: true } });
+  });
+  const owner = as('fp-owner'), acc = as('fp-acc'), dr = as('fp-dr'), map = as('fp-map'), veh = as('fp-veh'), out = as('fp-out'), adm = as('fp-admin-dr');
+  const publicDoc = d => d.doc('fleets/fp-owner'), privateDoc = d => d.doc('fleetaccounts/fp-owner');
+  for (const d of [dr, map, veh, out, adm]) await t('fleet privacy: legacy financial document denied', publicDoc(d).get(), false);
+  await t('fleet privacy: owner can read legacy', publicDoc(owner).get(), true);
+  await t('fleet privacy: accounts can read legacy', publicDoc(acc).get(), true);
+  await t('fleet privacy: old client cannot change legacy share', publicDoc(owner).update({ share: 20 }), false);
+  await t('fleet privacy: cannot create split finance while legacy remains', privateDoc(acc).set({ share: 20 }), false);
+  await t('fleet privacy: drivers admin cannot list before migration', adm.collection('fleets').get(), false);
+  await t('fleet privacy: no client can mark migration complete', owner.doc('fleetPrivacy/state').set({ complete: true }), false);
+  // Prototype de migration : uniquement dans l'émulateur explicitement initialisé en début de fichier.
+  // Aucun export, aucune connexion à la production, aucun changement de soldes.
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore(), keys = ['exp', 'share', 'shares', 'hmax', 'contracts'];
+    const split = (id, interrupt = false) => db.runTransaction(async tx => {
+      const pub = db.doc('fleets/' + id), priv = db.doc('fleetaccounts/' + id);
+      const a = await tx.get(pub), b = await tx.get(priv);
+      if (!a.exists) { if (b.exists) throw new Error('orphan private document'); return 'missing'; }
+      const original = a.data(), privatePart = {}, operational = { ...original };
+      for (const k of keys) if (Object.prototype.hasOwnProperty.call(original, k)) {
+        privatePart[k] = original[k]; delete operational[k];
+      }
+      if (!Object.keys(privatePart).length) return 'clean';
+      if (b.exists && !isDeepStrictEqual(b.data(), privatePart)) throw new Error('conflicting private document');
+      // Both versions were read in the transaction; concurrent edits cause retry, never a partial move.
+      tx.set(priv, privatePart); tx.set(pub, operational);
+      if (interrupt) throw new Error('simulated interruption');
+      return 'moved';
+    });
+    const before = (await publicDoc(db).get()).data();
+    const expected = Object.fromEntries(keys.map(k => [k, before[k]]));
+    t2('fleet migration: atomic move', await split('fp-owner') === 'moved');
+    const after = (await publicDoc(db).get()).data(), financial = (await privateDoc(db).get()).data();
+    t2('fleet migration: exact financial values preserved', isDeepStrictEqual(financial, expected));
+    t2('fleet migration: no finance in public; other fields identical', !keys.some(k => k in after) && isDeepStrictEqual({ ...after, ...financial }, before));
+    t2('fleet migration: idempotent second run', await split('fp-owner') === 'clean');
+    t2('fleet migration: no private data for clean empty fleet', await split('fp-other') === 'clean' && !(await db.doc('fleetaccounts/fp-other').get()).exists);
+    t2('fleet migration: missing fleet safely skipped', await split('fp-absent') === 'missing');
+    // Une destination orpheline n'est jamais effacée ni déclarée migrée.
+    await db.doc('fleetaccounts/fp-orphan').set({ share: 0, contracts: {} });
+    let orphanRejected = false;
+    try { await split('fp-orphan'); } catch (e) { orphanRejected = e.message === 'orphan private document'; }
+    t2('fleet migration: orphan destination requires operator reconciliation', orphanRejected && !(await db.doc('fleets/fp-orphan').get()).exists && isDeepStrictEqual((await db.doc('fleetaccounts/fp-orphan').get()).data(), { share: 0, contracts: {} }));
+    // Interruption après les deux écritures préparées mais avant commit : aucun déplacement partiel.
+    const interrupted = { status: 'approved', share: 0, hmax: null, exp: [{ amt: 0, note: '' }], contracts: {} };
+    await db.doc('fleets/fp-interrupt').set(interrupted);
+    let interruptionRejected = false;
+    try { await split('fp-interrupt', true); } catch (e) { interruptionRejected = e.message === 'simulated interruption'; }
+    t2('fleet migration: interrupted transaction leaves source intact and no destination', interruptionRejected && isDeepStrictEqual((await db.doc('fleets/fp-interrupt').get()).data(), interrupted) && !(await db.doc('fleetaccounts/fp-interrupt').get()).exists);
+    t2('fleet migration: safe retry after interruption', await split('fp-interrupt') === 'moved' && isDeepStrictEqual((await db.doc('fleets/fp-interrupt').get()).data(), { status: 'approved' }) && isDeepStrictEqual((await db.doc('fleetaccounts/fp-interrupt').get()).data(), { share: 0, hmax: null, exp: interrupted.exp, contracts: {} }));
+    const collision = { status: 'approved', share: 0, exp: [{ amt: 0, note: null }], contracts: { d: { v: 0, t: 'com' } } };
+    await db.doc('fleets/fp-collision').set(collision);
+    await db.doc('fleetaccounts/fp-collision').set({ share: 88 });
+    let refused = false;
+    try { await split('fp-collision'); } catch (e) { refused = e.message === 'conflicting private document'; }
+    t2('fleet migration: conflicting destination stops without changes', refused && isDeepStrictEqual((await db.doc('fleets/fp-collision').get()).data(), collision) && isDeepStrictEqual((await db.doc('fleetaccounts/fp-collision').get()).data(), { share: 88 }));
+    await db.doc('fleetaccounts/fp-collision').set({ share: 0, exp: collision.exp, contracts: collision.contracts });
+    t2('fleet migration: identical pre-existing destination is safe', await split('fp-collision') === 'moved' && isDeepStrictEqual((await db.doc('fleetaccounts/fp-collision').get()).data(), { share: 0, exp: collision.exp, contracts: collision.contracts }));
+    const concurrent = { status: 'approved', shares: { a: 12, b: 0 }, hmax: 0, exp: [] };
+    await db.doc('fleets/fp-race').set(concurrent);
+    const outcomes = await Promise.all([split('fp-race'), split('fp-race')]);
+    t2('fleet migration: concurrent runs do not duplicate or lose values', outcomes.includes('moved') && outcomes.includes('clean') && isDeepStrictEqual((await db.doc('fleetaccounts/fp-race').get()).data(), { shares: concurrent.shares, hmax: 0, exp: [] }) && isDeepStrictEqual((await db.doc('fleets/fp-race').get()).data(), { status: 'approved' }));
+  });
+  for (const d of [dr, map, veh, adm]) await t('fleet privacy: clean operational document allowed', publicDoc(d).get(), true);
+  for (const d of [dr, map, veh, out, adm]) {
+    await t('fleet privacy: private read denied', privateDoc(d).get(), false);
+    await t('fleet privacy: private write denied', privateDoc(d).update({ share: 77 }), false);
+  }
+  await t('fleet privacy: other fleet public read denied', publicDoc(out).get(), false);
+  await t('fleet privacy: owner reads split finance', privateDoc(owner).get(), true);
+  await t('fleet privacy: accounts reads split finance', privateDoc(acc).get(), true);
+  await t('fleet privacy: accounts updates split finance', privateDoc(acc).update({ share: 12 }), true);
+  await t('fleet privacy: owner updates split finance', privateDoc(owner).update({ hmax: 9 }), true);
+  await t('fleet privacy: cannot put arbitrary fields in finance', privateDoc(acc).update({ name: 'X' }), false);
+  await t('fleet privacy: owner cannot reintroduce finance in public', publicDoc(owner).update({ exp: [] }), false);
+  await t('fleet privacy: accounts cannot reintroduce finance in public', publicDoc(acc).update({ contracts: {} }), false);
+  await t('fleet privacy: vehicles permission still works', publicDoc(veh).update({ vehicles: [{ id: 'v' }] }), true);
+  await t('fleet privacy: owner changes employee permission', owner.doc('fstaff/fp-acc').update({ perms: ['drivers'] }), true);
+  await t('fleet privacy: revoked accounts read denied', privateDoc(acc).get(), false);
+  await t('fleet privacy: revoked accounts write denied', privateDoc(acc).update({ share: 1 }), false);
+  await t('fleet privacy: revoked accounts operational read remains', publicDoc(acc).get(), true);
+  await t('fleet privacy: owner removes employee', owner.doc('fstaff/fp-acc').delete(), true);
+  await t('fleet privacy: removed employee operational read denied', publicDoc(acc).get(), false);
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('fleetPrivacy/state').set({ complete: true }); });
+  await t('fleet privacy: drivers admin list after verified migration', adm.collection('fleets').get(), true);
+  await t('fleet privacy: drivers admin still cannot list finance', adm.collection('fleetaccounts').get(), false);
+  // Collection queries must be tested separately from direct document reads.
+  const auditor = as('fp-auditor'), finOnly = as('fp-fin-only');
+  for (const [label, client] of [['driver', dr], ['map', map], ['vehicles', veh], ['other fleet', out], ['removed employee', acc], ['finance-only admin', finOnly]]) {
+    await t('fleet privacy: ' + label + ' cannot query private collection', client.collection('fleetaccounts').get(), false);
+    await t('fleet privacy: ' + label + ' cannot query a private document by id', client.collection('fleetaccounts').where('__name__', '==', 'fp-owner').get(), false);
+  }
+  await t('fleet privacy: finance-only admin cannot directly read private fleet', privateDoc(finOnly).get(), false);
+  await t('fleet privacy: read-only audit can read a private fleet for backup', privateDoc(auditor).get(), true);
+  await t('fleet privacy: read-only audit can list private fleets for backup', auditor.collection('fleetaccounts').get(), true);
+  await t('fleet privacy: audit cannot alter private fleet balances or shares', privateDoc(auditor).update({ share: 11 }), false);
+  await t('fleet privacy: even owner cannot delete private accounting history', privateDoc(owner).delete(), false);
+  await t('fleet privacy: even audit cannot delete private accounting history', privateDoc(auditor).delete(), false);
+
+  // Journaux : anciens événements non classés privés ; le propriétaire conserve tout l'historique.
+  const event = (by, a, scope) => ({ fleet: 'fp-owner', by, bn: 'Test', a, d: 'synthetic', at: Date.now(), ...(scope ? { scope } : {}) });
+  const ld = (db, id) => db.doc('fleetlog/' + id);
+  await t('fleet log: operational staff can add an operational event', ld(dr, 'fp-ops').set(event('fp-dr', 'veh-set', 'ops')), true);
+  await t('fleet log: operational staff cannot add financial event', ld(dr, 'fp-forged').set(event('fp-dr', 'share', 'finance')), false);
+  await t('fleet log: owner cannot misclassify a financial event', ld(owner, 'fp-forged').set(event('fp-owner', 'contract', 'ops')), false);
+  await t('fleet log: owner can add a financial event', ld(owner, 'fp-fin').set(event('fp-owner', 'contract', 'finance')), true);
+  await t('fleet log: old client can add a private unclassified event', ld(owner, 'fp-old').set(event('fp-owner', 'share')), true);
+  await t('fleet log: drivers admin can read operational event', ld(adm, 'fp-ops').get(), true);
+  await t('fleet log: drivers admin cannot read financial event', ld(adm, 'fp-fin').get(), false);
+  await t('fleet log: drivers admin cannot read unclassified historical event', ld(adm, 'fp-old').get(), false);
+  await t('fleet log: drivers admin may query only operational scope', adm.collection('fleetlog').where('scope','==','ops').get(), true);
+  await t('fleet log: drivers admin unrestricted query denied', adm.collection('fleetlog').get(), false);
+  await t('fleet log: owner retains full history', owner.collection('fleetlog').where('fleet','==','fp-owner').get(), true);
+  await t('fleet log: other fleet cannot read financial event', ld(out, 'fp-fin').get(), false);
+  await t('fleet log: other fleet cannot read operational event', ld(out, 'fp-ops').get(), false);
+  await t('fleet log: immutable classification', ld(owner, 'fp-fin').update({ scope: 'ops' }), false);
 }
 
 // --- villes, tarifs par ville, maintenance ---

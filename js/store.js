@@ -88,6 +88,14 @@ async function firebaseStore() {
     // lecture unique (pas d'écoute) : on paie seulement les documents renvoyés, une fois
     async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     watchDoc(c, id, cb, onErr) { return F.onSnapshot(F.doc(db, c, id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn(c, e.code); if (onErr) onErr(e); }); },
+    // Restricted documents: never present cached or optimistic snapshots as server-authorized.
+    // The consumer clears its local data on unavailable(), including when offline.
+    watchVerifiedDoc(c, id, cb, unavailable) {
+      return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, snap => {
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) { unavailable(); return; }
+        cb(snap.exists() ? { ...snap.data(), id: snap.id } : null);
+      }, () => unavailable());
+    },
     async take(id, patch) {
       return F.runTransaction(db, async tx => {
         const r = F.doc(db, 'orders', id), s = await tx.get(r);
@@ -171,6 +179,8 @@ function demoStore() {
     async signOut() { try { sessionStorage.removeItem('osgo-demo-admin'); } catch (e) {} },
     watch(c, f, cb) { const s = { c, f, cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
+    // Simulation only: the demo store has no Firestore server or security rules.
+    watchVerifiedDoc(c, id, cb, unavailable) { return this.watchDoc(c, id, cb); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },

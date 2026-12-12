@@ -34,12 +34,36 @@ with sync_playwright() as p:
     F.click('[data-ft="7"]'); F.wait_for_timeout(300); F.fill('#fsin','Sami'); F.check('[data-fip="map"]'); F.click('[data-fac="inv"]'); F.wait_for_timeout(600)
     msg=F.inner_text('#fsimsg'); print('msg',msg); code=msg.split(':')[1].split('(')[0].strip()
     F.click('[data-ft="5"]'); F.wait_for_timeout(300); F.select_option('[data-fct="d0"][data-k="t"]','rent'); F.wait_for_timeout(300); F.fill('[data-fct="d0"][data-k="v"]','100'); F.dispatch_event('[data-fct="d0"][data-k="v"]','change'); F.wait_for_timeout(500)
-    d=json.loads(F.evaluate("localStorage.getItem('osgo-demo-db')")); print('contract', d['fleets']['flX'].get('contracts'))
+    d=json.loads(F.evaluate("localStorage.getItem('osgo-demo-db')"))
+    # Browser demo verifies routing and UI only. Firestore authorization is tested separately in the emulator.
+    assert not set(['exp','share','shares','hmax','contracts']).intersection(d['fleets']['flX'])
+    contract=d['fleetaccounts']['flX']['contracts']['d0']
+    assert contract['t']=='rent' and contract['v']>0, contract
+    print('contract stored only in private accounting document')
     S=page('fsX','http://localhost:8766/?app=fleet'); S.fill('#fsjc',code); S.click('[data-fl="fjoin"]'); S.wait_for_timeout(3000)
     print('staff tabs', [e.inner_text() for e in S.query_selector_all('[data-ft]')])
     S.click('[data-ft="1"]'); S.wait_for_timeout(300); S.select_option('[data-fv="d1"]','v2'); S.wait_for_timeout(600)
-    print('rm buttons for staff', len(S.query_selector_all('[data-fl="rm"]')))
-    F.reload(); F.wait_for_timeout(2200); F.click('[data-ft="6"]'); F.wait_for_timeout(800)
+    assert not S.query_selector('[data-fl="rm"]')
+    assert not S.query_selector('[data-ft="5"]')
+    S.click('[data-ft="6"]'); S.wait_for_selector('.ftab thead th')
+    assert len(S.query_selector_all('.ftab thead th'))==7
+    assert S.query_selector('[data-fac="rpdf"]') and S.query_selector('[data-fac="rcsv"]')
+    # Grant and revoke via the owner's existing team controls, not by editing real data.
+    # Keep the owner tab alive: the demo shares localStorage between simulated
+    # identities. Reloading it would clear the employee's cached identity.
+    F.click('[data-ft="7"]')
+    F.wait_for_selector('[data-fsp="fsX"][data-p="accounts"]')
+    F.check('[data-fsp="fsX"][data-p="accounts"]')
+    F.wait_for_function("JSON.parse(localStorage.getItem('osgo-demo-db')).fstaff.fsX.perms.includes('accounts')")
+    S.wait_for_selector('[data-ft="5"]', timeout=15000)
+    S.click('[data-ft="5"]'); S.wait_for_selector('[data-fct="d0"][data-k="v"]', timeout=10000)
+    assert float(S.input_value('[data-fct="d0"][data-k="v"]'))>0
+    F.uncheck('[data-fsp="fsX"][data-p="accounts"]')
+    S.wait_for_selector('[data-ft="5"]', state='detached', timeout=15000)
+    S.click('[data-ft="6"]'); S.wait_for_selector('.ftab thead th')
+    assert len(S.query_selector_all('.ftab thead th'))==7 and not S.query_selector('[data-fct]')
+    F.click('[data-ft="6"]'); F.wait_for_timeout(800)
+    assert len(F.query_selector_all('.ftab thead th'))==12
     print('log', F.inner_text('.alog')[:400].replace('\n',' | ') if F.query_selector('.alog') else None)
     print('perf rows', len(F.query_selector_all('.ftab tbody tr')))
     F.screenshot(path='/tmp/fl-rep.png', full_page=True); print('errs', errs)

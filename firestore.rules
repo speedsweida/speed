@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v24-2026-12-11 — 24e version, publiée le 11/12/2026 (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v25-2026-12-12 — proposition de confidentialité Fleet, non publiée.
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -484,15 +484,45 @@ service cloud.firestore {
       allow delete: if can('drivers');
     }
     // Speed Fleet : le propriétaire crée sa flotte (en attente) ; seule l'équipe « drivers » la valide
+    // Confidentialité : Firestore retourne le document entier, pas une projection par droit.
+    function fleetFinancialKeys() { return ['exp', 'share', 'shares', 'hmax', 'contracts']; }
+    function fleetClean(d) { return !d.keys().hasAny(fleetFinancialKeys()); }
+    function fleetFinanceAdmin() { return canR('drivers') && canR('finance'); }
+    // Verrou de migration : le marqueur est posé UNIQUEMENT par un opérateur Admin SDK
+    // après contrôle exhaustif de toutes les flottes. Aucun client ne peut l'écrire.
+    function fleetPrivacyReady() {
+      return exists(/databases/$(db)/documents/fleetPrivacy/state)
+        && get(/databases/$(db)/documents/fleetPrivacy/state).data.get('complete', false) == true;
+    }
+    match /fleetPrivacy/{id} { allow read, write: if false; }
     match /fleets/{uid} {
-      allow read: if authed() && (uid == me() || canR('drivers') || fsm(uid));
+      // Un document ancien contenant des finances n'est jamais livré à un employé non comptable.
+      allow get: if authed() && (uid == me() || fleetFinanceAdmin() || fstf(uid, 'accounts')
+                    || (fleetClean(resource.data) && (canR('drivers') || fsm(uid))));
+      // Les listes Admin existantes restent utilisables après migration. Pendant la migration,
+      // elles sont limitées aux comptes Speed déjà autorisés pour les finances ET les flottes.
+      allow list: if fleetFinanceAdmin() || (canR('drivers') && fleetPrivacyReady());
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
+                    && fleetClean(request.resource.data)
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
-      allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status)
-                    // employés : véhicules (droit « vehicles ») ; dépenses, parts et contrats (droit « accounts ») ; jamais le nom, le statut ni le code
-                    || (fstf(uid, 'vehicles') && changes(['vehicles']))
-                    || (fstf(uid, 'accounts') && changes(['exp', 'share', 'shares', 'hmax', 'contracts']));
-      allow delete: if can('drivers');
+      // Aucun client, même propriétaire, ne peut ajouter, retirer ni modifier les anciennes données
+      // financières. Leur déplacement doit être atomique et vérifié via un opérateur autorisé.
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys().hasAny(fleetFinancialKeys())
+                    && (can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status)
+                    || (fstf(uid, 'vehicles') && changes(['vehicles'])));
+      // Pas de suppression d'un document ancien avant sa migration.
+      allow delete: if can('drivers') && fleetClean(resource.data);
+    }
+    match /fleetaccounts/{uid} {
+      function fleetExists() { return exists(/databases/$(db)/documents/fleets/$(uid)); }
+      function ownAccounts() { return authed() && fleetExists() && (uid == me() || fstf(uid, 'accounts')); }
+      allow get: if fleetFinanceAdmin() || ownAccounts();
+      allow list: if fleetFinanceAdmin();
+      allow create, update: if ownAccounts()
+                    && fleetClean(get(/databases/$(db)/documents/fleets/$(uid)).data)
+                    && request.resource.data.keys().hasOnly(fleetFinancialKeys());
+      // Préserver les données de comptabilité et les sauvegardes après suppression du compte.
+      allow delete: if false;
     }
     // invitations d'employés de flotte : créées par la flotte validée, à usage unique, 8 jours maximum
     match /fsinv/{code} {
@@ -520,12 +550,19 @@ service cloud.firestore {
       allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
       allow delete: if authed() && (resource.data.fleet == me() || uid == me() || can('drivers'));
     }
-    // journal d'activité de la flotte : ajout seulement (propriétaire ou employé), jamais modifié ni effacé
+    // Journal append-only : chaque événement est un document. Les événements anciens non classés
+    // restent privés jusqu'à vérification ; les anciennes versions peuvent encore ajouter des événements.
+    function fleetLogOps(a) { return a in ['code', 'drv-rm', 'veh-add', 'veh-del', 'veh-set', 'inv', 'inv-del', 'staff-rm', 'staff-perm']; }
+    function fleetLogFinance(a) { return a in ['hmax', 'share', 'exp-add', 'exp-del', 'contract']; }
     match /fleetlog/{id} {
-      allow read: if authed() && (resource.data.fleet == me() || canR('drivers'));
+      allow read: if authed() && (resource.data.fleet == me() || fleetFinanceAdmin()
+                    || (canR('drivers') && resource.data.get('scope', '') == 'ops'));
       allow create: if authed() && request.resource.data.by == me() && (request.resource.data.fleet == me() || fsm(request.resource.data.fleet))
-                    && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at'])
+                    && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at', 'scope'])
                     && request.resource.data.a is string && request.resource.data.a.size() <= 20
+                    && ((fleetLogOps(request.resource.data.a) && request.resource.data.get('scope', '') in ['', 'ops'])
+                         || (fleetLogFinance(request.resource.data.a) && request.resource.data.get('scope', '') in ['', 'finance']
+                             && (request.resource.data.fleet == me() || fstf(request.resource.data.fleet, 'accounts'))))
                     && request.resource.data.get('d', '') is string && request.resource.data.get('d', '').size() <= 200
                     && request.resource.data.at is int && request.resource.data.at > request.time.toMillis() - 120000 && request.resource.data.at < request.time.toMillis() + 120000;
       allow update, delete: if false;
