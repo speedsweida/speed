@@ -45,6 +45,8 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           GH_TOKEN: ${{ github.token }}
           MON_AUTO: ${{ github.event_name == 'schedule' || inputs.source == 'minuteur' }}
+          # lancé depuis une autre branche que main (essai d'une modification) : contrôle seulement, aucune action
+          MON_DRYRUN: ${{ github.ref != 'refs/heads/main' && '1' || '' }}
         run: python scripts/monitor.py
   nuit:
     if: github.event.schedule == '41 2 * * *' || github.event_name == 'workflow_dispatch' && (inputs.mode == 'nuit' || inputs.mode == 'tout')

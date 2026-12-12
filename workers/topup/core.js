@@ -16,7 +16,7 @@ const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const normCode = s => { let c = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length === 15 && c.startsWith('SPD')) c = c.slice(3); return c; };
 export const hashCode = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('speed:' + normCode(s))))].map(b => b.toString(16).padStart(2, '0')).join('');
 export const newCode = () => { const r = crypto.getRandomValues(new Uint32Array(12)), c = [...r].map(x => ALPH[x % ALPH.length]).join(''); return `SPD-${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`; };
-const ORIGINS = /^https:\/\/((www\.|pro\.)?speedsweida\.com|([a-z0-9-]+\.)?speedsweida\.pages\.dev)$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const ORIGINS = /^https:\/\/(([a-z0-9-]+\.)?speedsweida\.com|([a-z0-9-]+\.)?speedsweida\.pages\.dev)$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const RESEND_GAP = 60000, MAX_MAILS = 5;
 
 // ---------- Firestore REST (avec le jeton de l'appelant) ----------

@@ -1,4 +1,11 @@
-# Cloudflare Pages : règles de cache (ignoré par GitHub Pages)
+# Cloudflare Pages : règles de cache et de sécurité (ignoré par GitHub Pages)
+# Sécurité, pour toutes les pages : HTTPS obligatoire pendant 6 mois, pas de devinette du type de fichier,
+# adresse d'origine limitée vers les autres sites, pas d'affichage de Speed dans le cadre d'un autre site.
+/*
+  Strict-Transport-Security: max-age=15552000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: SAMEORIGIN
 # Fichiers versionnés (?v=…) et bibliothèques : gardés longtemps dans le téléphone
 /js/*
   Cache-Control: public, max-age=31536000, immutable

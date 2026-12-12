@@ -61,13 +61,17 @@ jobs:
         id: key
         env:
           PW: ${{ secrets.SPEED_KEYSTORE_PASSWORD }}
+          KS: ${{ secrets.SPEED_KEYSTORE_B64 }}
         run: |
-          if [ -n "$PW" ]; then
-            echo "SPEED_KEYSTORE=$GITHUB_WORKSPACE/app-android/release.keystore" >> $GITHUB_ENV
+          # La clé n'est plus dans le dépôt : elle vient du secret SPEED_KEYSTORE_B64 (même clé qu'avant, donc les mises à jour continuent).
+          if [ -n "$PW" ] && [ -n "$KS" ]; then
+            printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "SPEED_KEYSTORE=$RUNNER_TEMP/release.keystore" >> $GITHUB_ENV
             echo "SPEED_KEYSTORE_PASSWORD=$PW" >> $GITHUB_ENV
             echo "signed=true" >> $GITHUB_OUTPUT
           else
-            echo "::warning::Secret SPEED_KEYSTORE_PASSWORD absent : APK de test signé avec une clé temporaire, pas de publication."
+            [ -z "$KS" ] && echo "::warning::Secret SPEED_KEYSTORE_B64 absent : APK de test signé avec une clé temporaire, pas de publication."
+            [ -z "$PW" ] && echo "::warning::Secret SPEED_KEYSTORE_PASSWORD absent : APK de test signé avec une clé temporaire, pas de publication."
             TMP=$(openssl rand -hex 16)
             keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/tmp.keystore" -alias speed -keyalg RSA -keysize 2048 -validity 30 -storepass "$TMP" -keypass "$TMP" -dname "CN=Speed test"
             echo "SPEED_KEYSTORE=$RUNNER_TEMP/tmp.keystore" >> $GITHUB_ENV
@@ -108,6 +112,17 @@ jobs:
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
           for f in SpeedGo SpeedDriver SpeedStore SpeedFleet SpeedPro; do $BT/apksigner verify --verbose --print-certs out/$f.apk | tee -a out/signature.txt; $BT/aapt2 dump badging out/$f.apk | grep -E "^package|application-label:" ; done
           ls -la out
+          # Garde-fou des mises à jour : une APK publiée doit être signée par le MÊME certificat que la dernière version publiée,
+          # sinon les téléphones refuseraient la mise à jour. En cas de différence, la publication est bloquée.
+          if [ "${{ steps.key.outputs.signed }}" = "true" ]; then
+            if curl -sfL -o "$RUNNER_TEMP/prev.apk" "https://github.com/${{ github.repository }}/releases/latest/download/SpeedGo.apk"; then
+              P=$($BT/apksigner verify --print-certs "$RUNNER_TEMP/prev.apk" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+              N=$($BT/apksigner verify --print-certs out/SpeedGo.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+              echo "certificat publié : $P"; echo "certificat nouveau : $N"
+              if [ -z "$P" ] || [ "$P" != "$N" ]; then echo "::error::Certificat différent de la version publiée : publication bloquée pour ne pas casser les mises à jour."; exit 1; fi
+              echo "même certificat que la version publiée ✔"
+            else echo "::warning::dernière version publiée introuvable : comparaison du certificat impossible"; fi
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

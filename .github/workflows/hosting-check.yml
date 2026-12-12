@@ -1,0 +1,23 @@
+# Contrôle du transfert d'hébergement (lecture seule) : compare GitHub Pages et Cloudflare Pages, démarre chaque appli sur Cloudflare.
+# Aucun secret utilisé, aucune publication, aucune donnée touchée. Lancé à la main (Actions → Run workflow).
+name: "Hébergement : comparer GitHub Pages et Cloudflare"
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q playwright==1.63.0 dnspython && python -m playwright install --with-deps chromium > /dev/null
+      - name: Contrôle complet après migration (domaines, TLS, DNSSEC, e-mail, services, APK)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: python3 scripts/migration_check.py
+      - name: Comparer GitHub Pages et Cloudflare, démarrer chaque appli
+        if: always()
+        run: python3 scripts/hosting_parity.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: migration-check, path: migration_check.json }

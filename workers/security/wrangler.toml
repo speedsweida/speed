@@ -2,9 +2,13 @@
 # (« Speed Security »), offre gratuite Workers. Adresse séparée de topup@ (recharges).
 # Secrets (jamais dans GitHub) : SMTP_PASS (mot de passe de noreply@, saisi par le propriétaire dans Cloudflare),
 # GCP_SA (clé du compte de service Firebase, saisie par le propriétaire), CODE_KEY (créée automatiquement).
+# Speed Connect (appels) : TURN_KEY_ID et TURN_KEY_API_TOKEN (clé TURN « Speed Connect » de Cloudflare Realtime), et, facultatif,
+# CF_ACCOUNT_ID + CF_ANALYTICS_TOKEN (jeton « Account Analytics : Read ») pour lire la consommation réelle. Tous en « Secret ».
 name = "speed-security"
 main = "index.js"
 compatibility_date = "2026-12-01"
+# Adresse Speed : https://api.speedsweida.com (domaine personnalisé ajouté dans Cloudflare, Workers › Domains & Routes).
+# workers_dev reste actif : l'ancienne adresse *.workers.dev continue de répondre pour les pages déjà ouvertes.
 workers_dev = true
 [vars]
 SMTP_HOST = "ssl0.ovh.net"

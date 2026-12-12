@@ -3,3 +3,7 @@ node_modules/
 .firebase/
 *.log
 _site/
+
+# Clé de signature Android : jamais dans le dépôt (secret SPEED_KEYSTORE_B64)
+*.keystore
+*.jks

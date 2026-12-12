@@ -1,0 +1,63 @@
+# Speed Secours : copie GitHub Pages du site, servie par un Worker Cloudflare (workers/secours).
+# - deployer   : tests, publication du Worker, adresse permanente secours.speedsweida.com, GitHub Pages sans domaine personnalisé
+#                (la copie est alors servie depuis speedsweida.github.io/speed, avec un certificat GitHub qui n'expire jamais pour nous).
+# - activer    : PANNE de Cloudflare Pages → speedsweida.com et ses sous-domaines passent par le secours (mêmes applis, même Firebase).
+# - desactiver : fin de la panne → retour normal sur Cloudflare Pages.
+# - etat       : affiche l'état sans rien changer.
+name: Secours
+on:
+  push:
+    branches: [main]
+    paths: ['workers/secours/**', '.github/workflows/secours.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "deployer | activer | desactiver | etat"
+        required: true
+        default: etat
+permissions:
+  contents: read
+  pages: write
+concurrency: { group: secours, cancel-in-progress: false }
+jobs:
+  secours:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      MODE: ${{ github.event.inputs.mode || 'deployer' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Tests du Worker de secours
+        run: node tests/secours.test.mjs
+      - name: Publier le Worker et son adresse permanente
+        if: env.MODE == 'deployer'
+        working-directory: workers/secours
+        run: |
+          npx --yes wrangler@3 deploy
+          Z=$(curl -s "https://api.cloudflare.com/client/v4/zones?name=speedsweida.com" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"][0]["id"])')
+          curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+            --data "{\"hostname\":\"secours.speedsweida.com\",\"service\":\"speed-secours\",\"zone_id\":\"$Z\",\"environment\":\"production\"}" | python3 -c 'import sys,json; r=json.load(sys.stdin); print("secours.speedsweida.com :", "✔" if r.get("success") else r.get("errors"))'
+      - name: GitHub Pages sans domaine personnalisé (copie servie depuis speedsweida.github.io/speed)
+        if: env.MODE == 'deployer'
+        run: |
+          C=$(curl -s -o /tmp/p.json -w '%{http_code}' -X PUT "https://api.github.com/repos/$GITHUB_REPOSITORY/pages" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" --data '{"cname":null}')
+          echo "réglage GitHub Pages : HTTP $C $(head -c 200 /tmp/p.json)"
+          [ "$C" = 204 ] || echo "::warning::Domaine personnalisé GitHub Pages non retiré automatiquement : Settings › Pages › Custom domain › Remove."
+      - name: Activer / désactiver le secours sur speedsweida.com
+        if: env.MODE == 'activer' || env.MODE == 'desactiver'
+        run: python3 scripts/secours_switch.py "$MODE"
+      - name: État
+        if: always()
+        run: |
+          sleep 20
+          for u in https://secours.speedsweida.com/v.json https://speedsweida.github.io/speed/v.json https://speedsweida.com/v.json; do
+            echo "$u → $(curl -s -o /tmp/b -w '%{http_code} %{url_effective}' -L "$u?d=$(date +%s)") $(head -c 80 /tmp/b)"
+          done
+          echo "secours.speedsweida.com X-Speed-Secours : $(curl -sI https://secours.speedsweida.com/ | grep -i x-speed-secours || echo absent)"
+          echo "speedsweida.com passe par le secours : $(curl -sI https://speedsweida.com/ | grep -qi x-speed-secours && echo OUI || echo non)"
+          python3 scripts/secours_switch.py etat || true

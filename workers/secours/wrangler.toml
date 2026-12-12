@@ -1,0 +1,6 @@
+# Speed Secours : copie GitHub Pages servie par Cloudflare (voir index.js). Offre gratuite Workers, aucun secret.
+# Adresse permanente : https://secours.speedsweida.com (domaine personnalisé ajouté par le workflow « Secours »).
+name = "speed-secours"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false

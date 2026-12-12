@@ -18,12 +18,17 @@ with sync_playwright() as p:
     W=ctx.new_page(); route(W); W.goto('http://localhost:8766/legal.html'); W.evaluate("(d)=>{localStorage.setItem('osgo-demo-db',d);localStorage.setItem('osgo-lang','fr')}", json.dumps(seed))
     A=ctx.new_page(); A.on('pageerror',lambda e:errs.append('A '+str(e)[:200])); route(A); A.add_init_script("sessionStorage.setItem('osgo-demo-admin','1')")
     A.goto('http://localhost:8766/#gestion-be34863c'); A.wait_for_timeout(2500); A.click('[data-asec="support"]'); A.wait_for_timeout(600)
-    A.click('#as-support [data-spon]'); A.wait_for_timeout(600); ag=db(A).get('agents',{}); print('agents', ag); assert any(x.get('on') for x in ag.values()), 'employé disponible'
+    A.click('#as-support [data-dk="avail"]'); A.wait_for_timeout(600); ag=db(A).get('agents',{}); print('agents', ag); assert any(x.get('on') for x in ag.values()), 'employé disponible'
     # recherche centralisée par téléphone
     A.click('#as-support [data-spt="find"]'); A.fill('#as-support [data-spq]','99 123'); A.wait_for_timeout(600)
     tx=A.inner_text('#as-support'); assert 'n° 041' in tx and 'Lina' in tx and '0991234567' in tx, tx[:300]
     A.click('#as-support [data-spa="talk"]'); A.wait_for_timeout(600)
-    tk=list(db(A).get('tickets',{}).values()); assert tk and tk[0]['uid']=='cliX' and tk[0]['msgs'][0]['by']=='a', 'conversation ouverte avec le client'
+    sv=list(db(A).get('sup',{}).items()); print('sup', sv); assert len(sv)==1 and sv[0][1]['uid']=='cliX' and sv[0][1]['st']=='open' and sv[0][1]['oid']=='o1' and sv[0][1]['asg'], 'conversation Speed Support ouverte avec le client'
+    assert any(m['by']=='a' for m in db(A)['sup/'+sv[0][0]+'/m'].values()) and not db(A).get('tickets'), 'premier message de l’équipe, aucune ancienne réclamation créée'
+    A.wait_for_timeout(500); assert 'Lina' in A.inner_text('#as-support #desk .dkchat'), 'conversation affichée dans la console'
+    # pas de doublon : « Écrire au client » une 2e fois reprend la même conversation
+    A.click('#as-support [data-spt="find"]'); A.fill('#as-support [data-spq]','99 123'); A.wait_for_timeout(500); A.click('#as-support [data-spa="talk"]'); A.wait_for_timeout(600)
+    assert len(db(A).get('sup',{}))==1, 'pas de doublon'
     # commande accompagnée
     A.click('#as-support [data-spt="assist"]'); A.wait_for_timeout(300); A.fill('#as-support [data-spf="cq"]','Lina'); A.wait_for_timeout(400)
     A.click('#as-support [data-spa="cli"]'); A.select_option('#as-support [data-spf="rid"]','r1'); A.wait_for_timeout(400)

@@ -31,6 +31,8 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" $P
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string location" $P
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string remote-notification" $P
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:2 string audio" $P
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Speed Connect utilise le micro pour les appels avec le client, le chauffeur, le restaurant ou Speed Support. Rien n’est enregistré.'" $P
           /usr/libexec/PlistBuddy -c "Print" $P | head -60
       - name: Construire pour le simulateur (sans signature)
         working-directory: app-ios/ios/App

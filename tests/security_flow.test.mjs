@@ -95,6 +95,10 @@ t('delivery failure reported and logged', s === 502 && S.mails.length === b3, [s
 const L = await list('seclog'), ops = new Set(L.map(x => x.op)), all = JSON.stringify(L);
 t('history has sends, verifications, failures, reset requests and suspicious attempts', ['v_send', 'v_ok', 'v_fail', 'send_fail', 'r_req', 'r_ok', 'r_fail', 'suspect'].every(o => ops.has(o)), [...ops]);
 t('history never contains a code or a password', ![C1, CB, CB2, R1].some(c => all.includes(c)) && !/nouveau-mdp|ancien-mdp|pirate-mdp/.test(all));
+// rafales : au-delà de 120 requêtes par minute depuis la même adresse, refus immédiat (sans lecture Firebase)
+{ let last = 0; for (let i = 0; i < 125; i++) last = (await call('/inconnu', {}, { ip: '203.0.113.9' }))[0];
+  t('a burst from one address is refused (429)', last === 429, last);
+  t('another address is not affected', (await call('/inconnu', {}, { ip: '203.0.113.10' }))[0] === 404); }
 const [hs] = [await (await handle(new Request('https://x/health'), ENV, {})).json()];
 t('health shows configuration without secrets', hs.ok && hs.smtp === true && !JSON.stringify(hs).includes('secret'), hs);
 S.close();

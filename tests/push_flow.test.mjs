@@ -34,6 +34,12 @@ await put('sup/s1', { uid: C.localId, st: 'open', asg: A.localId, last: { txt: '
 await ev(A.idToken, 'sup', 's1');
 t('agent reply → client notified (app closed)', sent.some(x => x.uid === C.localId && x.title.includes('دعم Speed') && x.text.includes('نعتذر')), sent.slice(-2));
 await put('buyreq/b1', { uid: C.localId, status: 'coded', amt: 1000 });
+// transfert : le nouvel agent est prévenu ; un client ne peut pas déclencher cette notification
+await put('admins/agent2', { role: 'staff', active: true, perms: { support: true } }); await put('push/agent2', { t: { web1: { tok: 'web-token-agent2', k: 'web', app: 'go', lang: 'fr', at: 1 } } });
+await put('sup/s1', { uid: C.localId, st: 'open', asg: 'agent2', asgBy: A.localId, asgAt: now + 5, name: 'Lina', ono: '041', last: { txt: 'x', by: 'a', at: now + 1 } });
+[s] = await ev(C.idToken, 'supasg', 's1'); t('a client cannot trigger a transfer notification', s === 403);
+await ev(A.idToken, 'supasg', 's1'); t('transfer → the new agent is notified', sent.some(x => x.uid === 'agent2' && x.title.includes('transférée') && x.text.includes('041')), sent.slice(-2));
+const nT = sent.length; await ev(A.idToken, 'supasg', 's1'); t('transfer notification sent once', sent.length === nT);
 [s] = await ev(C.idToken, 'pay', 'b1'); t('payment notification only from the finance/support team', s === 403);
 await ev(A.idToken, 'pay', 'b1'); t('top-up validated → client notified', sent.some(x => x.uid === C.localId && x.title.includes('الشحن')), sent.slice(-1));
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

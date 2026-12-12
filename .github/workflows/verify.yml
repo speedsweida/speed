@@ -36,10 +36,13 @@ jobs:
           V2: ${{ vars.SPEED_BACKUP_KEY }}
           V3: ${{ vars.NTFY_TOPIC }}
           CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          KPW: ${{ secrets.SPEED_KEYSTORE_PASSWORD }}
+          KB64: ${{ secrets.SPEED_KEYSTORE_B64 }}
         run: |
           p() { if [ -n "$2" ]; then echo "  $1 : présent (${#2} caractères)"; else echo "  $1 : ABSENT"; fi; }
           echo "Secrets du dépôt (Settings › Secrets and variables › Actions › Secrets) :"
-          p SPEED_BOT_EMAIL "$SPEED_BOT_EMAIL"; p SPEED_BOT_PASSWORD "$SPEED_BOT_PASSWORD"; p SPEED_BACKUP_KEY "$SPEED_BACKUP_KEY"; p NTFY_TOPIC "$NTFY_TOPIC"; p CLOUDFLARE_API_TOKEN "$CF"
+          p SPEED_BOT_EMAIL "$SPEED_BOT_EMAIL"; p SPEED_BOT_PASSWORD "$SPEED_BOT_PASSWORD"; p SPEED_BACKUP_KEY "$SPEED_BACKUP_KEY"; p NTFY_TOPIC "$NTFY_TOPIC"; p CLOUDFLARE_API_TOKEN "$CF"; p SPEED_KEYSTORE_PASSWORD "$KPW"; p SPEED_KEYSTORE_B64 "$KB64"
+          if [ -n "$KPW" ] && [ ${#KPW} -lt 20 ]; then echo "::warning::Mot de passe de la clé Android court (${#KPW} caractères) : le fichier de clé a été public, un mot de passe de 20 caractères aléatoires minimum est recommandé."; fi
           echo "Mis par erreur dans « Variables » au lieu de « Secrets » ?"
           p "variable SPEED_BOT_EMAIL" "$V1"; p "variable SPEED_BACKUP_KEY" "$V2"; p "variable NTFY_TOPIC" "$V3"
       - if: github.event.inputs.etape == 'avant'

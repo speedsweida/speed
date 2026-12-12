@@ -3,7 +3,7 @@ import os, shutil, sys, json, re
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = sys.argv[1] if len(sys.argv) > 1 else f'{R}/_site'; V = sys.argv[2] if len(sys.argv) > 2 else 'dev'
 shutil.rmtree(out, ignore_errors=True); os.makedirs(out)
-for f in ['index.html', 'support.html', 'legal.html', 'diag.html', 'share.html', 'rules.html', 'firestore.rules', 'manifest.webmanifest', 'sw.js', '_headers']: shutil.copy(f'{R}/{f}', out)
+for f in ['index.html', 'support.html', 'legal.html', 'diag.html', 'share.html', 'rules.html', 'firestore.rules', 'manifest.webmanifest', 'sw.js', '_headers', '404.html']: shutil.copy(f'{R}/{f}', out)
 for d in ['css', 'js', 'icons', 'img', 'sounds', 'fonts']: shutil.copytree(f'{R}/{d}', f'{out}/{d}')
 APPS = {'go': ('Speed Go', 'client', '#00c2ff', 'Taxi, repas, colis et services à Soueïda.'),
         'driver': ('Speed Driver', 'pro', '#0b0b0b', 'L’application des chauffeurs et prestataires Speed.'),

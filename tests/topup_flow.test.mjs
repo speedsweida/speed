@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { handle, hashCode } from '../workers/topup/core.js';
 import { fakeSmtp, nodeConnect, htmlOf } from './smtp_fake.mjs';
 const P = 'speed-topup';
-const env0 = await initializeTestEnvironment({ projectId: P, firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 } });
+const env0 = await initializeTestEnvironment({ projectId: P, firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x).slice(0, 300)); };
 const b64u = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const tok = (uid, email) => { const n = Math.floor(Date.now() / 1000); return b64u({ alg: 'none', typ: 'JWT' }) + '.' + b64u({ iss: 'https://securetoken.google.com/' + P, aud: P, sub: uid, user_id: uid, email, email_verified: true, iat: n, exp: n + 3600, auth_time: n, firebase: { sign_in_provider: 'password', identities: {} } }) + '.'; };

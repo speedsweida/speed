@@ -1,31 +1,62 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { SECTIONS, PERMS, ROLES } from './admin-i18n.js?v=__V__';
+import { OWNER_UID } from './config.js?v=__V__';
 import { newCode, hashCode, cents } from './wallet.js?v=__V__';
 import { initTreso } from './treso.js?v=__V__';
 import { initHelpAdmin } from './helpadmin.js?v=__V__';
 import { initSupport } from './support.js?v=__V__';
+import { initDesk, pubName } from './supportdesk.js?v=__V__';
+import { sortOrders } from './ordtabs.js?v=__V__';
+import { initConnectAdmin } from './connectadmin.js?v=__V__';
 import { initDispatchAdmin } from './dispatchadmin.js?v=__V__';
 import { TOPUP_URL, SEC_URL } from './config.js?v=__V__';
+import { estimate as costEst, activity as costAct, budget as costBud, alerts as costAlerts } from './costs.js?v=__V__';
 
 export function initAdmin(ctx) {
   const { $, $$, esc, t, eur, nm, T, SV, SKS } = ctx;
-  const S = { tplog: [], tpErr: {}, tpBusy: {}, tpOk: '', tpSeen: null, demoCode: null, edit: {}, sec: 'dash', allPros: [], privs: [], admins: [], reqs: [], vch: [], wds: [], wals: [], buys: [], fleets: [], alerts: [], revs: [], card: null, open: null, confirm: null, f: { orders: 'all', drivers: 'pending', restos: 'pending', svc: 'all', per: '7', secu: 'all', secl: 'all' }, q: {}, msg: '' };
+  const S = { tplog: [], tpErr: {}, tpBusy: {}, tpOk: '', tpSeen: null, demoCode: null, edit: {}, sec: (() => { try { return new URLSearchParams(location.search).get('asec') || 'dash'; } catch (e) { return 'dash'; } })(), allPros: [], privs: [], admins: [], reqs: [], vch: [], wds: [], wals: [], buys: [], fleets: [], alerts: [], revs: [], card: null, open: null, confirm: null, f: { orders: 'all', drivers: 'pending', restos: 'pending', svc: 'all', per: '7', secu: 'all', secl: 'all' }, q: {}, msg: '' };
   const lang = () => ctx.lang();
   const SP = initSupport({ esc: ctx.esc, lang: () => ctx.lang(), uid: () => ctx.uid(), S, orders: () => ctx.orders(), restos: () => ctx.restos(), pros: () => ctx.pros(), P: ctx.P, nm: x => ctx.nm(x), t: k => ctx.t(k), stLabel: o => ordSt(o), eur: x => ctx.eur(x),
-    canAssist: () => can('support') || can('orders'), isOwner: () => isOwner(), store: () => ctx.store(), rerender: () => ctx.rerender(), render: () => render(), inbox: () => tkInbox(), priv: id => priv(id) });
+    canAssist: () => can('support') || can('orders'), isOwner: () => isOwner(), store: () => ctx.store(), rerender: () => ctx.rerender(), render: () => render(), inbox: () => tkInbox(), priv: id => priv(id),
+    counts: () => (DK ? DK.counts() : {}), openConv: (u, o) => (DK ? DK.openConv(u, o) : null), select: id => DK && DK.select(id), myName: () => pubName(adm() || {}), push: (ty, id) => supPush(ty, id) });
   const DP = initDispatchAdmin({ esc: ctx.esc, lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => can('settings'), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
     go: sec => { S.sec = sec; render(); }, eur: x => ctx.eur(x), comm: () => ctx.comm(), rcomm: () => ctx.rcomm(), tickets: () => S.tk || [], who: id => who(id) });
+  const CXA = initConnectAdmin({ esc: ctx.esc, lang: () => ctx.lang(), store: () => ctx.store(), can: p => can(p), canR: p => canR(p), conf: () => S.conf, secUrl: SEC_URL, isOwner: () => isOwner(), rerender: () => { if (S.sec === 'connect') ctx.rerender(); },
+    diag: async () => { const st = store(); if (st.mode !== 'firebase') return { ok: false, err: 'mode démo' }; const tk = await st.token(); const r = await fetch(SEC_URL + '/c/diag', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: '{}' }); return r.json(); } });
   const HA = initHelpAdmin({ esc: ctx.esc, lang: () => ctx.lang(), conf: () => S.conf, canEdit: () => can('support') || can('settings'), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender() });
   const store = () => ctx.store();
+  // Speed Support dans Speed Admin : la console des conversations est créée une fois (écoute en temps réel) et gardée entre les affichages
+  let DK = null, dkRoot = null, supN = { msgs: 0, unread: 0, wait: 0, urg: 0, inbox: 0 };
+  function supPush(type, id) { const st = store(); if (!st || st.mode !== 'firebase') return; st.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }) })).catch(() => {}); }
+  function startDesk() {
+    if (DK) return; dkRoot = document.createElement('div'); dkRoot.className = 'desk deskadm'; dkRoot.id = 'desk';
+    DK = initDesk(dkRoot, { store: () => store(), uid: () => ctx.uid(), me: () => ({ ...(adm() || {}) }), lang: () => lang(), embedded: true, push: (ty, id) => supPush(ty, id),
+      staff: () => S.admins || [],
+      canCall: () => !!(ctx.connect && ctx.connect().on()), call: (id, name) => ctx.connect && ctx.connect().call(id, name),
+      // conversation transférée : bandeau visible partout dans Speed Admin (un appui ouvre la conversation)
+      notify: (msg, id) => { let el = document.getElementById('suptoast'); if (!el) { el = document.createElement('button'); el.id = 'suptoast'; el.className = 'suptoast'; document.body.appendChild(el); el.onclick = () => { el.hidden = true; S.sec = 'support'; SP.setTab('conv'); render(); if (el.dataset.id) DK.select(el.dataset.id); }; }
+        el.textContent = msg; el.dataset.id = id || ''; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => { el.hidden = true; }, 10000); }, readOnly: !(can('support') || can('orders') || can('clients')),
+      // journal d'activité (lisible par le propriétaire) : prises, reprises et transferts de conversations
+      log: (act, id, d) => { const st = store(); st.put('adminlog', 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), { by: ctx.uid(), em: st.email || '', act, c: 'sup', id: String(id), v: JSON.stringify(d).slice(0, 600), at: Date.now() }).catch(() => {}); },
+      who: uid => { const p = priv(uid), x = p.client || p.pro || p.resto || p.fleet || {}; return { name: [x.fn, x.ln].filter(Boolean).join(' ') || x.rn || x.co || '', ph: x.ph || '', fn: x.fn, ln: x.ln, rn: x.rn, em: x.em }; },
+      onCount: n => { const ch = n.msgs !== supN.msgs || n.unread !== supN.unread || n.wait !== supN.wait || n.urg !== supN.urg; supN = n; if (ch) { supBadge(); if (S.sec === 'dash') ctx.rerender(); } } });
+  }
+  function supBadge() { const b = document.querySelector('#anav [data-asec="support"]'); if (!b) return; let i = b.querySelector('i'); const n = supN.msgs || 0; if (!n) { if (i) i.remove(); return; } if (!i) { i = document.createElement('i'); b.appendChild(i); } i.textContent = String(n); }
   const adm = () => (store() && store().admin) || null;
-  const isOwner = () => { const a = adm(); return !!a && (a.role === 'owner' || !a.role); };
-  const can = p => { const a = adm(); if (!a) return false; if (isOwner()) return true; return p === 'dash' || !!(a.perms && a.perms[p]); };
+  // seul un compte au rôle explicite « owner » est propriétaire ; « staff » n'a que ses droits ; sans rôle (ou rôle inconnu) : aucun droit
+  // propriétaire = l'identifiant Firebase fixé (OWNER_UID) ET le rôle « owner » ; « owner » sur une autre fiche ne donne rien
+  // démonstration (tests) : le propriétaire de démo, ou celui fixé par le test ; en ligne : uniquement OWNER_UID
+  const demo = () => !!(store() && store().mode === 'demo');
+  const ownerId = () => demo() ? (window.__demoOwner || ctx.uid()) : OWNER_UID;
+  const isOwner = () => { const a = adm(); return !!a && a.role === 'owner' && !!ownerId() && ctx.uid() === ownerId() && !/^__OWNER/.test(ownerId()); };
+  const legacy = () => { const a = adm(); return !!a && !isOwner() && a.role !== 'staff'; };
+  const can = p => { const a = adm(); if (!a) return false; if (isOwner()) return true; if (a.role !== 'staff') return false; return p === 'dash' || !!(a.perms && a.perms[p]); };
   // auditeur : voit tout, ne peut rien modifier (vérifié aussi dans les règles Firestore)
   const hasA = p => { const a = adm(); return !!a && !!(a.perms && a.perms[p]); };
   const canR = p => can(p) || hasA('audit');
   const roOnly = () => hasA('audit') && !isOwner() && !['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support'].some(p => hasA(p));
-  const secs = () => SECTIONS.filter(s => s === 'team' || s === 'tech' ? isOwner() : s === 'cities' ? canR('settings') : s === 'growth' ? can('marketing') || canR('settings') : s === 'dash' ? true : s === 'fleets' ? canR('drivers') : s === 'map' ? canR('drivers') || canR('orders') : s === 'cash' || s === 'treso' ? canR('finance') : s === 'settings' ? canR('settings') || can('marketing') : s === 'clients' || s === 'secu' ? canR('clients') || can('support') : s === 'help' ? can('support') || canR('settings') : s === 'support' ? can('support') || canR('orders') || can('clients') : s === 'dispatch' ? canR('orders') || canR('settings') : s === 'profit' ? canR('finance') || canR('orders') : canR(s));
+  const secs = () => SECTIONS.filter(s => s === 'team' || s === 'tech' ? isOwner() : s === 'cities' ? canR('settings') : s === 'growth' ? can('marketing') || canR('settings') : s === 'dash' ? true : s === 'fleets' ? canR('drivers') : s === 'map' ? canR('drivers') || canR('orders') : s === 'cash' || s === 'treso' || s === 'billing' ? canR('finance') : s === 'company' ? canR('finance') || canR('settings') : s === 'settings' ? canR('settings') || can('marketing') : s === 'clients' || s === 'secu' ? canR('clients') || can('support') : s === 'help' ? can('support') || canR('settings') : s === 'support' ? can('support') || canR('orders') || can('clients') : s === 'connect' ? canR('settings') || canR('orders') || can('support') : s === 'dispatch' ? canR('orders') || canR('settings') : s === 'profit' ? canR('finance') || canR('orders') : canR(s));
   // motif obligatoire + historique de la commande (qui, quand, quoi, pourquoi)
   const why = () => { const r = (prompt(t('why_q')) || '').trim(); if (!r) { alert(t('why_req')); return null; } return r.slice(0, 200); };
   const hist = (o, act, w, x) => [...(o.hist || []), { at: Date.now(), by: (adm() || {}).name || ctx.uid(), act, why: w || '', ...(x || {}) }].slice(-40);
@@ -49,7 +80,7 @@ export function initAdmin(ctx) {
   const cph = o => o.cphone || (priv(o.cid).client && priv(o.cid).client.ph) || '';
   const qmatch = (k, ...vals) => { const q = (S.q[k] || '').trim().toLowerCase(); return !q || vals.some(v => String(v || '').toLowerCase().includes(q)); };
   // icônes de navigation (traits simples)
-  const IC = { dispatch: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 0M7 8.3l1.6 7.3M16.6 10.2l-5.8 6"/>', profit: '<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>', support: '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/>', help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>', secu: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>', treso: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4M16 6V4H8v2"/>', growth: '<path d="M3 11l14-6v14L3 13zM17 8h2a2 2 0 0 1 0 4h-2M6 13l1 6h3l-1-5"/>', cities: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/>', tech: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  const IC = { company: '<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 10h1M14 10h1M9 14h1M14 14h1M10 21v-3h4v3"/>', billing: '<path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 12h7M9 16h7M9 8h3"/>', connect: '<path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="M15 3a6 6 0 0 1 6 6M15 7a2 2 0 0 1 2 2"/>', dispatch: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 0M7 8.3l1.6 7.3M16.6 10.2l-5.8 6"/>', profit: '<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>', support: '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/>', help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>', secu: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>', treso: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4M16 6V4H8v2"/>', growth: '<path d="M3 11l14-6v14L3 13zM17 8h2a2 2 0 0 1 0 4h-2M6 13l1 6h3l-1-5"/>', cities: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/>', tech: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     orders: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>', drivers: '<path d="M5 17h14M6 17l1.5-6h9L18 17"/><circle cx="8" cy="18.5" r="1.5"/><circle cx="16" cy="18.5" r="1.5"/><path d="M9 11l1-3h4l1 3"/>',
     fleets: '<rect x="2" y="7" width="12" height="9" rx="1.5"/><path d="M14 10h4l3 3v3h-7"/><circle cx="6" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>', restos: '<path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M3 9h18"/><path d="M10 20v-5h4v5"/>',
     clients: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.5c1.6.8 2.6 2.6 3 5.5"/>', finance: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19"/><path d="M16 15h2"/>',
@@ -141,12 +172,28 @@ export function initAdmin(ctx) {
       <section class="apanel"><h3>🕘 ${esc(t('sc_log'))} (${Lg.length})</h3>${chips('secl', [['all', t('all')], ['verify', t('sc_fv')], ['reset', t('sc_fr')], ['bad', t('sc_fb')]])}
       ${lg.length ? `<div class="scroll"><table class="stack"><tbody>${lg.map(x => `<tr class="${bad(x.op) ? 'warnrow' : ''}"><td class="note">${esc(fdt(x.at))}</td><td>${bad(x.op) ? '⚠️ ' : ''}${esc(opL[x.op] || x.op)}</td><td dir="ltr">${esc(x.em || '')}</td><td class="note">${esc((t('sc_why')[x.why] || x.why || '') + (x.err ? ' · ' + x.err : ''))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(t('none'))}</p>`}</section>`;
   }
+  // ---------- coût technique estimé (aucune lecture en plus : calcul sur les données déjà chargées) ----------
+  const costNow = () => { const a = costAct(ctx.orders(), S.allPros.length ? S.allPros : ctx.pros(), ctx.restos()); return { a, e: costEst(a) }; };
+  function costHtml() {
+    const { a } = costNow(), sim = S.costSim != null ? { ...a, perDay: S.costSim, drivers: Math.max(a.drivers, S.costSim / 20), restos: Math.max(a.restos, S.costSim / 60) } : a, e = costEst(sim), $u = x => x < 0.005 ? '0' : x.toFixed(2), pc = x => Math.round(x * 100);
+    const row = (k, v) => `<tr><td>${esc(t(k))}</td><td class="n">${$u(v)} $</td></tr>`, q = (k, v) => `<div class="tile ${v > 1 ? 'bad' : v > .8 ? 'gold' : ''}"><span>${esc(t(k))}</span><strong>${pc(v)} %</strong></div>`;
+    return `<section class="apanel" id="costp"><h3>💰 ${esc(t('co_t'))}</h3><p class="note">${esc(t('co_s'))}</p>
+      <p class="note">${esc(t('co_act', Math.round(a.perDay), a.drivers, a.restos))}</p>
+      <div class="row"><label><span>${esc(t('co_simN'))}</span><input id="cosim" type="number" min="0" step="500" value="${S.costSim != null ? S.costSim : ''}" placeholder="${Math.round(a.perDay)}"></label><button data-aa="co-sim">${esc(t('co_sim'))}</button></div>
+      <div class="scroll"><table><thead><tr><th>${esc(t('co_svc'))}</th><th class="n">${esc(t('co_m'))}</th></tr></thead><tbody>
+        ${row('co_r', e.c.reads)}${row('co_w', e.c.writes)}${row('co_eg', e.c.egress)}${row('co_st', e.c.storage)}${row('co_wk', e.c.worker)}
+        <tr><td class="note">${esc(t('co_free'))}</td><td class="n">0 $</td></tr>
+        <tr><th>${esc(t('co_tot'))}</th><th class="n">${$u(e.total)} $</th></tr><tr><td>${esc(t('co_po'))}</td><td class="n">${(e.perOrder * 100).toFixed(3)} ¢</td></tr></tbody></table></div>
+      <h4>${esc(t('co_q'))}</h4><div class="tiles">${q('co_r', e.spark.r)}${q('co_w', e.spark.w)}${q('co_eg', e.spark.eg)}</div><p class="note">${esc(t('co_qS'))}</p>
+      <div class="row"><label><span>${esc(t('co_b'))}</span><input id="cobud" type="number" min="0" step="5" value="${costBud.get() || ''}"></label><button data-aa="co-bud">${esc(t('save'))}</button></div><p class="note">${esc(t('co_bS'))}</p></section>`;
+  }
   function tech() {
     const M = (S.conf && S.conf.maint) || {}, m = window.__fsm || null, apps = [['all', t('tc_all')], ['go', 'Speed Go'], ['driver', 'Speed Driver'], ['store', 'Speed Store'], ['fleet', 'Speed Fleet']];
     const E = (window.__errs || []).slice(-30).reverse(), n = k => (ctx[k] ? ctx[k]() : []).length;
     return bugsHtml() + `<section class="apanel"><h3>🛠️ ${esc(t('tc_mt'))}</h3><p class="note">${esc(t('tc_ms'))}</p>
         <div class="fperms">${apps.map(([k, l]) => `<label class="chk"><input type="checkbox" data-mnt="${k}" ${M[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
         <label><span>${esc(t('tc_msg'))}</span><input id="mntmsg" maxlength="160" value="${esc(M.msg || '')}"></label><button class="pri" data-aa="mnt-save">${esc(t('save'))}</button><p class="note" id="mntok"></p></section>
+      ${costHtml()}
       <section class="apanel"><h3>📊 ${esc(t('tc_use'))}</h3><p class="note">${esc(t('tc_useS'))}</p>
         <div class="tiles"><div class="tile"><span>${esc(t('tc_r'))}</span><strong>${m ? m.r : '—'}</strong></div><div class="tile"><span>${esc(t('tc_w'))}</span><strong>${m ? m.w : '—'}</strong></div><div class="tile"><span>${esc(t('tc_ord'))}</span><strong>${ctx.orders().length}</strong></div><div class="tile"><span>${esc(t('tc_pros'))}</span><strong>${n('pros')}</strong></div></div>
         <p class="note">${esc(t('tc_quota'))}</p></section>
@@ -200,18 +247,40 @@ export function initAdmin(ctx) {
       <div class="tkth">${(k.msgs || []).map(m => `<div class="tkm ${m.by === 'a' ? 'u' : 'a'}"><small>${esc(m.by === 'a' ? 'Speed' : k.name || '')} · ${esc(new Date(m.at).toLocaleString())}</small><p>${esc(m.txt)}</p></div>`).join('')}</div>
       <div class="row"><input data-tkr="${esc(k.id)}" maxlength="600" placeholder="${esc(t('tk_reply'))}"><button class="pri" data-aa="tk-rep" data-id="${esc(k.id)}">${esc(t('tk_send'))}</button><button data-aa="tk-close" data-id="${esc(k.id)}">${esc(t('tk_close'))}</button></div><div class="row">${asgOpts(k)}</div></details>`).join('')}</section>`;
   }
+  // une fois par session d'administration : retire les anciens numéros (client, chauffeur) restés dans des commandes,
+  // lisibles par le chauffeur et le client ; le numéro professionnel des restaurants, lui, reste public
+  let scrubbed = false;
+  async function scrubPhones() {
+    if (scrubbed) return; scrubbed = true; const st = store();
+    if (can('orders')) for (const o of ctx.orders().filter(x => x.cphone || x.pphone)) await st.put('orders', o.id, { cphone: '', pphone: '' }, true).catch(() => {});
+  }
+  function supSummary() {
+    if (!(can('support') || canR('orders') || can('clients'))) return '';
+    const old = (S.tk || []).filter(k => k.st !== 'closed').length, n = supN;
+    if (!n.msgs && !n.wait && !n.urg && !old) return '';
+    const row = (k, v, cls) => v ? `<div class="supsum-i ${cls || ''}"><b>${v}</b><span>${esc(t(k))}</span></div>` : '';
+    return `<section class="apanel supsum"><div class="aph"><h3>🎧 ${esc(t('sup_t'))}</h3><button class="pri" data-ago="support">${esc(t('sup_go'))} ›</button></div>
+      <div class="supsum-g">${n.msgs ? `<div class="supsum-i hot"><b>${n.msgs}</b><span>${esc(t('sup_msgs', n.unread))}</span></div>` : ''}${row('sup_wait', n.wait)}${row('sup_urg', n.urg, 'urg')}${row('sup_old', old)}</div></section>`;
+  }
   function dash() {
     const o = ctx.orders(), rs = ctx.restos();
     const isT = x => new Date(x.createdAt || 0).toDateString() === today(), doneT = o.filter(x => x.status === 3 && day(x).toDateString() === today());
     const tile = (l, v, go, cls) => `<button class="tile ${cls || ''}" ${go ? `data-ago="${go}"` : 'disabled'}><span>${esc(t(l))}</span><strong>${esc(v)}</strong></button>`;
     const al = S.alerts.filter(x => !x.seen).sort((a, b) => b.at - a.at), td = todoItems();
-    let h0 = (S.rulesOld ? `<section class="apanel" style="border-color:#ef4444!important"><h3>⚠️ ${esc(t('rv_old'))}</h3><p>${esc(t('rv_oldS'))}</p><a class="btn pri" href="rules.html" target="_blank" rel="noopener">rules.html</a></section>` : '') + dashTop() + (canR('drivers') || canR('orders') || canR('clients') ? riskHtml() : '');
+    let hc = ''; if (isOwner()) { try { const { e } = costNow(), L = costAlerts(e); if (L.length) hc = `<section class="apanel" style="border-color:#f5b400!important"><h3>💰 ${esc(t('co_al'))}</h3>${L.map(([k, v, m]) => `<p>${esc(k === 'budget' ? t('co_alB', v.toFixed(0), m) : t('co_alQ', t(k === 'reads' ? 'co_r' : k === 'writes' ? 'co_w' : 'co_eg'), Math.round(v / m * 100)))}</p>`).join('')}<button data-asec="tech">${esc(t('s_tech'))}</button></section>`; } catch (x) {} }
+    // haut du tableau de bord (maquette Speed Admin) : raccourcis vers les sections permises + résumé du jour (mêmes droits qu'avant)
+    const SK = ['orders', 'clients', 'restos', 'drivers', 'cities', 'finance', 'growth', 'settings'].filter(k => secs().includes(k));
+    const vT = o.filter(isT), hrs = Array.from({ length: 24 }, (_, h) => vT.filter(x => new Date(x.createdAt).getHours() === h).length), hm = Math.max(1, ...hrs);
+    const spark = hrs.slice(0, new Date().getHours() + 1).map((n, i, A) => `${(A.length > 1 ? i / (A.length - 1) * 200 : 0).toFixed(1)},${(52 - n / hm * 44).toFixed(1)}`).join(' ');
+    const grid = SK.length ? `<section class="dgrid">${SK.map(k => `<button data-asec="${k}">${ico(k)}<span>${esc(t(k === 'finance' ? 'g_fin' : 's_' + k))}</span></button>`).join('')}</section>` : '';
+    const sumC = canR('orders') || canR('finance') ? `<section class="apanel dsum"><h3>${esc(t('ds_today'))}</h3><div class="dsum2"><svg viewBox="0 0 200 56" aria-hidden="true"><polyline points="${spark}"/></svg><div><span>💵 <b>${esc(eur(vT.filter(x => x.status >= 0).reduce((a, x) => a + (+x.total || 0), 0)))}</b></span><span>🧾 <b>${esc(t('ds_n', vT.length))}</b></span></div></div></section>` : '';
+    let h0 = grid + sumC + hc + (S.rulesOld ? `<section class="apanel" style="border-color:#ef4444!important"><h3>⚠️ ${esc(t('rv_old'))}</h3><p>${esc(t('rv_oldS'))}</p><a class="btn pri" href="rules.html" target="_blank" rel="noopener">rules.html</a></section>` : '') + dashTop() + (canR('drivers') || canR('orders') || canR('clients') ? riskHtml() : '');
     let h = `<section class="apanel"><h3>${esc(t('todo'))}</h3>${td.length || al.length ? `<div class="todo">${td.map(x => `<button class="tdrow" data-ago="${x.go}"><span>${esc(t(x.key))}</span><b class="cnt">${x.n}</b><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>` : `<p class="allok">✓ ${esc(t('todoNone'))}</p>`}
-      ${al.length ? `<div class="alerts"><div class="alh">${esc(t('td_al'))} <b class="cnt warn">${al.length}</b></div>${al.map(x => `<div class="alrow"><div><b>${esc(x.kind === 'reg' ? t('al_reg') : t('al_order'))} · ${esc(x.vname || x.vil || '')}</b><div class="note">${esc(x.name || '')}${x.ph ? ' · ' + esc(x.ph) : ''}${x.role ? ' · ' + esc(t('al_r_' + x.role)) : ''}${x.service ? ' · ' + esc((T[lang()].svc || {})[x.service] || x.service) : ''} · ${esc(fdt(x.at))}</div></div><button data-aa="al-seen" data-id="${esc(x.id)}">${esc(t('al_seen'))}</button></div>`).join('')}</div>` : ''}</section>`;
+      ${al.length ? `<div class="alerts"><div class="alh">${esc(t('td_al'))} <b class="cnt warn">${al.length}</b></div>${al.map(x => `<div class="alrow"><div><b>${esc(x.kind === 'reg' ? t('al_reg') : x.kind === 'connect' ? (x.lvl === 'stop' ? '⛔ ' : x.lvl === 'urgent' ? '🚨 ' : '⚠️ ') + t('al_cx', x.pct) : t('al_order'))} · ${esc(x.vname || x.vil || '')}</b><div class="note">${esc(x.name || '')}${x.ph ? ' · ' + esc(x.ph) : ''}${x.role ? ' · ' + esc(t('al_r_' + x.role)) : ''}${x.service ? ' · ' + esc((T[lang()].svc || {})[x.service] || x.service) : ''} · ${esc(fdt(x.at))}</div></div><button data-aa="al-seen" data-id="${esc(x.id)}">${esc(t('al_seen'))}</button></div>`).join('')}</div>` : ''}</section>`;
     // Alertes SOS non traitées (en haut, en rouge) et demandes de suppression de compte
     const sos = (S.sos || []).filter(x => !x.done).sort((a, b) => b.at - a.at);
     if (sos.length) h = `<section class="apanel sosal"><h3>🆘 ${esc(t('sos_t', sos.length))}</h3>${sos.map(x => `<div class="alrow"><div><b>${esc(x.role === 'pro' ? t('al_r_pro') : t('al_r_client'))}${x.no ? ' · n° ' + esc(x.no) : ''}</b><div class="note">${esc(new Date(x.at).toLocaleString(lang() === 'ar' ? 'ar-SY' : lang()))}${(S.allPros.find(p => p.id === x.uid) || {}).name ? ' · ' + esc(S.allPros.find(p => p.id === x.uid).name) : ''}</div></div>${x.lat != null ? `<a class="lnk" target="_blank" rel="noopener" href="https://maps.google.com/?q=${x.lat},${x.lon}">📍 ${esc(t('sos_map'))}</a>` : ''}<button data-aa="sos-done" data-id="${esc(x.id)}">${esc(t('sos_done'))}</button></div>`).join('')}</section>` + h;
-    h += tkInbox();
+    h += supSummary();
     const reps = o.filter(x => x.crep).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0)).slice(0, 15);
     if (reps.length && can('orders')) h += `<section class="apanel"><h3>⚠️ ${esc(t('rep_t', reps.length))}</h3>${reps.map(x => `<div class="alrow"><div><b>n° ${esc(x.no || '')} · ${esc(x.pname || '')} → ${esc(x.cname || '')}${x.crate ? ' · ' + '★'.repeat(x.crate) : ''}</b><div class="note">${esc(x.crep)}</div></div></div>`).join('')}</section>`;
     const dels = (S.privs || []).filter(x => x.delReq);
@@ -250,7 +319,7 @@ export function initAdmin(ctx) {
   }
   function orderTable(list, actions) {
     if (!list.length) return `<div class="empty">${esc(t('none'))}</div>`;
-    return `<div class="olist">${list.map(o => `<div class="orow">
+    return `<div class="olist">${list.map(o => `<div class="orow os${o.status}">
       <div class="oc1"><span class="ono">${o.no ? 'n° ' + esc(o.no) : ''}</span><span class="note">${esc(fdt(o.createdAt))}</span></div>
       <div class="oc2"><b>${esc((T[lang()].svc || {})[o.service] || '')}${o.rname ? ' · ' + esc(o.rname) : ''}${o.biz && o.biz.n ? ' · ' + esc(o.biz.n) : ''}</b><span class="note">${esc(nm(o.from))}${o.to && o.to !== o.from ? ' → ' + esc(nm(o.to)) : ''}</span></div>
       <div class="oc3"><span>${esc(o.cname || '')}${cph(o) ? ` <span class="note">${esc(cph(o))}</span>` : ''}</span><span class="note">${esc(t('provider'))} : ${esc(o.pname || '—')}</span></div>
@@ -280,17 +349,30 @@ export function initAdmin(ctx) {
   }
   function orders() {
     const f = S.f.orders, sv = S.f.svc;
-    const list = ctx.orders().filter(o => (f === 'all' || (f === 'pending' && o.status === 0) || (f === 'live' && (o.status === 1 || o.status === 2)) || (f === 'done' && o.status === 3) || (f === 'cancel' && o.status === -1))
-      && (sv === 'all' || o.service === sv) && qmatch('orders', o.no, o.cname, cph(o), o.pname, o.rname, o.biz && o.biz.n));
-    return archiveHtml() + `<div class="fbar">${chips('orders', [['all', t('all')], ['pending', t('f_pending')], ['live', t('f_live')], ['done', t('f_done')], ['cancel', t('f_cancel')]])}<div class="frow"><select data-afs="svc"><option value="all">${esc(t('allSvc'))}</option>${Object.keys(SV).map(k => `<option value="${k}" ${sv === k ? 'selected' : ''}>${esc(T[lang()].svc[k])}</option>`).join('')}</select>${searchBox('orders')}</div></div>` + `<p class="note cntl">${(window.__werr || {}).orders ? `<b class="err">⚠️ ${esc(t('o_werr', window.__werr.orders))}</b><br>` : ''}${esc(t('s_orders'))} : ${list.length} <span class="note">(${esc(t('o_tot', ctx.orders().length))}${window.__admOrdAt ? ' · ' + esc(new Date(window.__admOrdAt).toLocaleTimeString()) : ''})</span>${sv !== 'all' || f !== 'all' || S.q.orders ? ` · <b>${esc(t('o_fil', ctx.orders().length))}</b> <button data-aa="o-clr">✕ ${esc(t('o_clr'))}</button>` : ''}</p>` + orderTable(list, true);
+    // onglets par état avec leur nombre (après filtre service / recherche) ; actives d'abord, puis les plus récentes
+    const FS = { all: () => true, pending: o => o.status === 0, live: o => o.status === 1 || o.status === 2, done: o => o.status === 3, cancel: o => o.status === -1 };
+    const base = ctx.orders().filter(o => (sv === 'all' || o.service === sv) && qmatch('orders', o.no, o.cname, cph(o), o.pname, o.rname, o.biz && o.biz.n));
+    const list = sortOrders(base.filter(FS[f] || FS.all)), nb = k => base.filter(FS[k]).length;
+    return archiveHtml() + `<div class="fbar">${chips('orders', [['all', t('all') + ' · ' + nb('all')], ['pending', t('f_pending') + ' · ' + nb('pending')], ['live', t('f_live') + ' · ' + nb('live')], ['done', t('f_done') + ' · ' + nb('done')], ['cancel', t('f_cancel') + ' · ' + nb('cancel')]])}<div class="frow"><select data-afs="svc"><option value="all">${esc(t('allSvc'))}</option>${Object.keys(SV).map(k => `<option value="${k}" ${sv === k ? 'selected' : ''}>${esc(T[lang()].svc[k])}</option>`).join('')}</select>${searchBox('orders')}</div></div>` + `<p class="note cntl">${(window.__werr || {}).orders ? `<b class="err">⚠️ ${esc(t('o_werr', window.__werr.orders))}</b><br>` : ''}${esc(t('s_orders'))} : ${list.length} <span class="note">(${esc(t('o_tot', ctx.orders().length))}${window.__admOrdAt ? ' · ' + esc(new Date(window.__admOrdAt).toLocaleTimeString()) : ''})</span>${sv !== 'all' || f !== 'all' || S.q.orders ? ` · <b>${esc(t('o_fil', ctx.orders().length))}</b> <button data-aa="o-clr">✕ ${esc(t('o_clr'))}</button>` : ''}</p>` + orderTable(list, true);
+  }
+  // dossier complet d'un compte (lecture) : toutes les infos d'inscription, liens e-mail / téléphone, identifiant, date ; visible par l'équipe qui a déjà le droit de lire ces comptes
+  const okPic = im => typeof im === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(im);
+  function fullFile(uid, role, extra) {
+    const pv = priv(uid), d = Object.assign({}, (extra || {}), pv[role] || {}), L = [];
+    const add = (k, v, href) => { if (v == null || v === '') return; L.push(`<div class="ffr"><span>${esc(t('ff_' + k))}</span><b>${href ? `<a href="${esc(href)}" dir="ltr">${esc(v)}</a>` : esc(v)}</b></div>`); };
+    add('name', [d.fn, d.ln].filter(Boolean).join(' ')); const lg = pv.login || '', TD = '@tel.speed-sy.app', lgTel = lg.endsWith(TD) ? '+963 ' + lg.slice(0, -TD.length) : ''; add('rn', d.rn || d.name_r); add('co', d.co); add('em', d.em || (!lgTel ? lg : ''), (d.em || (!lgTel ? lg : '')) ? 'mailto:' + (d.em || lg) : ''); if (lg && d.em && lg !== d.em && !lgTel) add('login', lg, 'mailto:' + lg); add('ph', d.ph, d.ph ? 'tel:' + String(d.ph).replace(/[^0-9+]/g, '') : '');
+    if (lgTel) add('login', lgTel, 'tel:' + lgTel.replace(/[^0-9+]/g, '')); add('plate', d.plate); add('vil', d.vil ? nm(d.vil) : ''); add('ra', d.ra ? nm(d.ra) : ''); add('nv', d.nv); add('at', d.at ? fdt(d.at) : ''); add('id', spid(uid));
+    return `<div class="ffile"><h4>📁 ${esc(t('ff_title'))}</h4><div class="ffg">${L.join('')}</div>${(extra && extra.pics) || ''}</div>`;
   }
   function dossier(kind, x) {
     const o = S.open && S.open.id === x.id ? S.open : null;
     if (!o) return '';
     const p = o.priv ? o.priv[kind === 'd' ? 'pro' : 'resto'] : null;
     const F = kind === 'd' ? ['fn', 'ln', 'ph', 'em', 'plate'] : ['rn', 'fn', 'ln', 'ph', 'em'];
+    const pub = kind === 'd' ? { fn: x.name, ph: x.phone } : { rn: x.name, fn: x.owner, ph: x.phone };
+    const pics = kind === 'd' && okPic(x.av) ? `<div class="gal"><figure><img src="${esc(x.av)}" alt=""><figcaption>${esc(t('ff_av'))}</figcaption></figure></div>` : kind === 'r' ? (() => { const m = (x.menu || []).filter(y => okPic(y.ph)).slice(0, 12); return m.length ? `<div class="gal">${m.map(y => `<figure><img src="${esc(y.ph)}" alt=""><figcaption>${esc(y.n || '')}</figcaption></figure>`).join('')}</div>` : ''; })() : '';
     let h = p ? (o.ed ? `<div class="edbox">${F.map(f => `<label><span>${esc(t('ed_' + f))}</span><input data-ed="${f}" value="${esc(p[f] || '')}" maxlength="60"></label>`).join('')}<div class="acts"><button class="pri" data-aa="x-save" data-k="${kind}" data-id="${esc(x.id)}">${esc(t('ed_save'))}</button><button data-aa="x-edit" data-id="${esc(x.id)}">${esc(t('cancel'))}</button></div><p class="note" id="ederr"></p></div>`
-      : `<div class="note">${p.rn ? esc(p.rn) + ' · ' : ''}${esc(p.fn + ' ' + p.ln)} · ${esc(p.em)} · ${esc(p.ph)}${p.plate ? ' · ' + esc(p.plate) : ''} <button data-aa="x-edit" data-id="${esc(x.id)}">✏️ ${esc(t('ed_btn'))}</button></div>`) : '';
+      : `${fullFile(x.id, kind === 'd' ? 'pro' : 'resto', { ...pub, ...p, pics })}<div class="acts"><button data-aa="x-edit" data-id="${esc(x.id)}">✏️ ${esc(t('ed_btn'))}</button></div>`) : fullFile(x.id, kind === 'd' ? 'pro' : 'resto', { ...pub, pics });
     if (kind === 'd') h += `<div class="gal">${o.photos.map(([k, im]) => `<figure>${im && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(im) ? `<img src="${esc(im)}" alt="">` : `<div class="empty">${esc(t('noId'))}</div>`}<figcaption>${esc(t('ph_' + k))}${k === 'check' && o.chkAt ? '<br>' + esc(new Date(o.chkAt).toLocaleString()) : ''}</figcaption></figure>`).join('')}</div>`;
     if (kind === 'r') h += `<div class="note">${(x.menu || []).map(m => esc(m.n) + ' · ' + eur(m.p)).join('<br>')}</div>`;
     return h;
@@ -311,7 +393,7 @@ export function initAdmin(ctx) {
     return S.fleets.slice().sort((a, b) => (a.status === 'pending' ? -1 : 1) - (b.status === 'pending' ? -1 : 1)).map(x => {
       const dr = S.allPros.filter(p => p.fleet === x.id), ord = done.filter(o => o.fleet === x.id);
       return `<div class="card fleetadm"><div class="rq"><div><b>🚖 ${esc(x.name || '')}</b> · ${esc(stLabel(x.status))}<div class="note">${esc(x.owner || '')} · ${esc(x.phone || '')}${x.em ? ' · ' + esc(x.em) : ''}</div><div class="note">${esc(t('fl_n', x.nv || 0, dr.length))} · ${esc(t('fl_trips', ord.length, eur(ord.reduce((s, o) => s + (+o.total || 0), 0))))}</div></div>
-        <div class="acts">${x.status !== 'approved' ? `<button class="pri" data-aa="f-ok" data-id="${esc(x.id)}">${esc(t('a_ok'))}</button>` : ''}${x.status !== 'suspended' ? `<button data-aa="f-no" data-id="${esc(x.id)}">${esc(t('a_suspend'))}</button>` : ''}${isOwner() ? del2('f', x.id) : ''}</div></div>
+        <div class="acts">${x.status !== 'approved' ? `<button class="pri" data-aa="f-ok" data-id="${esc(x.id)}">${esc(t('a_ok'))}</button>` : ''}${x.status !== 'suspended' ? `<button data-aa="f-no" data-id="${esc(x.id)}">${esc(t('a_suspend'))}</button>` : ''}<button data-aa="f-file" data-id="${esc(x.id)}">${esc(S.open && S.open.id === x.id ? t('a_hide') : t('a_dossier'))}</button>${isOwner() ? del2('f', x.id) : ''}</div></div>${S.open && S.open.id === x.id ? fullFile(x.id, 'fleet', { em: x.em, co: x.name, ph: x.phone, nv: x.nv }) : ''}
         <details><summary>${esc(t('fl_drv'))} (${dr.length})</summary>${dr.length ? `<ul class="fldrv">${dr.map(p => `<li>${esc(p.name || '')} · <span class="note">${esc(stLabel(p.status || 'pending'))}${p.online ? ' · 🟢' : ''}</span></li>`).join('')}</ul>` : `<p class="note">${esc(t('fl_nodrv'))}</p>`}</details></div>`;
     }).join('');
   }
@@ -336,12 +418,12 @@ export function initAdmin(ctx) {
   }
   function restos() {
     const f = S.f.restos, o = ctx.orders();
-    const list = ctx.restos().filter(r => (f === 'all' || (f === 'open' ? r.open && r.status === 'approved' : (r.status || 'pending') === f)) && qmatch('restos', r.name, r.owner, r.phone));
+    const list = ctx.restos().filter(r => (f === 'all' || (f === 'open' ? r.open && r.status === 'approved' : (r.status || 'pending') === f)) && qmatch('restos', r.name, r.owner, r.phone, (priv(r.id).resto || {}).ph));
     return reqList('resto', 'r-file') + `<div class="fbar">${chips('restos', [['pending', t('f_pending')], ['approved', t('f_approved')], ['open', t('f_open')], ['suspended', t('f_suspended')], ['rejected', t('f_rejected')], ['all', t('all')]])}${searchBox('restos')}</div>`
       + (list.length ? `<div class="alist">${list.map(r => {
         const sales = o.filter(x => x.rid === r.id && x.status >= 0 && ['accepted', 'ready'].includes(x.rstatus) && new Date(x.createdAt || 0).toDateString() === today()).reduce((s, x) => s + (+x.sub || 0), 0);
         return `<div class="card"><div class="oh"><span>${esc(r.name || '')}</span><span class="st ${stCls(r.status)}">${esc(stLabel(r.status))}</span></div>
-        <div class="note">${esc(r.owner || '')} · ${esc(r.phone || '')} · ${esc(nm(r.at))}</div>
+        <div class="note">${esc(r.owner || '')} · ${esc(r.phone || (priv(r.id).resto || {}).ph || '')} · ${esc(nm(r.at))}</div>
         <div class="note">${esc(r.open ? t('rOpen') : t('rClosed'))} · ${esc(t('menuN', (r.menu || []).length))} · ${esc(t('salesToday'))} ${eur(sales)}</div>
         ${(r.branches || []).length ? `<div class="note">🏬 ${esc(t('br_l', r.branches.length))}: ${r.branches.map(b => esc(nm(b.at)) + (b.on === false ? ' (✕)' : '') + (b.ph ? ' · ' + esc(b.ph) : '')).join(' — ')}</div>` : ''}
         ${dossier('r', r)}
@@ -354,7 +436,7 @@ export function initAdmin(ctx) {
     const list = S.privs.filter(p => p.client && qmatch('clients', p.client.fn, p.client.ln, p.client.em, p.client.ph));
     return `<div class="fbar">${searchBox('clients')}</div>` + (list.length ? `<div class="scroll"><table class="stack"><thead><tr><th>${esc(t('team_name'))}</th><th>${esc(t('em'))}</th><th>${esc(t('ph'))}</th><th>${esc(t('vil'))}</th><th>${esc(t('s_orders'))}</th><th>${esc(t('lastOrder'))}</th></tr></thead><tbody>${list.map(p => {
       const c = p.client, mine = o.filter(x => x.cid === p.id);
-      return `<tr><td data-l="${esc(t('team_name'))}">${esc(c.fn + ' ' + c.ln)}</td><td data-l="${esc(t('em'))}">${esc(c.em)}</td><td data-l="${esc(t('ph'))}">${esc(c.ph)}</td><td data-l="${esc(t('vil'))}">${esc(nm(c.vil))}</td><td class="n" data-l="${esc(t('s_orders'))}">${mine.length}${(() => { const r = mine.filter(x => x.crate); return r.length ? ' · ' + (r.reduce((a, x) => a + x.crate, 0) / r.length).toFixed(1) + '★' : ''; })()}</td><td data-l="${esc(t('lastOrder'))}">${esc(fdt(mine[0] && mine[0].createdAt))}</td>${isOwner() ? `<td>${del2('c', p.id)}</td>` : ''}</tr>`;
+      return `<tr><td data-l="${esc(t('team_name'))}">${esc(c.fn + ' ' + c.ln)}</td><td data-l="${esc(t('em'))}">${esc(c.em)}</td><td data-l="${esc(t('ph'))}">${esc(c.ph)}</td><td data-l="${esc(t('vil'))}">${esc(nm(c.vil))}</td><td class="n" data-l="${esc(t('s_orders'))}">${mine.length}${(() => { const r = mine.filter(x => x.crate); return r.length ? ' · ' + (r.reduce((a, x) => a + x.crate, 0) / r.length).toFixed(1) + '★' : ''; })()}</td><td data-l="${esc(t('lastOrder'))}">${esc(fdt(mine[0] && mine[0].createdAt))}</td><td><button data-aa="c-file" data-id="${esc(p.id)}">${esc(S.open && S.open.id === p.id ? t('a_hide') : t('a_dossier'))}</button></td>${isOwner() ? `<td>${del2('c', p.id)}</td>` : ''}</tr>${S.open && S.open.id === p.id ? `<tr class="ffrow"><td colspan="8">${fullFile(p.id, 'client')}<p class="note">${esc(t('ff_nopic'))}</p></td></tr>` : ''}`;
     }).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('none'))}</div>`);
   }
   function periodOrders() {
@@ -363,12 +445,17 @@ export function initAdmin(ctx) {
   }
   // ---------- portefeuille Speed : cartes en dollars, retraits ----------
   const usd = c => '$' + ((+c || 0) / 100).toFixed(2);
-  const who = id => { const p = priv(id); const x = p.pro || p.resto || p.client || {}; return x.rn || ((x.fn || '') + ' ' + (x.ln || '')).trim() || id.slice(0, 8); };
+  const who = id => { if (typeof id !== 'string' || !id) return '—'; const p = priv(id); const x = p.pro || p.resto || p.client || {}; return x.rn || ((x.fn || '') + ' ' + (x.ln || '')).trim() || id.slice(0, 8); };
   // codes de recharge envoyés par e-mail : suivi de livraison, utilisation, renvoi du MÊME code, historique
+  // test d'envoi de l'e-mail des recharges : vrai modèle, faux code « TEST », vers topup@speedsweida.com ; aucune recharge, aucun solde
+  function topupTestCard() {
+    if (!can('finance')) return '';
+    return `<div class="card wadm" id="tptest"><h3>🧪 ${esc(t('tp_tcard'))}</h3><p class="note">${esc(t('tp_tnote'))}</p><div class="acts"><button class="pri" data-aa="tp-test" ${S.tpBusy.test ? 'disabled' : ''}>✉️ ${esc(t('tp_test'))}</button>${S.tpErr.test ? `<span class="err">${esc(S.tpErr.test)}</span>` : S.tpOk ? `<span class="note">✓ ${esc(S.tpOk)}</span>` : ''}</div></div>`;
+  }
   function topupSent() {
     const L = S.buys.filter(x => x.status === 'coded').slice(0, 40);
     const vOf = x => S.vch.find(v => v.id === x.vh), ml = x => x.mail === 'sent' ? '✓ ' + t('tp_sent') : x.mail === 'failed' ? '✗ ' + t('tp_failed') : '… ' + t('tp_sending');
-    return `<h3>✉️ ${esc(t('tp_title'))}</h3><div class="acts"><button data-aa="tp-test" ${S.tpBusy.test ? 'disabled' : ''}>🧪 ${esc(t('tp_test'))}</button>${S.tpErr.test ? `<span class="err">${esc(S.tpErr.test)}</span>` : S.tpOk ? `<span class="note">✓ ${esc(S.tpOk)}</span>` : ''}</div>${L.length ? `<div class="scroll"><table class="stack"><thead><tr><th>${esc(t('tp_client'))}</th><th>${esc(t('tp_amt'))}</th><th>${esc(t('b_ref'))}</th><th>${esc(t('tp_mail'))}</th><th>${esc(t('tp_use'))}</th><th></th></tr></thead><tbody>${L.map(x => { const v = vOf(x);
+    return `<h3>✉️ ${esc(t('tp_title'))}</h3>${L.length ? `<div class="scroll"><table class="stack"><thead><tr><th>${esc(t('tp_client'))}</th><th>${esc(t('tp_amt'))}</th><th>${esc(t('b_ref'))}</th><th>${esc(t('tp_mail'))}</th><th>${esc(t('tp_use'))}</th><th></th></tr></thead><tbody>${L.map(x => { const v = vOf(x);
       return `<tr><td>${esc(x.name || who(x.uid))}<br><span class="note" dir="ltr">${esc(x.em || '')}</span></td><td class="n">${usd(x.amt)}</td><td>${esc(x.ref)}</td><td class="${x.mail === 'failed' ? 'err' : ''}">${esc(ml(x))} (${x.mailN || 0}/5)${x.mail === 'failed' && x.mailErr ? `<br><span class="note">${esc(x.mailErr)}</span>` : ''}${S.tpErr[x.id] ? `<br><span class="err">${esc(S.tpErr[x.id])}</span>` : ''}</td>
         <td>${v && v.used ? esc(t('w_used', who(v.usedBy), fdt(v.usedAt))) : v ? esc(t('w_free')) : esc(t('tp_cancel'))}</td><td>${v && !v.used && (x.mailN || 0) < 5 ? `<button data-aa="b-re" data-id="${esc(x.id)}" ${S.tpBusy[x.id] ? 'disabled' : ''}>↻ ${esc(t('tp_resend'))}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
       <details><summary>${esc(t('tp_log'))} (${S.tplog.length})</summary><div class="scroll"><table class="stack"><tbody>${S.tplog.slice(0, 150).map(l => `<tr><td>${esc(fdt(l.at))}</td><td>${esc(t('tp_op')[l.op] || l.op)}${l.op !== 'notify' && 'ok' in l ? (l.ok ? ' ✓' : ' ✗') : ''}</td><td>${esc(who(l.uid))}</td><td class="n">${l.amt ? usd(l.amt) : ''}</td><td>${l.by ? esc(t('tp_by', who(l.by))) : ''}${l.err ? `<br><span class="note">${esc(l.err)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div></details>`;
@@ -418,6 +505,7 @@ export function initAdmin(ctx) {
     const C = ctx.comm(), lim0 = +((ctx.cfg().cashMax) || 0), cs = S.cash || [], done = ctx.orders().filter(x => x.status === 3 && x.paid !== 'wallet');
     const pros = S.allPros.length ? S.allPros : ctx.pros(), D = new Map();
     done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += base(o) * C / 100; D.set(o.pid, d); });
+    (S.resp || []).filter(x => x.bearer === 'driver' && x.who).forEach(x => { const d = D.get(x.who) || { id: x.who, name: '', n: 0, coll: 0, due: 0 }; d.due += (+x.amtC || 0) / 100; D.set(x.who, d); });
     const L = [...D.values()].map(d => { const p = pros.find(x => x.id === d.id) || {}, paid = cs.filter(x => x.who === d.id).reduce((a, x) => a + (+x.amt || 0), 0), lim = p.cashMax != null && p.cashMax !== '' ? +p.cashMax : lim0, bal = d.due - paid;
       return { ...d, name: d.name || p.name || d.id.slice(0, 6), paid, bal, lim, blk: lim > 0 && bal > lim }; }).sort((a, b) => b.bal - a.bal);
     const RM = new Map(); done.filter(o => o.service === 'food' && o.rid && o.src !== 'store').forEach(o => { const r = RM.get(o.rid) || { id: o.rid, name: o.rname || '', n: 0, due: 0 }; r.n++; r.due += rcomOf(o); RM.set(o.rid, r); });
@@ -481,22 +569,36 @@ export function initAdmin(ctx) {
       + `<button class="pri" data-aa="csv">${esc(t('fin_csv'))}</button>` + ledgerHtml() + walletAdmin() + (sm ? sm.adminHtml(ppl) : '');
   }
   function team() {
-    const permBoxes = (perms, idp) => `<label class="rolesel"><span>${esc(t('role_l'))}</span><select data-role="${esc(idp)}"><option value="">${esc(t('role_custom'))}</option>${Object.keys(ROLES).map(k => `<option value="${k}">${esc(t('role_' + k))}</option>`).join('')}</select></label><div class="chips">${PERMS.map(p => { const e = S.edit[idp] && p in S.edit[idp] ? S.edit[idp][p] : perms && perms[p]; return `<label><input type="checkbox" data-perm="${p}" data-pid="${esc(idp)}" ${e ? 'checked' : ''}>${esc(t('s_' + p))}</label>`; }).join('')}</div>`;
+    // rôle affiché = celui choisi (en cours de modification), sinon celui enregistré, sinon celui qui correspond exactement aux droits
+    const presetOf = (perms, idp, saved) => { const e = S.edit[idp]; if (e && '__preset' in e) return e.__preset; if (saved && ROLES[saved]) return saved;
+      const on = PERMS.filter(p => perms && perms[p]); return Object.keys(ROLES).find(k => ROLES[k].length === on.length && ROLES[k].every(p => on.includes(p))) || ''; };
+    const permBoxes = (perms, idp, saved) => { const cur = presetOf(perms, idp, saved); return `<label class="rolesel"><span>${esc(t('role_l'))}</span><select data-role="${esc(idp)}"><option value="" ${cur ? '' : 'selected'}>${esc(t('role_custom'))}</option>${Object.keys(ROLES).map(k => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(t('role_' + k))}</option>`).join('')}</select></label><div class="chips">${PERMS.map(p => { const e = S.edit[idp] && p in S.edit[idp] ? S.edit[idp][p] : perms && perms[p]; return `<label><input type="checkbox" data-perm="${p}" data-pid="${esc(idp)}" ${e ? 'checked' : ''}>${esc(t('s_' + p))}</label>`; }).join('')}</div>` };
     const list = S.admins.map(a => {
-      const owner = a.role === 'owner' || !a.role;
+      const owner = a.role === 'owner' && a.id === ownerId();
       return `<div class="card"><div class="oh"><span>${esc(a.name || a.nom || '')}${a.email ? ' · <span class="note">' + esc(a.email) + '</span>' : ''}</span><span class="st ${owner ? 's3' : a.active === false ? 's9' : 's1'}">${esc(owner ? t('team_owner') : (a.job || '') + ' · ' + (a.active === false ? t('team_inactive') : t('team_active')))}</span></div>
-      ${owner ? '' : permBoxes(a.perms, a.id) + `<div class="acts"><button class="pri" data-aa="t-save" data-id="${esc(a.id)}">${esc(t('team_save'))}</button><button data-aa="t-act" data-id="${esc(a.id)}">${esc(a.active === false ? t('team_act') : t('team_deact'))}</button>${S.confirm === 't' + a.id ? `<button class="danger" data-aa="t-del" data-id="${esc(a.id)}">${esc(t('a_confirm'))}</button>` : `<button data-aa="ask" data-k="t" data-id="${esc(a.id)}">${esc(t('team_remove'))}</button>`}</div>`}</div>`;
+      <div class="row tpub"><label><span>${esc(t('team_pub'))}</span><input data-tpub="${esc(a.id)}" maxlength="30" value="${esc(a.pub || '')}" placeholder="${esc(pubName({ name: a.name }))}"></label><button data-aa="t-pub" data-id="${esc(a.id)}">${esc(t('save'))}</button></div><p class="note">${esc(t('team_pubS'))}</p>
+      ${owner ? '' : permBoxes(a.perms, a.id, a.preset) + `<div class="acts"><button class="pri" data-aa="t-save" data-id="${esc(a.id)}">${esc(t('team_save'))}</button><button data-aa="t-act" data-id="${esc(a.id)}">${esc(a.active === false ? t('team_act') : t('team_deact'))}</button>${S.confirm === 't' + a.id ? `<button class="danger" data-aa="t-del" data-id="${esc(a.id)}">${esc(t('a_confirm'))}</button>` : `<button data-aa="ask" data-k="t" data-id="${esc(a.id)}">${esc(t('team_remove'))}</button>`}</div>`}</div>`;
     }).join('');
     if (S.listOnly) return list;
     const alog = isOwner() ? `<div class="card"><b>${esc(t('al_t'))}</b><p class="note">${esc(t('al_s'))}</p><div class="alog">${(S.alog || []).length ? S.alog.slice(0, 150).map(l => `<div class="alr"><span class="note">${esc(new Date(l.at).toLocaleString(lang() === 'ar' ? 'ar-SY' : lang()))}</span> <b>${esc(l.em || l.by)}</b> · ${esc(l.act)} <code>${esc(l.c)}/${esc(l.id)}</code><small>${esc(l.v || '')}</small></div>`).join('') : `<p class="note">${esc(t('al_none'))}</p>`}</div></div>` : '';
     const perf = isOwner() ? `<div class="card"><b>${esc(t('pf_t'))}</b><p class="note">${esc(t('pf_s'))}</p><div class="alog">${(S.perf || []).length ? S.perf.map(r => `<div class="alr"><span class="note">${esc(new Date(r.at).toLocaleString(lang() === 'ar' ? 'ar-SY' : lang()))}</span> <b>${esc((r.tot / 1000).toFixed(1))} s</b> · ${esc(r.app)} · ${esc(r.net)} · html ${esc((r.html / 1000).toFixed(1))} s<small>${esc(r.s)}</small><small>${esc(r.ua)}</small></div>`).join('') : `<p class="note">${esc(t('pf_none'))}</p>`}</div></div>` : '';
-    return `<p class="note">${esc(t('team_note'))}</p><div id="tlist" class="alist">${list}</div>${perf}${alog}
+    // contrôle des comptes de l'équipe (affichage seulement : aucune permission n'est modifiée automatiquement)
+    const AN = S.admins.filter(a => a.id !== ctx.uid()).map(a => { const P = a.perms || {}, on = PERMS.filter(p => P[p]), W = [];
+      if (!a.role) W.push(t('an_norole')); else if (a.role !== 'staff' && a.role !== 'owner') W.push(t('an_badrole', a.role));
+      if (a.role === 'owner') W.push(a.id === ownerId() ? t('an_owner') : t('an_fakeowner'));
+      const unk = Object.keys(P).filter(k => !PERMS.includes(k)); if (unk.length) W.push(t('an_unk', unk.join(', ')));
+      if (a.role === 'staff' && !on.length && a.active !== false) W.push(t('an_none'));
+      if (a.preset && ROLES[a.preset] && !(ROLES[a.preset].length === on.length && ROLES[a.preset].every(p => on.includes(p)))) W.push(t('an_mismatch', t('role_' + a.preset)));
+      if (P.audit && on.some(p => p !== 'audit' && p !== 'tech')) W.push(t('an_audit'));
+      return W.length ? `<div class="alr"><b>${esc(a.name || a.email || a.id)}</b> · ${W.map(esc).join(' · ')}</div>` : ''; }).filter(Boolean);
+    const anom = `<div class="card tanom"><b>🛡️ ${esc(t('an_t'))}</b><p class="note">${esc(t('an_s'))}</p>${AN.length ? `<div class="alog">${AN.join('')}</div>` : `<p class="note">✓ ${esc(t('an_ok'))}</p>`}</div>`;
+    return `<p class="note">${esc(t('team_note'))}</p>${S.msg || S.terr ? `<p class="tbanner ${S.terr ? 'err' : 'ok'}" role="status">${esc(S.terr || S.msg)}</p>` : ''}<div id="tlist" class="alist">${list}</div>${anom}${perf}${alog}
       <div class="card" id="tnew"><b>${esc(t('team_add'))}</b>
       <div class="row"><label><span>${esc(t('team_name'))}</span><input id="tnm" maxlength="60"></label><label><span>${esc(t('team_job'))}</span><select id="tjob">${T[lang()].jobs.map(j => `<option>${esc(j)}</option>`).join('')}</select></label></div>
       <div class="row"><label><span>${esc(t('em'))}</span><input id="tem" type="email" autocomplete="off"></label><label><span>${esc(t('team_pw'))}</span><input id="tpw" autocomplete="off"></label></div>
       <button data-aa="t-gen">${esc(t('team_gen'))}</button>
       <div style="font-weight:600;font-size:14px">${esc(t('team_perms'))}</div>${permBoxes({}, 'new')}
-      <p class="err" id="terr" role="alert"></p><p class="note" id="tmsg" aria-live="polite">${esc(S.msg)}</p>
+      <p class="err" id="terr" role="alert">${esc(S.terr || '')}</p><p class="note" id="tmsg" aria-live="polite">${esc(S.msg)}</p>
       <button class="pri" data-aa="t-new">${esc(t('team_create'))}</button></div>`;
   }
 
@@ -527,13 +629,20 @@ export function initAdmin(ctx) {
   setInterval(() => { if (S.sec === 'map' && document.getElementById('amap')) drawMap(); }, 20000);
 
   // ---------- rendu ----------
+  let posStop = null, posSync = () => {};
+  function legacyScreen() {
+    $('#anav').innerHTML = ''; $$('.asec').forEach(e => e.hidden = true); const n = $('#anoacc'); n.hidden = false;
+    n.innerHTML = `<div class="card"><b>🛡️ ${esc(t('lg_t'))}</b><p class="note">${esc(t('lg_s'))}</p><p>${esc(t('lg_uid'))} <code dir="ltr">${esc(ctx.uid())}</code></p></div>`;
+  }
   function render() {
-    const ss = secs(); if (!ss.includes(S.sec)) S.sec = ss[0] || 'dash';
+    if (legacy()) return legacyScreen();
+    const ss = secs(); if (!ss.includes(S.sec)) S.sec = ss[0] || 'dash'; try { posSync(); } catch (e) {}
     const pendD = S.allPros.filter(p => (p.status || 'pending') === 'pending').length, pendR = ctx.restos().filter(r => (r.status || 'pending') === 'pending').length, pendF = S.fleets.filter(x => (x.status || 'pending') === 'pending').length;
     const pendFin = S.buys.filter(x => x.status === 'pending').length + S.wds.filter(x => x.status === 'pending').length, pendDash = todoItems().reduce((a, x) => a + x.n, 0) + S.alerts.filter(x => !x.seen).length;
-    const badge = { dash: pendDash, drivers: pendD, restos: pendR, fleets: pendF, finance: pendFin };
+    const ivN = ctx.inv ? ctx.inv().list().filter(i => i.status === 'pending' || i.status === 'dispute').length : 0;
+    const badge = { billing: ivN, dash: pendDash, drivers: pendD, restos: pendR, fleets: pendF, finance: pendFin, support: supN.msgs || 0 };
     // menu latéral structuré par domaine (pilotage, opérations, finance, configuration)
-    const GR = [['g_pilot', ['dash', 'map']], ['g_ops', ['orders', 'drivers', 'fleets', 'restos', 'clients']], ['g_fin', ['finance', 'treso', 'cash']], ['g_mkt', ['growth']], ['g_conf', ['cities', 'settings', 'team', 'tech']]];
+    const GR = [['g_pilot', ['dash', 'map']], ['g_sup', ['support', 'connect', 'help']], ['g_ops', ['orders', 'drivers', 'fleets', 'restos', 'clients']], ['g_fin', ['finance', 'billing', 'treso', 'cash']], ['g_mkt', ['growth']], ['g_conf', ['cities', 'company', 'settings', 'team', 'tech']]];
     const nb = s => `<button data-asec="${s}" class="${s === S.sec ? 'on' : ''}" ${s === S.sec ? 'aria-current="page"' : ''}>${ico(s)}<span>${esc(t('s_' + s))}</span>${badge[s] ? `<i>${badge[s]}</i>` : ''}</button>`;
     $('#anav').innerHTML = GR.map(([g, L]) => { const x = L.filter(s => ss.includes(s)); return x.length ? `<div class="cx-nav-group">${esc(t(g))}</div>${x.map(nb).join('')}` : ''; }).join('') + ss.filter(s => !GR.some(([, L]) => L.includes(s))).map(nb).join('');
     const grp = (GR.find(([, L]) => L.includes(S.sec)) || [''])[0];
@@ -541,28 +650,33 @@ export function initAdmin(ctx) {
     if ($('#ahead').dataset.k !== hk) { $('#ahead').dataset.k = hk; $('#ahead').innerHTML = `<div><div class="crumb">Speed Admin${grp ? ' › ' + esc(t(grp)) : ''}</div><h2>${esc(t('s_' + S.sec))}</h2><p class="note">${esc(t('sd_' + S.sec))}</p></div>
       <div class="agsr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="agq" type="search" autocomplete="off" placeholder="${esc(t('gs_ph'))}" value="${esc(gsOld)}"><div class="asr" id="agr" hidden></div></div>${roOnly() ? `<p class="banner">🔒 ${esc(t('ro_note'))}</p>` : ''}`; }
     $$('.asec').forEach(e => e.hidden = e.id !== 'as-' + S.sec);
+    const dkBack = S.dkPrev !== S.sec; S.dkPrev = S.sec; // retour dans Speed Support : la conversation affichée est marquée lue
     $('#anoacc').hidden = ss.length > 1 || can('orders');
     const el = $('#as-' + S.sec), focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.aq : null, tvF = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tv : null;
     if (S.sec === 'map') { if (!el.querySelector('#amap')) el.innerHTML = `<div class="amapw"><div id="amap"></div></div><div id="amapl" class="fpanel"></div>`; drawMap(); }
     if (S.sec === 'tech' && !S.bugW && ctx.store) { S.bugW = true; const st = ctx.store(); st.watch('errlog', [['at', '>=', Date.now() - 14 * 864e5]], d => { S.errlog = d || []; if (S.sec === 'tech') render(); }, 1000); st.watch('bugs', [], d => { S.bugs = d || []; if (S.sec === 'tech') render(); }, 500); }
-    const fn = S.sec === 'map' ? null : { dash, orders, drivers, fleets, restos, clients, finance: () => books() + finance(), treso: () => TR.html(), secu: secuSec, help: () => HA.html(), support: () => SP.html(), dispatch: () => DP.html(), profit: () => DP.profit(), team, cash: cashSec, cities, tech, growth }[S.sec];
+    const fn = S.sec === 'map' ? null : { dash, orders, drivers, fleets, restos, clients, finance: () => topupTestCard() + books() + finance(), treso: () => TR.html(), billing: () => (ctx.inv ? ctx.inv().adminHtml() : ''), company: () => (ctx.inv ? ctx.inv().companyHtml() : ''), secu: secuSec, help: () => HA.html(), support: () => SP.html(), connect: () => CXA.html(), dispatch: () => DP.html(), profit: () => DP.profit(), team, cash: cashSec, cities, tech, growth }[S.sec];
     { const v = document.getElementById('v-admin'); if (v) v.classList.toggle('ro', roOnly()); }
     if (S.sec === 'team' && el.querySelector('#tnew') && el.dataset.lang === lang()) { S.listOnly = true; $('#tlist').innerHTML = team(); S.listOnly = false; $('#tmsg').textContent = S.msg; }
-    else if (fn) { el.innerHTML = fn(); el.dataset.lang = lang(); }
+    else if (S.sec === 'support' && SP.tab() === 'conv' && dkRoot && el.contains(dkRoot) && el.dataset.lang === lang()) { if (dkBack && DK.state.sel) DK.select(DK.state.sel); const ch = el.querySelector('.sptabs'); if (ch) { const tmp = document.createElement('div'); tmp.innerHTML = fn(); const nt = tmp.querySelector('.sptabs'); if (nt && nt.innerHTML !== ch.innerHTML) ch.innerHTML = nt.innerHTML; } }
+    else if (fn) { el.innerHTML = fn(); el.dataset.lang = lang(); if (S.sec === 'support') { const slot = el.querySelector('#spdesk'); if (slot) { startDesk(); slot.replaceWith(dkRoot); DK.draw(); if (DK.state.sel) DK.select(DK.state.sel); } } }
     const bk = $('#v-admin .back'); if (bk) bk.hidden = true;
     if (focus) { const i = el.querySelector(`[data-aq="${focus}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
     if (tvF && S.sec === 'treso') { const i = el.querySelector(`[data-tv="${tvF}"]`); if (i && i.type !== 'file') i.focus(); }
   }
 
   // ---------- actions ----------
-  document.addEventListener('change', e => { const c = e.target.closest('#v-admin [data-perm]'); if (c) { (S.edit[c.dataset.pid] = S.edit[c.dataset.pid] || {})[c.dataset.perm] = c.checked; } });
+  document.addEventListener('change', e => { const c = e.target.closest('#v-admin [data-perm]'); if (c) { const E = (S.edit[c.dataset.pid] = S.edit[c.dataset.pid] || {}); E[c.dataset.perm] = c.checked;
+    const on = PERMS.filter(p => (document.querySelector(`[data-perm="${p}"][data-pid="${CSS.escape(c.dataset.pid)}"]`) || {}).checked), sel = document.querySelector(`select[data-role="${CSS.escape(c.dataset.pid)}"]`);
+    const k = Object.keys(ROLES).find(r => ROLES[r].length === on.length && ROLES[r].every(p => on.includes(p))) || '';   // droits = un rôle prédéfini ? sinon « Personnalisé »
+    E.__preset = k; if (sel) sel.value = k; } });
   // recherche globale : commandes, chauffeurs, restaurants, clients, flottes (dans les données déjà chargées : aucune lecture Firebase en plus)
   function gsearch(q) {
     const box = $('#agr'); if (!box) return; q = String(q || '').trim().toLowerCase(); if (q.length < 2) { box.hidden = true; box.innerHTML = ''; return; }
     const hit = (...v) => v.some(x => String(x || '').toLowerCase().includes(q)), R = [];
     if (canR('orders')) ctx.orders().filter(o => hit(o.no, o.id, o.cname, o.pname, o.rname)).slice(0, 6).forEach(o => R.push(['orders', o.no || o.id, `#${o.no || o.id.slice(0, 6)}`, [o.cname, o.pname, o.rname].filter(Boolean).join(' · ')]));
     if (canR('drivers')) (S.allPros.length ? S.allPros : ctx.pros()).filter(p => hit(p.name, p.plate, priv(p.id).pro && priv(p.id).pro.ph)).slice(0, 5).forEach(p => R.push(['drivers', p.name, p.name, t('s_drivers')]));
-    if (canR('restos')) ctx.restos().filter(x => hit(x.name, x.phone, x.owner)).slice(0, 5).forEach(x => R.push(['restos', x.name, x.name, t('s_restos')]));
+    if (canR('restos')) ctx.restos().filter(x => hit(x.name, x.phone || (priv(x.id).resto || {}).ph, x.owner)).slice(0, 5).forEach(x => R.push(['restos', x.name, x.name, t('s_restos')]));
     if (canR('clients')) (S.privs || []).filter(x => x.client && hit(x.client.fn, x.client.ln, x.client.ph)).slice(0, 5).forEach(x => R.push(['clients', x.client.fn || '', ((x.client.fn || '') + ' ' + (x.client.ln || '')).trim(), t('s_clients')]));
     if (canR('drivers')) (S.fleets || []).filter(x => hit(x.name, x.owner, x.phone)).slice(0, 3).forEach(x => R.push(['fleets', x.name, x.name, t('s_fleets')]));
     box.hidden = false; box.innerHTML = R.length ? R.map(([k, v, a, b]) => `<button data-gs="${esc(k)}" data-gv="${esc(v)}">${ico(k)}<span><b>${esc(a)}</b> <small>${esc(b)}</small></span></button>`).join('') : `<p class="note" style="padding:12px">${esc(t('none'))}</p>`;
@@ -571,8 +685,9 @@ export function initAdmin(ctx) {
     if (!e.target.closest('.agsr')) { const b = $('#agr'); if (b) b.hidden = true; } });
   document.addEventListener('input', e => { if (e.target.id === 'agq') { gsearch(e.target.value); return; } const q = e.target.closest('[data-aq]'); if (q) { S.q[q.dataset.aq] = q.value; render(); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-rcm]'); if (!f || !can('restos')) return; const v = f.value.trim(), n = +v;
-    if (v !== '' && !(n >= 0 && n <= 50)) { f.value = ''; return; } store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).catch(err => alert(err.message || err)); });
-  document.addEventListener('change', e => { const r = e.target.closest('#v-admin [data-role]'); if (r && ROLES[r.value]) { const pid = r.dataset.role; S.edit[pid] = Object.fromEntries(PERMS.map(p => [p, ROLES[r.value].includes(p)])); $$(`[data-perm][data-pid="${CSS.escape(pid)}"]`).forEach(c => { c.checked = ROLES[r.value].includes(c.dataset.perm); }); } });
+    if (v !== '' && !(n >= 0 && n <= 50)) { f.value = ''; return; } const r0 = ctx.restos().find(x => x.id === f.dataset.rcm) || {}, was = r0.comm ?? null;
+    store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).then(() => { if (window.__commLog) window.__commLog('resto', was, v === '' ? null : n, f.dataset.rcm); }).catch(err => alert(err.message || err)); });
+  document.addEventListener('change', e => { const r = e.target.closest('#v-admin select[data-role]'); if (r) (S.edit[r.dataset.role] = S.edit[r.dataset.role] || {}).__preset = ROLES[r.value] ? r.value : ''; if (r && ROLES[r.value]) { const pid = r.dataset.role; S.edit[pid] = { ...Object.fromEntries(PERMS.map(p => [p, ROLES[r.value].includes(p)])), __preset: r.value }; $$(`[data-perm][data-pid="${CSS.escape(pid)}"]`).forEach(c => { c.checked = ROLES[r.value].includes(c.dataset.perm); }); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-df]'); if (f) { S.df = S.df || {}; S.df[f.dataset.df] = f.dataset.df === 'per' ? +f.value : f.value; render(); } });
   document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !can('drivers')) return; const v = f.value.trim(); await store().put('pros', f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }, true).catch(x => alert(x.message || x)); });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-afs]'); if (f) { S.f[f.dataset.afs] = f.value; render(); } });
@@ -604,6 +719,8 @@ export function initAdmin(ctx) {
       const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'), l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); l.download = `speed-comptabilite-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(l); l.click(); l.remove(); return; }
     if (a === 'mnt-save' && isOwner()) { const M = { msg: ($('#mntmsg').value || '').trim().slice(0, 160), by: ctx.uid(), at: Date.now() }; document.querySelectorAll('[data-mnt]').forEach(x => { M[x.dataset.mnt] = x.checked; });
       const ok = await ctx.put('config', 'maint', M, false); const m = $('#mntok'); if (m) m.textContent = ok ? '✓ ' + t('saved') : t('refused'); return; }
+    if (a === 'co-sim') { const v = ($('#cosim') || {}).value; S.costSim = v === '' ? null : Math.max(0, +v || 0); render(); return; }
+    if (a === 'co-bud' && isOwner()) { costBud.set(($('#cobud') || {}).value); render(); return; }
     if (a === 'bk-json' && isOwner()) { const D = { at: new Date().toISOString(), orders: ctx.orders(), pros: S.allPros, restos: ctx.restos(), fleets: S.fleets, private: S.privs, wallets: S.wals, ledger: S.ledger, cashset: S.cash, admins: S.admins, config: S.conf };
       const a2 = document.createElement('a'); a2.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' })); a2.download = `speed-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a2); a2.click(); a2.remove(); return; }
     if (a === 'ar-go' || a === 'ar-more') { const A = S.arch; A.open = true; A.from = $('#arf').value; A.to = $('#art').value; A.q = $('#arq').value.trim();
@@ -678,7 +795,9 @@ export function initAdmin(ctx) {
     if (a === 'wd-rej') {
       const x = S.wds.find(y => y.id === id); if (!x || x.status !== 'pending') return;
       b.disabled = true; const wl = await st.get('wallets', x.uid).catch(() => null);
-      await st.batch([['wd', id, { status: 'rejected', doneAt: Date.now() }], ['wallets', x.uid, { bal: ((wl && +wl.bal) || 0) + x.amt, op: 'adm', ref: id, at: Date.now() }]]).catch(e => console.warn(e));
+      // retrait d'un restaurant refusé : l'argent revient sur son solde et sera repris une seule fois sur sa prochaine facture
+      const isR = ctx.restos().some(r => r.id === x.uid);
+      await st.batch([['wd', id, { status: 'rejected', doneAt: Date.now(), ...(isR ? { inv: '' } : {}) }], ['wallets', x.uid, { bal: ((wl && +wl.bal) || 0) + x.amt, op: 'adm', ref: id, at: Date.now() }]]).catch(e => console.warn(e));
     }
     if (a === 'f-ok') await ctx.put('fleets', id, { status: 'approved', okAt: Date.now() }, true);
     if (a === 'f-no') await ctx.put('fleets', id, { status: 'suspended' }, true);
@@ -698,6 +817,7 @@ export function initAdmin(ctx) {
         S.open.priv = { ...(S.open.priv || {}), [role]: nv }; S.open.ed = false; S.msg = t('ed_ok');
       } catch (x) { console.warn(x); b.disabled = false; $('#ederr').textContent = t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); return; }
     }
+    if (a === 'c-file' || a === 'f-file') { S.open = S.open && S.open.id === id ? null : { id }; render(); return; }
     if (a === 'd-file' || a === 'r-file') {
       if (S.open && S.open.id === id) { S.open = null; render(); return; }
       if (b.dataset.rq != null) { const k = a === 'd-file' ? 'drivers' : 'restos'; S.f[k] = 'all'; S.q[k] = b.dataset.rq; }
@@ -719,9 +839,22 @@ export function initAdmin(ctx) {
     if (a.startsWith('t-') && !isOwner()) return;
     if (a === 't-gen') { const c = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#%'; const r = crypto.getRandomValues(new Uint32Array(14)); $('#tpw').value = [...r].map(x => c[x % c.length]).join(''); return; }
     const perms = pid => Object.fromEntries(PERMS.map(p => [p, !!(document.querySelector(`[data-perm="${p}"][data-pid="${pid}"]`) || {}).checked]));
-    if (a === 't-save') { if (await ctx.put('admins', id, { perms: perms(id) }, true)) { delete S.edit[id]; S.msg = t('team_saved'); } }
-    if (a === 't-act') { const x = S.admins.find(y => y.id === id); await ctx.put('admins', id, { active: x && x.active === false }, true); }
-    if (a === 't-del') { S.confirm = null; await st.del('admins', id).catch(() => {}); }
+    // chaque changement d'un membre : écrit avec sa ligne d'historique « teamlog » dans la même opération (exigé par les règles)
+    const teamWrite = async (uid, data, act) => { const now = Date.now(), x = S.admins.find(y => y.id === uid) || {};
+      const snap = v => ({ role: v.role || '', preset: v.preset || '', perms: v.perms || {}, active: v.active !== false });
+      await st.batch([['admins', uid, { ...data, updAt: now }], ['teamlog', uid + '_' + now, { uid, by: ctx.uid(), byName: (adm() || {}).name || '', at: now, act, before: snap(x), after: snap({ ...x, ...data }) }]]); };
+    const teamErr = x => { const c = String((x && x.code) || x || ''); return /permission/i.test(c) ? t('team_errRules') : t('refused') + (c ? ' (' + c.slice(0, 60) + ')' : ''); };
+    const teamDo = async (fn, okMsg) => { S.terr = ''; try { await fn(); S.msg = okMsg; } catch (x) { console.warn(x); S.msg = ''; S.terr = teamErr(x); } render(); };
+    if (a === 't-pub' && isOwner()) { const i = document.querySelector(`[data-tpub="${CSS.escape(id)}"]`), v = (i ? i.value : '').trim().slice(0, 30);
+      if (/@|https?:|www\./i.test(v)) { alert(t('team_pubS')); return; }
+      return teamDo(() => id === ctx.uid() ? st.put('admins', id, { pub: v }, true) : teamWrite(id, { role: 'staff', pub: v }, 'pub'), t('team_saved')); }
+    const presetSel = pid => { const v = ((document.querySelector(`select[data-role="${CSS.escape(pid)}"]`) || {}).value) || ''; return ROLES[v] ? v : ''; };
+    if (a === 't-save') { const x = S.admins.find(y => y.id === id); if (!x || x.role === 'owner' || id === ctx.uid()) return;   // le propriétaire ne se modifie pas ici ; un compte sans rôle reçoit ici son rôle « équipe »
+      const P = perms(id), k = presetSel(id); return teamDo(async () => { await teamWrite(id, { role: 'staff', perms: P, preset: k }, x.role === 'staff' ? 'role' : 'assign'); delete S.edit[id]; }, t('team_savedRole', k ? t('role_' + k) : t('role_custom'))); }
+    if (a === 't-act') { const x = S.admins.find(y => y.id === id); if (!x || x.role === 'owner' || id === ctx.uid()) return;
+      return teamDo(() => teamWrite(id, { role: 'staff', active: x.active === false, perms: x.perms || {}, preset: x.preset || '' }, x.active === false ? 'activate' : 'deactivate'), t('team_saved')); }
+    if (a === 't-del') { S.confirm = null; const x = S.admins.find(y => y.id === id) || {}; if (x.role === 'owner' || id === ctx.uid()) return;
+      return teamDo(async () => { const now = Date.now(); await st.put('teamlog', id + '_' + now, { uid: id, by: ctx.uid(), at: now, act: 'remove', before: { role: x.role || '', preset: x.preset || '', perms: x.perms || {} } }); await st.del('admins', id); }, t('team_saved')); }
     if (a === 't-new') {
       const name = $('#tnm').value.trim(), email = $('#tem').value.trim().toLowerCase(), pw = $('#tpw').value, job = $('#tjob').value, err = $('#terr');
       if (!name) { err.textContent = t('team_errName'); $('#tnm').focus(); return; }
@@ -730,12 +863,12 @@ export function initAdmin(ctx) {
       b.disabled = true; err.textContent = '';
       try {
         const uid = await st.createUser(email, pw);
-        await st.put('admins', uid, { role: 'staff', name, email, job, perms: perms('new'), active: true, createdAt: Date.now() });
+        await teamWrite(uid, { role: 'staff', name, email, job, perms: perms('new'), preset: presetSel('new'), active: true, createdAt: Date.now() }, 'create');
         S.msg = t('team_created', email, pw); delete S.edit.new; ['tnm', 'tem', 'tpw'].forEach(i => $('#' + i).value = ''); $$('[data-pid="new"]').forEach(c => c.checked = false);
       } catch (x) {
         console.warn(x); const c = (x && x.code) || '';
         err.textContent = c === 'auth/email-already-in-use' ? t('team_errExists') : c === 'auth/weak-password' ? t('team_errPw') : c === 'auth/invalid-email' ? t('team_errEmail')
-          : c === 'auth/operation-not-allowed' ? t('team_errProvider') : c === 'permission-denied' ? t('team_errRules') : t('refused') + (c ? ' (' + c + ')' : '');
+          : c === 'auth/operation-not-allowed' ? t('team_errProvider') : teamErr(x);
       }
       finally { b.disabled = false; }
     }
@@ -748,18 +881,26 @@ export function initAdmin(ctx) {
     // positions précises : collection pos (seulement l'équipe, la flotte et le client de la course peuvent la lire)
     const mix = () => { S.allPros = (S.prosRaw || []).map(p => { const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
     if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); });
-    if (can('drivers') || can('orders')) st.watch('pos', [['on', '==', true]], d => { S.pos = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); });
+    // positions GPS précises : écoutées seulement quand la carte est affichée (chaque position envoyée par un chauffeur en course
+    // = 1 lecture par onglet d'administration qui l'écoute ; ailleurs, la position approchée des fiches chauffeurs suffit)
+    if (can('drivers') || can('orders')) { const sync = () => { const on = S.sec === 'map' && !document.hidden;
+        if (on && !posStop) posStop = st.watch('pos', [['on', '==', true]], d => { S.pos = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); });
+        if (!on && posStop) { posStop(); posStop = null; S.pos = {}; mix(); } };
+      posSync = sync; document.addEventListener('visibilitychange', sync); sync(); }
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
     if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', '2026-12-14').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v24-2026-12-11').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });
     if (isOwner()) st.watch('admins', [], d => { S.admins = d; ctx.rerender(); });
     if (can('orders') || can('clients') || can('support')) st.watch('tickets', [], d => { S.tk = d || []; ctx.rerender(); });
+    if (can('support') || canR('orders') || can('clients')) startDesk();
+    // anciens numéros client / chauffeur restés dans des commandes : nettoyés
+    if (can('orders')) setTimeout(scrubPhones, 8000);
     if (can('marketing') || canR('settings')) st.watch('banners', [], d => { S.ban = d || []; ctx.rerender(); });
     if (can('marketing') || canR('finance')) st.watch('coupons', [], d => { S.cpns = d || []; ctx.rerender(); });
     if (can('orders')) st.watch('sos', [], d => { S.sos = d || []; ctx.rerender(); });
@@ -767,6 +908,7 @@ export function initAdmin(ctx) {
     if (canR('orders') || canR('settings')) { st.watch('dsim', [], d => { S.dsim = d || []; if (S.sec === 'dispatch' || S.sec === 'profit') ctx.rerender(); }, 200); st.watch('dstat', [], d => { S.dstat = d || []; }, 60); }
     // Speed Support : employés disponibles et commandes accompagnées
     if (can('support') || can('orders') || can('clients')) { st.watch('agents', [], d => { S.agents = d || []; if (S.sec === 'support') ctx.rerender(); }); st.watch('assist', [], d => { S.assist = d || []; if (S.sec === 'support') ctx.rerender(); }, 200); }
+    if (canR('finance') && ctx.inv) { ctx.inv().startAdmin(); st.watch('refresp', [], d => { S.resp = d || []; ctx.rerender(); }); }
     if (canR('finance')) { st.watch('cashset', [], d => { S.cash = d || []; if (S.sec === 'cash') ctx.rerender(); }, 5000); st.watch('ledger', [], d => { S.ledger = d || []; if (S.sec === 'finance') ctx.rerender(); }, 5000); }
     // sécurité des comptes : état de vérification et historique (lecture seule ; jamais de code ni de mot de passe)
     if (canR('clients') || can('support')) { st.watch('secacct', [], d => { S.secA = d || []; if (S.sec === 'secu') ctx.rerender(); }, 2000); st.watch('seclog', [['at', '>=', Date.now() - 30 * 864e5]], d => { S.secL = (d || []).sort((a, b) => b.at - a.at); if (S.sec === 'secu') ctx.rerender(); }, 1000); }
@@ -779,5 +921,6 @@ export function initAdmin(ctx) {
     const rs = ctx.restos().filter(r => !String(r.id).startsWith('sample')).map(r => ({ id: r.id, role: 'resto', name: r.name || '', phone: r.phone || (priv(r.id).resto || {}).ph || '' }));
     return [...pr, ...rs];
   }
-  return { render, watch, can, canR, isOwner, people };
+  return { resp: () => S.resp || [], wals: () => S.wals || [], wdsAll: () => S.wds || [], cashAll: () => S.cash || [], render, watch, can, canR, isOwner, people, priv: id => priv(id), billing: () => (S.conf || {}).billing || null, ordersFrom: () => Date.now() - 90 * 864e5,
+    walC: rid => { const w = (S.wals || []).find(x => x.id === rid); return (w && +w.bal) || 0; } };
 }

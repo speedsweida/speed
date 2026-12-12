@@ -1,8 +1,10 @@
 // Tests des règles Firestore (portefeuille, verrouillage des infos) : lancés sur GitHub Actions avec l'émulateur
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 } });
+import { createHash } from 'node:crypto';
+const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
+function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
 async function t(name, p, ok) { try { await (ok ? assertSucceeds(p) : assertFails(p)); pass++; console.log('✓', name); } catch (e) { fail++; console.log('✗', name, '\n   ', e.message.split('\n')[0]); } }
 await env.withSecurityRulesDisabled(async c => {
   const d = c.firestore();
@@ -113,6 +115,7 @@ await t('fleet removes driver', fl.doc('pros/drv').update({ fleet: '', fleetName
 await t('driver cannot change his name (pros)', drv.doc('pros/drv').update({ name: 'Faux' }), false);
 await t('driver can still go online', drv.doc('pros/drv').update({ online: true }), true);
 await t('driver cannot change his phone (private)', drv.doc('private/drv').update({ 'pro.ph': '0999' }), false);
+await t('driver saves his sign-in account (login)', drv.doc('private/drv').set({ login: 'k@m' }, { merge: true }), true);
 await t('driver account cannot add a client profile', drv.doc('private/drv').update({ client: { fn: 'K', ph: '0944' } }), false);
 await t('driver account cannot order', drv.doc('orders/x1').set({ cid: 'drv', status: 0, service: 'taxi', total: 5 }), false);
 await t('client orders', mko(cli, 'cli', 'x2', { cid: 'cli', status: 0, service: 'taxi', total: 5 }), true);
@@ -255,6 +258,13 @@ await t('order adds 1 to its hour (first)', cli.doc('demand/h13').set({ n: 1 }),
 await t('order adds 1 to its hour', cli.doc('demand/h13').set({ n: 2 }), true);
 await t('new hour starts at 1', drv.doc('demand/h7').set({ n: 1 }), true);
 await t('cannot jump the counter', cli.doc('demand/h13').set({ n: 50 }), false);
+// numéros de commande : 100 compteurs répartis, chacun n'avance que d'un cran
+await t('order number shard: first use starts at 0', cli.doc('counters/o42').set({ n: 0 }), true);
+await t('order number shard: +1', cli.doc('counters/o42').update({ n: 1 }), true);
+await t('order number shard: cannot jump', cli.doc('counters/o42').update({ n: 7 }), false);
+await t('order number shard: only o00 … o99', cli.doc('counters/x1').set({ n: 0 }), false);
+await t('order number shard: no extra field', cli.doc('counters/o43').set({ n: 0, x: 1 }), false);
+await t('order number shard: an anonymous visitor cannot read', env.unauthenticatedContext().firestore().doc('counters/o42').get(), false);
 await t('no other fields', cli.doc('demand/h13').set({ n: 3, x: 1 }), false);
 await t('no other docs', cli.doc('demand/z').set({ n: 1 }), false);
 await t('anyone can read demand', drv.doc('demand/h13').get(), true);
@@ -446,7 +456,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('restaurant cannot dispatch an order it has not accepted', res.doc('orders/rd2').update({ disp: { pid: 'drv', until: Date.now() + 60000 }, tried: [] }), false);
   await t('restaurant cannot assign the driver itself', res.doc('orders/rd1').update({ status: 1, pid: 'drv' }), false);
   await t('another restaurant cannot dispatch the order', thief.doc('orders/rd1').update({ disp: null, tried: [] }), false);
-  await t('rules version marker readable', cli.doc('rulesv/2026-12-14').get(), true);
+  await t('rules version marker readable', cli.doc('rulesv/v24-2026-12-11').get(), true);
   await t('old rules version marker refused', cli.doc('rulesv/2026-12-13').get(), false);
 }
 
@@ -637,11 +647,347 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('the client cannot change the agent counters', cli.doc('sup/s1').update({ cA: 9 }), false);
   await t('a client sends a photo (≤ 900 KB)', cli.doc('sup/s1/f/f1').set({ data: 'data:image/jpeg;base64,AAAA', mime: 'image/jpeg', name: 'p.jpg', size: 3, by: 'u', at: 7 }), true);
   await t('a too-large file is refused', cli.doc('sup/s1/f/f2').set({ data: 'x'.repeat(900001), mime: 'image/jpeg', name: 'p.jpg', size: 1, by: 'u', at: 7 }), false);
+  await t('no new voice message to Speed Support (file)', cli.doc('sup/s1/f/f9').set({ data: 'data:audio/webm;base64,AAAA', mime: 'audio/webm', name: 'v.webm', size: 3, by: 'u', at: 7 }), false);
+  await t('no new voice message to Speed Support (message)', cli.doc('sup/s1/m/mv').set({ by: 'u', txt: '', at: 8, att: { fid: 'f9', kind: 'voice' } }), false);
   await t('internal notes: agent writes', sup.doc('sup/s1/notes/n1').set({ by: 'sup', bn: 'S', txt: 'client fidèle', at: 8 }), true);
   await t('internal notes: the client cannot read them', cli.collection('sup/s1/notes').get(), false);
   await t('messages cannot be edited or deleted', cli.doc('sup/s1/m/m1').delete(), false);
+  // Speed Support v2 : réglée / terminée / rouverte ; l'employé ouvre une conversation ; chaque type de compte a ses conversations
+  await t('agent marks the conversation resolved', sup.doc('sup/s1').update({ st: 'res', upd: 9 }), true);
+  await t('the client cannot mark it resolved himself', cli.doc('sup/s1').update({ st: 'open', upd: 10 }), false);
+  await t('the client writes again: a resolved conversation reopens (wait)', cli.doc('sup/s1').update({ st: 'wait', upd: 10, last: { txt: 'encore', by: 'u', at: 10 }, cU: 2 }), true);
+  await t('the client ends the conversation', cli.doc('sup/s1').update({ st: 'closed', upd: 11 }), true);
+  await t('the client reopens it by writing', cli.doc('sup/s1').update({ st: 'wait', upd: 12 }), true);
+  await t('another user cannot close it', drv.doc('sup/s1').update({ st: 'closed', upd: 13 }), false);
+  const sv = { uid: 'cli', role: 'client', name: 'C', oid: '', ono: '', st: 'open', at: 1, upd: 1, last: { txt: 'Bonjour', by: 'a', at: 1 }, cU: 0, cA: 1, rU: 0, rA: 0, tU: 0, pri: 'n', app: 'go', asg: 'sup', aname: 'S', by: 'sup' };
+  await t('support agent opens a conversation with a user', sup.doc('sup/sv1').set(sv), true);
+  await t('support agent cannot open it assigned to someone else', sup.doc('sup/sv2').set({ ...sv, asg: 'other' }), false);
+  await t('a user cannot open an "agent" conversation', cli.doc('sup/sv3').set({ ...sv, asg: 'cli' }), false);
+  await t('a user cannot create a conversation already answered', cli.doc('sup/sv4').set({ ...sc, uid: 'cli', cA: 1 }), false);
+  await t('a driver opens his own support conversation', drv.doc('sup/sd1').set({ ...sc, uid: 'drv', role: 'pro', app: 'driver' }), true);
+  await t('the client cannot read the driver conversation', cli.doc('sup/sd1').get(), false);
+  await t('a restaurant opens its own support conversation', res.doc('sup/sr1').set({ ...sc, uid: 'res', role: 'resto', app: 'store' }), true);
+  await t('the driver cannot read the restaurant conversation', drv.doc('sup/sr1').get(), false);
+  // confidentialité : jamais d'adresse e-mail d'agent dans les données lues par l'utilisateur
+  await t('agent name with an e-mail is refused (conversation)', sup.doc('sup/s1').update({ aname: 'agent@speedsweida.com' }), false);
+  await t('agent name with an e-mail is refused (message)', sup.doc('sup/s1/m/m9').set({ by: 'a', txt: 'x', at: 9, aname: 'a@b.c', aid: 'sup' }), false);
+  await t('agent public name accepted', sup.doc('sup/s1').update({ aname: 'Hiba', asg: 'sup', asgBy: 'sup', asgAt: 9 }), true);
+  await t('agent fixes an old e-mail name in a message', sup.doc('sup/s1/m/m4').update({ aname: 'Hiba' }), true);
+  await t('agent cannot rewrite a message text', sup.doc('sup/s1/m/m4').update({ txt: 'autre' }), false);
+  await t('the client cannot edit an agent name', cli.doc('sup/s1/m/m4').update({ aname: 'X' }), false);
+  await t('support agent cannot open a conversation signed with an e-mail', sup.doc('sup/sv5').set({ ...sv, aname: 'x@y.z' }), false);
 }
 
+// ---------- Speed Connect : appels (écrits par le serveur), signalisation, messagerie par commande, numéros masqués ----------
+{
+  const W = f => env.withSecurityRulesDisabled(c => f(c.firestore()));
+  await W(async d => {
+    await d.doc('orders/cx1').set({ cid: 'cli', pid: 'drv', rid: 'res', status: 2, service: 'food', total: 5 });
+    await d.doc('orders/cx2').set({ cid: 'cli', pid: 'drv', rid: 'res', status: 3, service: 'food', total: 5 });
+    await d.doc('vcall/v1').set({ from: 'cli', to: 'drv', oid: 'cx1', st: 'live', at: 1, max: 120 });
+    await d.doc('vcall/v2').set({ from: 'cli', to: 'drv', oid: 'cx1', st: 'ended', at: 1, max: 120 });
+    await d.doc('vcallsec/v1').set({ uf: 'x', ut: 'y' });
+    await d.doc('contacts/cx1').set({ cid: 'cli', cphone: '0999', pcode: '1234', rid: 'res' });
+    await d.doc('contacts/cxold').set({ cid: 'cli', cphone: '0999', pphone: '0988', rid: 'res' });
+    await d.doc('orders/cx3').set({ cid: 'cli', pid: 'drv', status: 1, service: 'taxi', total: 5 });
+    await d.doc('contacts/cx3').set({ cid: 'cli', cphone: '0999' });
+    await d.doc('staff/stfc').set({ rid: 'res', perms: ['orders'], name: 'Ali', at: 1 });
+    await d.doc('staff/stfm').set({ rid: 'res', perms: ['menu'], name: 'Rami', at: 1 });
+    await d.doc('chats/cx2_drv').set({ oid: 'cx2', cid: 'cli', pid: 'drv', at: 0, last: '', by: '' });
+  });
+  const ag = as('sup');
+  await t('call: participants read it', drv.doc('vcall/v1').get(), true);
+  await t('call: a stranger cannot read it', thief.doc('vcall/v1').get(), false);
+  await W(d => d.doc('vcall/v3').set({ from: 'cli', to: 'res', tos: ['res', 'stf1'], oid: 'cx1', st: 'ring', at: 1, max: 120 }));
+  await t('call: a restaurant employee who rings can read it', as('stf1').doc('vcall/v3').get(), true);
+  await t('incoming calls query (tos array-contains)', as('stf1').collection('vcall').where('tos', 'array-contains', 'stf1').get(), true);
+  await t('call: apps cannot create or change a call (server only)', cli.doc('vcall/v9').set({ from: 'cli', to: 'drv', st: 'live', at: 1, max: 999 }), false);
+  await t('call: the duration limit cannot be changed by an app', cli.doc('vcall/v1').update({ max: 999 }), false);
+  await t('TURN credentials never readable by apps', cli.doc('vcallsec/v1').get(), false);
+  await t('signalling: participant sends an offer during the call', cli.doc('vcall/v1/sig/s1').set({ by: 'cli', t: 'offer', d: 'v=0', at: 2 }), true);
+  await t('signalling: a stranger cannot inject or read', thief.doc('vcall/v1/sig/s2').set({ by: 'thief', t: 'cand', d: '{}', at: 2 }), false);
+  await t('signalling: a stranger cannot read', thief.collection('vcall/v1/sig').get(), false);
+  await t('signalling: nothing after the end of the call', cli.doc('vcall/v2/sig/s3').set({ by: 'cli', t: 'offer', d: 'v=0', at: 2 }), false);
+  await t('statistics and quota: support team reads, apps cannot', ag.doc('connectusage/2026-12').get(), true);
+  await t('statistics: a client cannot read them', cli.doc('vcallstats/2026-12-10').get(), false);
+  // messagerie par commande
+  await t('client ↔ restaurant conversation during the order', cli.doc('chats/cx1_res_c').set({ oid: 'cx1', cid: 'cli', pid: 'res', at: 0, last: '', by: '' }), true);
+  await t('restaurant writes to the client (location, photo reference)', res.doc('chats/cx1_res_c/msgs/m1').set({ from: 'res', txt: '', at: 3, loc: { lat: 32.7, lon: 36.5 } }), true);
+  await t('another restaurant cannot join', thief.doc('chats/cx1_thief_c').set({ oid: 'cx1', cid: 'cli', pid: 'thief', at: 0, last: '', by: '' }), false);
+  await t('typing indicator', cli.doc('chats/cx1_res_c').update({ tc: 5 }), true);
+  await t('photo in the conversation (≤ 900 KB)', cli.doc('chats/cx1_res_c/f/f1').set({ data: 'data:image/jpeg;base64,AA', mime: 'image/jpeg', by: 'cli', at: 4 }), true);
+  await t('order finished → no new message', cli.doc('chats/cx2_drv/msgs/m2').set({ from: 'cli', txt: 'x', at: 5 }), false);
+  await t('order finished → history still readable', cli.collection('chats/cx2_drv/msgs').get(), true);
+  // numéros de téléphone : chauffeur ↔ client jamais ; le restaurant voit client et chauffeur ; l'équipe autorisée voit tout
+  await t('the driver cannot read the client phone (food order)', drv.doc('contacts/cx1').get(), false);
+  await t('the driver cannot read the client phone (taxi)', drv.doc('contacts/cx3').get(), false);
+  await t('the driver cannot list client phones', drv.collection('contacts').where('cid', '==', 'cli').get(), false);
+  await t('the driver cannot write his phone into the client contacts', drv.doc('contacts/cx1').update({ pphone: '0911' }), false);
+  await t('the client cannot slip a driver phone into contacts', cli.doc('contacts/cx1').update({ pphone: '0911' }), false);
+  await t('the client cannot move his contacts to another restaurant', cli.doc('contacts/cx1').update({ rid: 'thief' }), false);
+  await t('the client reads his own contacts (pick-up code)', cli.doc('contacts/cx1').get(), true);
+  await t('the client cannot read an old contacts doc holding the driver phone', cli.doc('contacts/cxold').get(), false);
+  await t('the restaurant reads the client phone of an app order', res.doc('contacts/cx1').get(), true);
+  await t('the restaurant lists the client phones of its orders', res.collection('contacts').where('rid', '==', 'res').get(), true);
+  await t('a restaurant employee (orders) reads the client phone', as('stfc').doc('contacts/cx1').get(), true);
+  await t('a restaurant employee without the orders right cannot read the client phone', as('stfm').doc('contacts/cx1').get(), false);
+  await t('another restaurant cannot read the client phone', thief.doc('contacts/cx1').get(), false);
+  await t('the restaurant reads the phone of an order it entered itself (phone order)', res.doc('contacts/st1').get(), true);
+  await t('the support team reads the phones', ag.doc('contacts/cx1').get(), true);
+  await t('the driver publishes his phone for the restaurant', drv.doc('dphone/cx1').set({ pid: 'drv', rid: 'res', ph: '0988', at: 1 }), true);
+  await t('the driver cannot address his phone to another restaurant', drv.doc('dphone/cx1').set({ pid: 'drv', rid: 'thief', ph: '0988', at: 1 }), false);
+  await t('a driver not assigned cannot publish a phone', thief.doc('dphone/cx1').set({ pid: 'thief', rid: 'res', ph: '0911', at: 1 }), false);
+  await t('no driver phone for an order without restaurant (taxi)', drv.doc('dphone/cx3').set({ pid: 'drv', rid: '', ph: '0988', at: 1 }), false);
+  await t('the restaurant reads the driver phone', res.doc('dphone/cx1').get(), true);
+  await t('the restaurant lists the driver phones of its orders', res.collection('dphone').where('rid', '==', 'res').get(), true);
+  await t('a restaurant employee (orders) reads the driver phone', as('stfc').doc('dphone/cx1').get(), true);
+  await t('the client cannot read the driver phone', cli.doc('dphone/cx1').get(), false);
+  await t('the client cannot list driver phones', cli.collection('dphone').where('rid', '==', 'res').get(), false);
+  await t('another restaurant cannot read the driver phone', thief.doc('dphone/cx1').get(), false);
+  await t('the support team reads the driver phone', ag.doc('dphone/cx1').get(), true);
+  await t('the client cannot forge a driver phone', cli.doc('dphone/cx1').set({ pid: 'cli', rid: 'res', ph: '0911', at: 1 }), false);
+  await t('restaurant business phone stays public (driver and client see it)', cli.doc('restos/res').get(), true);
+  // plus de nouveaux messages vocaux (les photos, textes et positions restent)
+  await t('voice file refused in the order chat', cli.doc('chats/cx1_res_c/f/f2').set({ data: 'data:audio/webm;base64,AA', mime: 'audio/webm', by: 'cli', at: 4 }), false);
+  await t('voice message refused in the order chat', cli.doc('chats/cx1_res_c/msgs/m7').set({ from: 'cli', txt: '', at: 6, att: { fid: 'f2', kind: 'voice' } }), false);
+  await t('photo message still allowed', cli.doc('chats/cx1_res_c/msgs/m8').set({ from: 'cli', txt: '', at: 6, att: { fid: 'f1', kind: 'img' } }), true);
+  await t('only the settings team changes Speed Connect settings', cli.doc('config/connect').set({ on: true, max: 999 }), false);
+  await W(d => d.doc('config/connect').delete());
+}
+
+// --- sécurité financière (audit décembre 2026) : chaque attaque trouvée doit être refusée ---
+{ const W = f => env.withSecurityRulesDisabled(c => f(c.firestore()));
+  await W(async d => { await d.doc('orders/fx1').set({ cid: 'cli', pid: 'drv', status: 1, total: 12.5, service: 'taxi', pname: 'Karim A' });
+    await d.doc('orders/fx2').set({ cid: 'cli', status: 0, total: 12.5, km: 10, service: 'taxi', tried: [] });
+    await d.doc('orders/fx3').set({ cid: 'cli', pid: 'drv', rid: 'res', status: 3, rstatus: 'picked', total: 15, sub: 12, fee: 3, service: 'food' });
+    await d.doc('orders/fx4').set({ cid: 'cli', pid: 'drv', rid: 'res', status: 1, total: 15, sub: 12, fee: 3, service: 'food', rstatus: 'ready' });
+    await d.doc('orders/fx5').set({ cid: 'cli', pid: 'drv', status: 1, total: 12.5, km: 10, service: 'taxi', from: 'soueida-centre', fromPos: { lat: 32.70, lon: 36.56 }, to: 'shahba' }); });
+  const neg = { cid: 'cli', cname: 'C', service: 'taxi', status: 0, km: 2, total: 1.6, rid: 'sample1', sub: -10000, tried: [] };
+  await t('ATTACK refused: order with a negative sub-total', mko(cli, 'cli', 'fxa', neg), false);
+  await t('ATTACK refused: discount without a promo code', mko(cli, 'cli', 'fxb', { cid: 'cli', cname: 'C', service: 'taxi', status: 0, km: 2, total: 0, cdisc: 10, tried: [] }), false);
+  await t('ATTACK refused: negative distance', mko(cli, 'cli', 'fxc', { cid: 'cli', cname: 'C', service: 'taxi', status: 0, km: -50, total: 0.1, tried: [] }), false);
+  await t('ATTACK refused: client takes the driver slot of an accepted order', cli.doc('orders/fx1').update({ pid: 'cli' }), false);
+  await t('ATTACK refused: client renames the driver of an accepted order', cli.doc('orders/fx1').update({ pname: 'X' }), false);
+  await t('ATTACK refused: client lowers the price before acceptance', cli.doc('orders/fx2').update({ total: 0.01 }), false);
+  await t('client may still raise his offer before acceptance', cli.doc('orders/fx2').update({ total: 14 }), true);
+  await t('client may still cancel before acceptance', cli.doc('orders/fx2').update({ status: -1 }), true);
+  await t('ATTACK refused: new destination with a fake distance (km 0)', cli.doc('orders/fx5').update({ to: 'shahba', toPos: { lat: 32.85, lon: 36.63 }, km: 0, total: 1.0, dchg: 1, dchgAt: 1 }), false);
+  await W(d => d.doc('orders/fx6').set({ cid: 'cli', pid: 'drv', status: 1, total: 12.5, km: 10, service: 'taxi', from: 'soueida-centre', to: 'shahba' }));
+  await t('ATTACK refused: village pickup, new destination dividing the price', cli.doc('orders/fx6').update({ to: 'x', toPos: { lat: 32.71, lon: 36.57 }, km: 0.1, total: 1.2, dchg: 1, dchgAt: 1 }), false);
+  await t('new destination with the real distance accepted', cli.doc('orders/fx5').update({ to: 'shahba', toPos: { lat: 32.85, lon: 36.63 }, km: 19, total: 20, dchg: 1, dchgAt: 1 }), true);
+  await t('ATTACK refused: restaurant cancels a delivered order', res.doc('orders/fx3').update({ status: -1 }), false);
+  await t('restaurant may still cancel before pickup', res.doc('orders/fx4').update({ status: -1, rstatus: 'rejected' }), true);
+  await W(d => d.doc('orders/fx4').update({ status: 1, rstatus: 'ready' }));
+  await W(d => d.doc('wallets/cli').set({ bal: 5000 }, { merge: true }));
+  const payX = (oid, amt, sh, fee, bal) => { const b = cli.batch(); b.set(cli.doc('tx/' + oid), { cid: 'cli', oid, amt, sh, to: Object.keys(sh), fee, c: 10, cl: {}, at: 4 }); b.set(cli.doc('wallets/cli'), { bal, op: 'pay', ref: oid, at: 4 }, { merge: true }); b.set(cli.doc('orders/' + oid), { paid: 'wallet' }, { merge: true }); return b.commit(); };
+  await t('ATTACK refused: wallet payment that leaves out the restaurant', payX('fx4', 1500, { drv: 1350 }, 150, 3500), false);
+  await t('ATTACK refused: driver raises his own cash-debt limit', drv.doc('pros/drv').update({ cashMax: 999999 }), false);
+}
+
+// --- photos des plats hors de la fiche restaurant (mimg/{sha256}) ---
+{ const img = 'data:image/webp;base64,' + 'UklGRkAAAABXRUJQVlA4'.repeat(50), h = createHash('sha256').update(img).digest('hex'), now = Date.now();
+  const other = 'data:image/jpeg;base64,/9j/4AAQ', ho = createHash('sha256').update(other).digest('hex');
+  await t('restaurant stores a dish photo under its content hash', res.doc('mimg/' + h).set({ d: img, rid: 'res', at: now }), true);
+  await t('anyone reads a dish photo', env.unauthenticatedContext().firestore().doc('mimg/' + h).get(), true);
+  await t('dish photos cannot be listed', cli.collection('mimg').get(), false);
+  await t('a dish photo cannot be replaced', res.doc('mimg/' + h).set({ d: img, rid: 'res', at: now + 1 }), false);
+  await t('the id must be the hash of the photo', res.doc('mimg/' + ho).set({ d: img, rid: 'res', at: now }), false);
+  await t('a client cannot store photos', cli.doc('mimg/' + ho).set({ d: other, rid: 'cli', at: now }), false);
+  await t('a restaurant cannot store a photo for another restaurant', thief.doc('mimg/' + ho).set({ d: other, rid: 'res', at: now }), false);
+  await t('only images are accepted', res.doc('mimg/' + createHash('sha256').update('data:text/html;base64,PGI+').digest('hex')).set({ d: 'data:text/html;base64,PGI+', rid: 'res', at: now }), false);
+  await t('no extra fields on a dish photo', res.doc('mimg/' + ho).set({ d: other, rid: 'res', at: now, x: 1 }), false);
+  await t('a restaurant employee with « menu » stores a photo', as('stfm').doc('mimg/' + ho).set({ d: other, rid: 'res', at: now }), true);
+}
+
+
+// --- facturation hebdomadaire des restaurants : statuts, historique obligatoire, pas de double facture ni double règlement ---
+{
+  const fin = as('fin'), fin2 = as('fin2'), aud = as('aud'), WK = 1795986000000, ID = 'i_' + WK + '_res', FP = 'a'.repeat(64);
+  const base = { rid: 'res', wk: WK, no: 'SPD-20261130-RES', rate: 10, rates: [10], n: 2, salesC: 3000, commC: 300, directC: 0, nDirect: 0, cashC: 1000, elecC: 2000, walC: 1800, cashCommC: 100, prevC: 0, prevDueC: 0, wdbackC: 0, adj: [], adjC: 0, netC: 1700, lines: [] };
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore();
+    await f.doc('admins/fin2').set({ role: 'staff', active: true, perms: { finance: true } });
+    await f.doc('wallets/res').set({ bal: 2500, op: 'x', ref: 'x', at: 1 });
+    await f.doc('orders/cx1').set({ cid: 'cli', rid: 'res', pid: 'drv', status: -1, rstatus: 'accepted', service: 'food', total: 5, sub: 4 });
+    await f.doc('orders/rf1').set({ cid: 'cli', rid: 'res', pid: 'drv', status: 3, rstatus: 'picked', service: 'food', total: 12, sub: 10, no: '771' });
+    await f.doc('orders/rf2').set({ cid: 'cli', rid: 'res', pid: 'drv', status: 3, rstatus: 'picked', service: 'food', total: 9, sub: 7, no: '772' });
+    await f.doc('orders/rf3').set({ cid: 'cli', rid: 'res', pid: 'drv', status: 3, rstatus: 'picked', service: 'food', total: 9, sub: 7, no: '773' });
+    await f.doc('restos/res2').set({ name: 'Autre', status: 'approved' }); await f.doc('wallets/res2').set({ bal: 900, op: 'x', ref: 'x', at: 1 }); });
+  const lg = (db, by, rev, from, to, act = to) => [db.doc('invlog/' + ID + '_' + rev), { inv: ID, rev, act, from, to, by, at: rev }];
+  const step = (db, upd, rev, from, to, extra = [], act = to, by = db === fin ? 'fin' : db === fin2 ? 'fin2' : 'x') => { const b = db.batch(); b.set(db.doc('inv/' + ID), { ...upd, rev }, { merge: true }); const [r, d] = lg(db, by, rev, from, to, act); b.set(r, d); extra.forEach(([p, d2, o]) => b.set(db.doc(p), d2, o || {})); return b.commit(); };
+  const create = (db, data, by = 'fin', id = ID, extra = []) => { const b = db.batch(); b.set(db.doc('inv/' + id), data); b.set(db.doc('invlog/' + id + '_1'), { inv: id, rev: 1, act: 'gen', from: '', to: 'pending', by, at: 1 }); extra.forEach(([p, d]) => b.set(db.doc(p), d)); return b.commit(); };
+  await t('restaurant cannot create its own invoice', create(res, { ...base, status: 'pending', pub: false, rev: 1 }, 'res'), false);
+  await t('finance: invoice id must be week + restaurant', create(fin, { ...base, status: 'pending', pub: false, rev: 1 }, 'fin', 'i_1_res'), false);
+  await t('finance: wrong total refused', create(fin, { ...base, netC: 9999, status: 'pending', pub: false, rev: 1 }), false);
+  await t('finance: cannot create an invoice already published', create(fin, { ...base, status: 'validated', pub: true, rev: 1 }), false);
+  // solde antérieur : une seule fois, jamais plus que le solde réel, avec son repère
+  await t('previous balance without its marker refused', create(fin, { ...base, prevC: 700, netC: 2400, status: 'pending', pub: false, rev: 1 }), false);
+  await t('absurd previous balance refused', create(fin, { ...base, prevC: 200000000, netC: 200001700, status: 'pending', pub: false, rev: 1 }, 'fin', ID, [['invprev/res', { inv: ID, prevC: 200000000, at: 1 }]]), false);
+  await t('negative previous balance refused', create(fin, { ...base, prevC: -100, netC: 1600, status: 'pending', pub: false, rev: 1 }), false);
+  await t('finance creates the weekly invoice with its previous balance (once)', create(fin, { ...base, prevC: 700, netC: 2400, status: 'pending', pub: false, rev: 1 }, 'fin', ID, [['invprev/res', { inv: ID, prevC: 700, at: 1 }]]), true);
+  await t('second invoice for the same week refused (no double invoicing)', create(fin, { ...base, status: 'pending', pub: false, rev: 1 }), false);
+  { const ID2 = 'i_' + (WK + 7 * 864e5) + '_res'; const b = fin.batch(); b.set(fin.doc('inv/' + ID2), { ...base, wk: WK + 7 * 864e5, prevC: 700, netC: 2400, status: 'pending', pub: false, rev: 1 }); b.set(fin.doc('invlog/' + ID2 + '_1'), { inv: ID2, rev: 1, act: 'gen', from: '', to: 'pending', by: 'fin', at: 1 }); b.set(fin.doc('invprev/res'), { inv: ID2, prevC: 700, at: 2 });
+    await t('previous balance can never be invoiced a second time', b.commit(), false); }
+  await t('previous-balance marker cannot be removed', fin.doc('invprev/res').delete(), false);
+  await t('previous balance frozen afterwards', step(fin, { prevC: 0, netC: 1700 }, 2, 'pending', 'pending', [], 'recalc'), false);
+  await t('restaurant cannot read an invoice awaiting validation', res.doc('inv/' + ID).get(), false);
+  await t('auditor reads invoices', aud.doc('inv/' + ID).get(), true);
+  await t('change without history line refused', fin.doc('inv/' + ID).set({ adjC: -200, netC: 2200, rev: 2 }, { merge: true }), false);
+  // remboursements : qui les prend en charge
+  const rp = (db, oid, d) => db.doc('refresp/rp_' + oid).set({ oid, amtC: 500, why: 'plat oublié', inv: '', by: db === fin ? 'fin' : 'x', at: 1, ...d });
+  await t('refund borne by the restaurant recorded', rp(fin, 'rf1', { bearer: 'resto', who: 'res' }), true);
+  await t('refund borne by the driver recorded', rp(fin, 'rf2', { bearer: 'driver', who: 'drv' }), true);
+  await t('refund borne by Speed recorded', rp(fin, 'rf3', { bearer: 'speed', who: '' }), true);
+  await t('refund charged to someone not on the order refused', rp(fin, 'cx1', { bearer: 'resto', who: 'res2' }), false);
+  await t('refund above the order price refused', fin.doc('refresp/rp_cx1').set({ oid: 'cx1', amtC: 9999, why: 'trop', inv: '', bearer: 'speed', who: '', by: 'fin', at: 1 }), false);
+  await t('one refund record per order', rp(fin, 'rf1', { bearer: 'speed', who: '' }), false);
+  await t('restaurant cannot record a refund', rp(res, 'cx1', { bearer: 'speed', who: '' }), false);
+  await t('driver reads the refunds charged to him', drv.collection('refresp').where('who', '==', 'drv').get(), true);
+  await t('refund applied to the pending invoice (same operation as the adjustment)', step(fin, { adj: [{ amtC: -500, why: 'Remboursement 771', rp: 'rp_rf1' }], adjC: -500, netC: 1900 }, 2, 'pending', 'pending', [['refresp/rp_rf1', { inv: ID, invAt: 2 }, { merge: true }]], 'adj'), true);
+  await t('refund cannot be applied twice', step(fin, { adj: [{ amtC: -500 }, { amtC: -500 }], adjC: -1000, netC: 1400 }, 3, 'pending', 'pending', [['refresp/rp_rf1', { inv: 'i_1_res', invAt: 3 }, { merge: true }]], 'adj'), false);
+  await t('refund cannot be applied without updating the invoice', fin.doc('refresp/rp_rf1').set({ inv: 'autre', invAt: 4 }, { merge: true }), false);
+  await t('cannot pay before validation', step(fin, { status: 'paid', paidC: 1900, payAt: 1, payMode: 'cash', fp: FP }, 3, 'pending', 'paid'), false);
+  // deux validations en même temps (deux employés) : une seule réussit
+  { const r = await Promise.allSettled([step(fin, { status: 'validated', pub: true }, 3, 'pending', 'validated'), step(fin2, { status: 'validated', pub: true }, 3, 'pending', 'validated')]);
+    t2('two simultaneous validations: exactly one succeeds', r.filter(x => x.status === 'fulfilled').length === 1, r.map(x => x.status)); }
+  await t('restaurant reads its validated invoice', res.doc('inv/' + ID).get(), true);
+  await t('restaurant lists its published invoices', res.collection('inv').where('rid', '==', 'res').where('pub', '==', true).get(), true);
+  await t('other restaurant cannot read it', thief.doc('inv/' + ID).get(), false);
+  await t('amounts frozen after validation', step(fin, { status: 'due', netC: 99999, walC: 99999 + 100 - 700 + 500 }, 4, 'validated', 'due'), false);
+  await t('cannot unpublish', step(fin, { status: 'due', pub: false }, 4, 'validated', 'due'), false);
+  await t('awaiting payment', step(fin, { status: 'due' }, 4, 'validated', 'due'), true);
+  await t('history line cannot be rewritten', fin.doc('invlog/' + ID + '_4').set({ inv: ID, rev: 4, act: 'x', from: 'a', to: 'b', by: 'fin', at: 9 }), false);
+  const PAY = { status: 'paid', paidC: 1900, payAt: 5, payMode: 'sham', payRef: 'SC-1', fp: FP }, share = 1800 + 700;
+  const ok = (by = 'fin') => [['wallets/res', { bal: 2500 - share, op: 'inv', ref: ID, at: 5 }], ['cashset/inv_' + ID, { who: 'res', kind: 'r', amt: 1, by, at: 5 }]];
+  await t('paid without taking the share (week + previous balance) from the balance refused', step(fin, PAY, 5, 'due', 'paid', [ok()[1]]), false);
+  await t('balance taken only for the week (previous balance forgotten) refused', step(fin, PAY, 5, 'due', 'paid', [['wallets/res', { bal: 2500 - 1800, op: 'inv', ref: ID, at: 5 }], ok()[1]]), false);
+  await t('balance would become negative: refused', step(fin, PAY, 5, 'due', 'paid', [['wallets/res', { bal: -1, op: 'inv', ref: ID, at: 5 }], ok()[1]]), false);
+  await t('paid amount must equal the net', step(fin, { ...PAY, paidC: 1700 }, 5, 'due', 'paid', ok()), false);
+  await t('paid without document fingerprint refused', step(fin, { ...PAY, fp: '' }, 5, 'due', 'paid', ok()), false);
+  await t('auditor cannot record a payment', step(aud, PAY, 5, 'due', 'paid', ok('aud')), false);
+  // deux règlements en même temps : un seul passe ; le solde n'est débité qu'une fois
+  { const r = await Promise.allSettled([step(fin, PAY, 5, 'due', 'paid', ok()), step(fin2, PAY, 5, 'due', 'paid', ok('fin2'))]);
+    t2('two simultaneous payments: exactly one succeeds', r.filter(x => x.status === 'fulfilled').length === 1, r.map(x => x.status)); }
+  await env.withSecurityRulesDisabled(async c => { const w = (await c.firestore().doc('wallets/res').get()).data(); t2('balance debited once (25,00 − 18,00 − 7,00 = 0)', w.bal === 0 && w.op === 'inv', w); });
+  // reprise après coupure : le même règlement renvoyé une 2e fois est refusé (rien n'est doublé)
+  await t('payment sent again after a connection cut: refused', step(fin, PAY, 6, 'due', 'paid', ok()), false);
+  await t('paid invoice cannot be modified', step(fin, { payRef: 'autre' }, 6, 'paid', 'paid'), false);
+  await t('paid invoice cannot go back to dispute', step(fin, { status: 'dispute', dispute: 'x' }, 6, 'paid', 'dispute'), false);
+  await t('no second payment on the balance with the same invoice', fin.doc('wallets/res').set({ bal: 0, op: 'inv', ref: ID, at: 7 }), false);
+  await t('invoices cannot be deleted', fin.doc('inv/' + ID).delete(), false);
+  // historique des commissions
+  await t('commission change logged by the settings team', boss.doc('commlog/c1').set({ k: 'rcomm', from: 12, v: 20, at: 5, by: 'boss' }), true);
+  await t('commission history cannot be rewritten', boss.doc('commlog/c1').set({ k: 'rcomm', from: 12, v: 5, at: 5, by: 'boss' }), false);
+  await t('finance alone cannot log a commission change', fin.doc('commlog/c2').set({ k: 'rcomm', from: 12, v: 20, at: 5, by: 'fin' }), false);
+  // coordonnées et logo de Speed
+  await t('finance edits Speed official details', fin.doc('config/billing').set({ name: 'Speed', tid: 'SY-1' }, { merge: true }), true);
+  await t('a restaurant cannot edit Speed details', res.doc('config/billing').set({ name: 'X' }, { merge: true }), false);
+  await t('logo stored once under its fingerprint', fin.doc('brand/h1').set({ d: 'data:image/png;base64,AAAA', at: 1 }), true);
+  await t('logo cannot be replaced (old invoices keep theirs)', fin.doc('brand/h1').set({ d: 'data:image/png;base64,BBBB', at: 2 }), false);
+  await t('only images as logo', fin.doc('brand/h2').set({ d: 'data:text/html;base64,AAAA', at: 1 }), false);
+  // comptes chauffeur et restaurant : soldes séparés ; retrait du chauffeur seulement
+  const wdr = (db, u, id, amt, bal) => { const b = db.batch(); b.set(db.doc('wd/' + id), { uid: u, amt, to: '09', status: 'pending', at: 8 }); b.set(db.doc('wallets/' + u), { bal, op: 'wd', ref: id, at: 8 }, { merge: true }); return b.commit(); };
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('private/drv2').set({ role: 'pro', pro: { fn: 'Ali' } }); await f.doc('wallets/drv2').set({ bal: 1000, op: 'x', ref: 'x', at: 1 });
+    await f.doc('private/res3').set({ role: 'resto', resto: { fn: 'Ali' } }); await f.doc('restos/res3').set({ name: 'Ali Food' }); await f.doc('wallets/res3').set({ bal: 4000, op: 'x', ref: 'x', at: 1 });
+    await f.doc('private/hyb').set({ role: 'pro', pro: { fn: 'H' } }); await f.doc('restos/hyb').set({ name: 'Mélange' }); await f.doc('wallets/hyb').set({ bal: 500, op: 'x', ref: 'x', at: 1 }); });
+  await t('driver account withdraws its earnings', wdr(as('drv2'), 'drv2', 'wd_d1', 300, 700), true);
+  await t('restaurant account of the same person cannot withdraw', wdr(as('res3'), 'res3', 'wd_r1', 300, 3700), false);
+  await t('driver cannot withdraw from the restaurant balance', wdr(as('drv2'), 'res3', 'wd_x1', 300, 3700), false);
+  await t('driver cannot touch the restaurant balance', as('drv2').doc('wallets/res3').set({ bal: 0, op: 'wd', ref: 'wd_d1', at: 9 }), false);
+  await t('an account that is also a restaurant cannot withdraw', wdr(as('hyb'), 'hyb', 'wd_h1', 100, 400), false);
+  { const b = res.batch(); b.set(res.doc('wd/wr1'), { uid: 'res', amt: 100, to: '09', status: 'pending', at: 8 }); b.set(res.doc('wallets/res'), { bal: 0, op: 'wd', ref: 'wr1', at: 8 }, { merge: true }); await t('restaurant cannot request a withdrawal any more', b.commit(), false); }
+  // anciennes demandes de retrait : traitées une seule fois, jamais effacées ; un retrait refusé de restaurant est imputé une seule fois
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('wd/old1').set({ uid: 'res2', amt: 300, to: '09', status: 'pending', at: 1 }); });
+  { const b = fin.batch(); b.set(fin.doc('wd/old1'), { status: 'rejected', doneAt: 2, inv: '' }, { merge: true }); b.set(fin.doc('wallets/res2'), { bal: 1200, op: 'adm', ref: 'old1', at: 2 }, { merge: true });
+    await t('old withdrawal refused once (money back on the balance)', b.commit(), true); }
+  await t('a processed withdrawal cannot be processed again', fin.doc('wd/old1').set({ status: 'done', doneAt: 3 }, { merge: true }), false);
+  await t('withdrawal amount cannot be changed', fin.doc('wd/old1').set({ amt: 1 }, { merge: true }), false);
+  await t('withdrawal requests cannot be deleted', fin.doc('wd/old1').delete(), false);
+  await t('refused withdrawal applied to an invoice', fin.doc('wd/old1').set({ inv: 'i_x_res2' }, { merge: true }), true);
+  await t('refused withdrawal cannot be applied twice', fin.doc('wd/old1').set({ inv: 'i_y_res2' }, { merge: true }), false);
+  // 1re facture avec commissions en espèces antérieures et retrait refusé repris : montants figés, règlement complet
+  { const ID3 = 'i_' + WK + '_res2', b3 = { ...base, rid: 'res2', walC: 0, cashCommC: 0, prevC: 900, prevDueC: 200, wdbackC: 0, netC: 700 };
+    const b = fin.batch(); b.set(fin.doc('inv/' + ID3), { ...b3, status: 'pending', pub: false, rev: 1 }); b.set(fin.doc('invlog/' + ID3 + '_1'), { inv: ID3, rev: 1, act: 'gen', from: '', to: 'pending', by: 'fin', at: 1 }); b.set(fin.doc('invprev/res2'), { inv: ID3, prevC: 900, prevDueC: 200, at: 1 });
+    await t('first invoice with earlier cash commissions due', b.commit(), true);
+    const b2 = fin.batch(); b2.set(fin.doc('inv/' + ID3), { prevDueC: 0, netC: 900, rev: 2 }, { merge: true }); b2.set(fin.doc('invlog/' + ID3 + '_2'), { inv: ID3, rev: 2, act: 'recalc', from: 'pending', to: 'pending', by: 'fin', at: 2 });
+    await t('earlier commissions cannot be removed afterwards', b2.commit(), false);
+    const bw = fin.batch(); bw.set(fin.doc('inv/' + ID3), { wdbackC: 300, netC: 1000, rev: 2 }, { merge: true }); bw.set(fin.doc('invlog/' + ID3 + '_2'), { inv: ID3, rev: 2, act: 'recalc', from: 'pending', to: 'pending', by: 'fin', at: 2 });
+    await t('refused-withdrawal amount cannot be added after creation', bw.commit(), false); }
+  // chaque restaurant ne voit que ses propres factures
+  await t('a restaurant cannot list all invoices', res.collection('inv').get(), false);
+  await t('a restaurant cannot list another restaurant’s invoices', res.collection('inv').where('rid', '==', 'res2').where('pub', '==', true).get(), false);
+  await t('a restaurant cannot read invoice history', res.collection('invlog').get(), false);
+  // commande annulée : le restaurant ne peut plus la marquer « remise au livreur »
+  await t('cancelled order cannot be marked picked by the restaurant', res.doc('orders/cx1').update({ rstatus: 'picked' }), false);
+}
+// --- équipe Speed Admin : le rôle choisi est enregistré tel quel, historique obligatoire, aucun privilège non autorisé ---
+{
+  const PR = { region: ['orders', 'drivers', 'restos', 'clients'], finance: ['finance'], dispatch: ['orders'], sales: ['restos', 'drivers'], support: ['support', 'clients', 'orders'], marketing: ['marketing'], audit: ['audit'] };
+  const ALL = ['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech'];
+  const permsOf = k => Object.fromEntries(ALL.map(p => [p, PR[k].includes(p)]));
+  let T0 = 1000;
+  const tw = (db, by, uid, data, opt = {}) => { const at = ++T0, b = db.batch(); b.set(db.doc('admins/' + uid), { ...data, updAt: at }, { merge: true });
+    if (!opt.nolog) b.set(db.doc('teamlog/' + uid + '_' + at), { uid, by, at, act: 'x' }); return b.commit(); };
+  for (const k of Object.keys(PR)) await t(`owner creates a team member with the role « ${k} »`, tw(boss, 'boss', 'tm_' + k, { role: 'staff', name: k, perms: permsOf(k), preset: k, active: true }), true);
+  await t('owner changes a member role (finance → support) and it is saved', tw(boss, 'boss', 'tm_finance', { role: 'staff', perms: permsOf('support'), preset: 'support' }), true);
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(), d = (await f.doc('admins/tm_finance').get()).data(); t2('role stored exactly as chosen', d.preset === 'support' && d.perms.support && !d.perms.finance && d.role === 'staff', d);
+    const L = await f.collection('teamlog').where('uid', '==', 'tm_finance').get(); t2('every role change kept in the history', L.size === 2, L.size); });
+  await tw(boss, 'boss', 'tm_finance', { role: 'staff', perms: permsOf('finance'), preset: 'finance' });
+  await t('role change without history line refused', tw(boss, 'boss', 'tm_sales', { role: 'staff', perms: permsOf('region'), preset: 'region' }, { nolog: true }), false);
+  await t('history cannot be rewritten', boss.doc('teamlog/tm_region_1001').set({ uid: 'tm_region', by: 'boss', at: 1001, act: 'y' }), false);
+  await t('history cannot be deleted', boss.doc('teamlog/tm_region_1001').delete(), false);
+  await t('a member can never be made owner from the app', tw(boss, 'boss', 'tm_x', { role: 'owner', perms: {}, active: true }), false);
+  await t('a member without role refused', tw(boss, 'boss', 'tm_y', { name: 'x', perms: { orders: true }, active: true }), false);
+  await t('unknown right refused', tw(boss, 'boss', 'tm_z', { role: 'staff', perms: { orders: true, superadmin: true }, active: true }), false);
+  await t('unknown role preset refused', tw(boss, 'boss', 'tm_z', { role: 'staff', perms: { orders: true }, preset: 'god', active: true }), false);
+  await t('a team member cannot change his own role', tw(as('tm_dispatch'), 'tm_dispatch', 'tm_dispatch', { role: 'staff', perms: permsOf('region'), preset: 'region' }), false);
+  await t('a team member cannot change another member', tw(as('tm_region'), 'tm_region', 'tm_audit', { role: 'staff', perms: permsOf('finance') }), false);
+  await t('a team member cannot create an admin', tw(as('tm_support'), 'tm_support', 'tm_new', { role: 'staff', perms: permsOf('finance'), active: true }), false);
+  await t('a team member cannot write the history', as('tm_audit').doc('teamlog/tm_audit_5').set({ uid: 'tm_audit', by: 'tm_audit', at: 5 }), false);
+  // le propriétaire garde ses accès
+  await t('owner cannot delete himself', boss.doc('admins/boss').delete(), false);
+  await t('owner cannot demote himself', boss.doc('admins/boss').set({ role: 'staff' }, { merge: true }), false);
+  await t('owner cannot deactivate himself', boss.doc('admins/boss').set({ active: false }, { merge: true }), false);
+  await t('owner can update his public name', boss.doc('admins/boss').set({ pub: 'Équipe Speed' }, { merge: true }), true);
+  await t('owner keeps full access (prices)', boss.doc('config/tarifs').set({ comm: 10 }, { merge: true }), true);
+  await t('owner keeps full access (balances)', boss.doc('wallets/res').get(), true);
+  // « owner » écrit sur une autre fiche que celle du propriétaire identifié par son UID : aucun droit
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('admins/fakeowner').set({ role: 'owner', active: true }); });
+  await t('fake owner (role owner, other UID): cannot read balances', as('fakeowner').doc('wallets/res').get(), false);
+  await t('fake owner: cannot manage the team', tw(as('fakeowner'), 'fakeowner', 'tm_hack2', { role: 'staff', perms: permsOf('finance'), active: true }), false);
+  await t('fake owner: cannot change prices', as('fakeowner').doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
+  // comptes sans rôle ou au rôle inconnu : AUCUN droit (la faille « sans rôle = propriétaire » est fermée)
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/norole').set({ name: 'ancien', active: true }); await f.doc('admins/badrole').set({ role: 'superadmin', active: true, perms: { finance: true } });
+    await f.doc('admins/permsnorole').set({ active: true, perms: { finance: true, settings: true } }); });
+  for (const [u, lbl] of [['norole', 'without role'], ['badrole', 'with an unknown role'], ['permsnorole', 'with rights but no role']]) {
+    await t(`account ${lbl}: cannot read balances`, as(u).doc('wallets/res').get(), false);
+    await t(`account ${lbl}: cannot change prices`, as(u).doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
+    await t(`account ${lbl}: cannot manage the team`, tw(as(u), u, 'tm_hack', { role: 'staff', perms: permsOf('finance'), active: true }), false);
+    await t(`account ${lbl}: cannot give itself the owner role`, as(u).doc('admins/' + u).set({ role: 'owner' }, { merge: true }), false);
+  }
+  await t('owner assigns a role to an account without role (unblocks it)', tw(boss, 'boss', 'norole', { role: 'staff', perms: permsOf('dispatch'), preset: 'dispatch' }), true);
+  await t('…then it gets only that role’s rights', as('norole').collection('orders').limit(1).get(), true);
+  await t('…and still no balances', as('norole').doc('wallets/res').get(), false);
+  // chaque rôle n'a que ses propres droits
+  const can = async (k, name, p, ok) => t(`role « ${k} » ${ok ? 'can' : 'cannot'} ${name}`, p, ok);
+  await can('finance', 'read balances', as('tm_finance').doc('wallets/res').get(), true);
+  await can('finance', 'edit prices', as('tm_finance').doc('config/tarifs').set({ comm: 99 }, { merge: true }), false);
+  await can('dispatch', 'read balances', as('tm_dispatch').doc('wallets/res').get(), false);
+  await can('dispatch', 'read orders', as('tm_dispatch').collection('orders').limit(1).get(), true);
+  await can('region', 'read balances', as('tm_region').doc('wallets/res').get(), false);
+  await can('sales', 'read balances', as('tm_sales').doc('wallets/res').get(), false);
+  await can('support', 'record a refund responsibility', as('tm_support').doc('refresp/rp_cx9').set({ oid: 'cx9', amtC: 1, why: 'xxx', inv: '', bearer: 'speed', who: '', by: 'tm_support', at: 1 }), false);
+  await can('marketing', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
+  await can('audit', 'read balances', as('tm_audit').doc('wallets/res').get(), true);
+  await can('audit', 'change a balance', as('tm_audit').doc('wallets/res').set({ bal: 1, op: 'adm', ref: 'x', at: 1 }), false);
+  // modification des droits personnalisés effectivement appliquée
+  await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: { ...permsOf('marketing'), settings: true }, preset: '' });
+  await can('marketing + settings (custom)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), true);
+  await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: permsOf('marketing'), preset: 'marketing' });
+  await can('marketing (right removed again)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), false);
+  // membre désactivé : plus aucun droit
+  await tw(boss, 'boss', 'tm_audit', { role: 'staff', active: false, perms: permsOf('audit'), preset: 'audit' });
+  await can('audit (deactivated)', 'read balances', as('tm_audit').doc('wallets/res').get(), false);
+}
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

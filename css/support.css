@@ -32,4 +32,34 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
 .dkppl{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}.dkppl small{display:block;color:var(--mut)}
 .dkmap{height:200px;border-radius:10px;overflow:hidden}.dkhist{margin:0;padding-inline-start:16px;font-size:12px;max-height:180px;overflow:auto}
 .dknote{background:rgba(245,196,0,.12);border-radius:8px;padding:6px 8px;margin:0;font-size:13px}.dknote small{display:block;color:var(--mut)}
-@media (max-width:980px){.desk{grid-template-columns:1fr}.dklist{max-height:40vh}.dkside{border:0}}
+
+
+/* Speed Support v2 : recherche, filtres, application d'origine, états, console dans Speed Admin, téléphone */
+.dkq{width:100%;min-height:42px;border-radius:12px;padding:0 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:15px}
+.dkf button.hot i{background:#ef4444;color:#fff;border-radius:999px;padding:0 6px;opacity:1}.dkapps button{font-size:12px;min-height:30px}
+.dktop{display:flex;justify-content:space-between;align-items:center;gap:6px;padding-inline-end:24px}.dkc.unr b{font-weight:800}.dkc.unr .note{color:var(--ink);font-weight:600}
+.dkapp{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;background:var(--bg);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.dkapp.a-go{color:#0a84ff;border-color:#0a84ff55}.dkapp.a-driver{color:#16a34a;border-color:#16a34a55}.dkapp.a-store{color:#ea580c;border-color:#ea580c55}.dkapp.a-fleet{color:#7c3aed;border-color:#7c3aed55}.dkapp.a-pro{color:#0891b2;border-color:#0891b255}
+.dkwho{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}.dkwho .dkapp{align-self:flex-start}
+.dkst.wait{color:#ea580c}.dkst.open{color:#16a34a}.dkst.res{color:#0a84ff}.dkst.closed{color:var(--mut)}
+.dkback,.dkinfo,.dkinfo-x{display:none}.dkback{background:none;border:0;font-size:22px;min-width:44px;min-height:44px;color:var(--ink)}[dir=rtl] .dkback{transform:scaleX(-1)}[dir=rtl] .dkinfo-x{transform:none}
+.dkinfo-x{width:100%;text-align:start;font-size:15px}
+.deskadm{height:calc(100vh - 190px);min-height:560px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--bg)}
+.sptabs{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.sptabs .spdesk{font-size:13px;color:var(--mut)}
+@media (max-width:980px){
+  .desk{grid-template-columns:1fr}.dkside{border:0}
+  .desk:not(.has-sel) .dkchat,.desk:not(.has-sel) .dkside,.desk.has-sel .dklist,.desk.has-sel:not(.show-info) .dkside,.desk.show-info .dkchat{display:none}
+  .desk.has-sel .dkchat{display:flex}.desk.show-info .dkside{display:flex}
+  .dkback,.dkinfo,.desk.show-info .dkinfo-x{display:inline-grid;place-items:center}
+  .dkhead{padding:6px 8px}.dkacts{width:100%}.dkacts select{flex:1;min-width:0}.dkm{max-width:86%}
+  .deskadm{height:calc(100vh - 150px);min-height:480px;border-radius:12px}
+  .dkfoot{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.dkfoot textarea{font-size:16px}
+}
+
+.lcfoot textarea::placeholder,.dkfoot textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dkm.a a{color:#fff;font-weight:700}
+.dktoast{grid-column:1/-1;background:#0a84ff;color:#fff;padding:8px 14px;font-weight:700}
+.suptoast{position:fixed;bottom:18px;inset-inline-end:18px;z-index:9000;background:#0a84ff;color:#fff;border:0;border-radius:14px;padding:12px 18px;font-weight:800;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:min(420px,calc(100vw - 36px))}
+.dkresp{font-size:13px}.dktr{display:inline-flex;gap:4px;align-items:center}.dktr button:disabled{opacity:.5}
+.tpub{align-items:flex-end}
+.dkcall{min-width:40px;min-height:36px;border-radius:10px;border:1px solid #16a34a;background:none;font-size:18px}

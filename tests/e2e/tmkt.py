@@ -12,7 +12,7 @@ with sync_playwright() as p:
     A.screenshot(path='/tmp/a-growth.png', full_page=True)
     A.click('[data-asec="finance"]'); A.wait_for_timeout(500); print('books', A.inner_text('#as-finance')[:260].replace('\n',' | '))
     A.screenshot(path='/tmp/a-books.png')
-    A.click('[data-asec="dash"]'); A.wait_for_timeout(500); A.click('details.tk summary'); A.select_option('[data-tkpri="tk1"]','h'); A.wait_for_timeout(500); A.select_option('[data-tkasg="tk1"]', index=1); A.wait_for_timeout(500)
+    A.click('[data-asec="dash"]'); A.wait_for_timeout(500); assert 'Speed Support' in A.inner_text('#as-dash .supsum'), 'résumé Speed Support'; A.click('#as-dash .supsum [data-ago="support"]'); A.wait_for_timeout(600); A.click('#as-support [data-spt="inbox"]'); A.wait_for_timeout(500); A.click('details.tk summary'); A.select_option('[data-tkpri="tk1"]','h'); A.wait_for_timeout(500); A.select_option('[data-tkasg="tk1"]', index=1); A.wait_for_timeout(500)
     print('ticket', {k:v for k,v in db(A)['tickets']['tk1'].items() if k in ('asg','pri')})
     C=ctx.new_page(); route(C); C.add_init_script("sessionStorage.setItem('osgo-demo-uid','cliX');sessionStorage.setItem('osgo-demo-user','cliX@t');"); C.goto('http://localhost:8766/?app=go'); C.wait_for_timeout(2500)
     print('go banner', C.inner_text('.cban') if C.query_selector('.cban') else None); C.screenshot(path='/tmp/go-ban.png')

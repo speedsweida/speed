@@ -37,5 +37,6 @@ jobs:
       - name: Adresse et état du service
         run: |
           SUB=$(curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["subdomain"])')
-          URL="https://speed-topup.$SUB.workers.dev"; echo "Adresse du service : $URL"; sleep 5
-          echo "État : $(curl -s $URL/health)"
+          URL="https://speed-topup.$SUB.workers.dev"; sleep 5
+          echo "Adresse Speed : https://topup.speedsweida.com — état : $(curl -s https://topup.speedsweida.com/health)"
+          echo "Ancienne adresse (gardée pour les pages déjà ouvertes) : $URL — état : $(curl -s $URL/health)"

@@ -40,7 +40,7 @@ with sync_playwright() as p:
     C.click('[data-t="c-list"]'); C.wait_for_timeout(500); C.click('[data-a="again"]'); C.wait_for_timeout(800)
     print('again cart', C.evaluate("document.querySelectorAll('#fui .qty b').length"), C.evaluate("!!document.querySelector('#rnote')"))
     C.evaluate("(()=>{const d=JSON.parse(localStorage.getItem('osgo-demo-db'));d.orders['%s'].status=2;localStorage.setItem('osgo-demo-db',JSON.stringify(d))})()"%oid); C.reload(); C.wait_for_timeout(2500)
-    C.click('[data-t="c-list"]'); C.wait_for_timeout(500); C.click('[data-a="sos"]'); C.wait_for_timeout(400); C.screenshot(path='/tmp/sos.png'); C.click('[data-a="sosSpeed"]'); C.wait_for_timeout(1500); print('sos', list((db(C).get('sos') or {}).values()))
-    C.click('[data-a="sosX"]'); C.click('[data-t="c-me"]'); C.wait_for_timeout(400); C.click('[data-a="delAsk"]'); C.click('[data-a="delAsk"]'); C.wait_for_timeout(800); print('del', db(C)['private']['cliX'].get('delReq'))
+    C.click('[data-t="c-list"]'); C.wait_for_timeout(500); assert not C.query_selector('[data-a="sos"]') and C.query_selector('[data-a="supo"]'), 'SOS supprimé, support conservé'
+    C.click('[data-t="c-me"]'); C.wait_for_timeout(400); C.click('[data-a="delAsk"]'); C.click('[data-a="delAsk"]'); C.wait_for_timeout(800); print('del', db(C)['private']['cliX'].get('delReq'))
     C.click('[data-t="c-new"]'); C.click('[data-s="taxi"]'); C.wait_for_timeout(600); C.click('[data-trip="to"]'); C.wait_for_timeout(800); C.click('.mpsave [data-sv="home"]'); C.wait_for_timeout(800); print('addrs', db(C)['private']['cliX'].get('addrs'), C.query_selector('#mpsv [data-go="home"]') is not None)
     print(errs[:4]); b.close()

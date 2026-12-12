@@ -1,0 +1,45 @@
+# Nettoyage des branches temporaires (manuel). Supprime seulement les branches de la liste qui sont :
+#  - entièrement intégrées dans main, ou dont la PR a été fusionnée ;
+#  - ou des essais temporaires (tmp/…, hebergement/diag-share).
+# Jamais : main, backup-*, android-*, ni une branche avec une PR ouverte.
+name: Nettoyage des branches
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: "branches à supprimer, séparées par des espaces"
+        required: true
+permissions:
+  contents: write
+  pull-requests: read
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Supprimer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIST: ${{ github.event.inputs.branches }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, urllib.request, urllib.parse
+          R, T = os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN']
+          def api(m, p):
+              rq = urllib.request.Request('https://api.github.com/repos/' + R + p, method=m, headers={'Authorization': 'Bearer ' + T, 'Accept': 'application/vnd.github+json'})
+              try:
+                  with urllib.request.urlopen(rq, timeout=30) as r: return r.status, json.loads(r.read() or b'null')
+              except urllib.error.HTTPError as e: return e.code, None
+          for b in os.environ['LIST'].split():
+              q = urllib.parse.quote(b, safe='')
+              if b == 'main' or b.startswith(('backup-', 'android-')): print(b, ': protégée, gardée'); continue
+              _, prs = api('GET', f'/pulls?state=all&head={R.split("/")[0]}:{q}')
+              prs = prs or []
+              if any(p['state'] == 'open' for p in prs): print(b, ': PR ouverte, gardée'); continue
+              c, cmp = api('GET', f'/compare/main...{q}')
+              merged = any(p.get('merged_at') for p in prs); ahead = (cmp or {}).get('ahead_by', -1)
+              temp = b.startswith('tmp/') or b == 'hebergement/diag-share'
+              if not (merged or ahead == 0 or temp): print(b, f': contient {ahead} modification(s) non intégrée(s), gardée'); continue
+              c, _ = api('DELETE', f'/git/refs/heads/{q}')
+              print(b, ': supprimée ✔' if c == 204 else f': suppression impossible (HTTP {c})')
+          EOF

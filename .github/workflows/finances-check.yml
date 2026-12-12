@@ -1,0 +1,45 @@
+# Avant une publication touchant les finances : sauvegarde CHIFFRÉE complète (commandes, paiements, soldes, retraits,
+# versements, factures) + preuve de restauration dans une base isolée + contrôle des soldes et des demandes de retrait en attente. Lecture seule (compte « Robot »),
+# aucune demande acceptée ni refusée, aucun nom ni compte dans le journal. Fichier chiffré AES-256 (SPEED_BACKUP_KEY), gardé 30 jours.
+name: Sauvegarde et contrôle financier
+on:
+  workflow_dispatch:
+  push:
+    branches: ['store/factures-hebdo']
+    paths: ['.github/workflows/finances-check.yml', 'scripts/finance_report.py', 'scripts/owner_verify.py']
+permissions:
+  contents: read
+concurrency:
+  group: backup
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPEED_BOT_EMAIL: ${{ secrets.SPEED_BOT_EMAIL }}
+      SPEED_BOT_PASSWORD: ${{ secrets.SPEED_BOT_PASSWORD }}
+      SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Propriétaire identifié par son UID (lecture seule)
+        run: python3 scripts/owner_verify.py
+      - name: Sauvegarde chiffrée complète (lecture seule)
+        env: { BACKUP_ALL: '1' }
+        run: python3 scripts/backup_data.py
+      - name: Aucun fichier en clair conservé
+        run: find backup -type f ! -name '*.enc' -delete 2>/dev/null || true; ls -la backup/
+      - name: Vérifier la sauvegarde (illisible sans la clé, puis restaurée dans une base isolée)
+        run: |
+          F=$(ls backup/*.enc | head -1)
+          (openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass pass:mauvaise-cle -in "$F" > /dev/null 2>&1 && echo "LISIBLE SANS CLÉ (problème)" && exit 1) || echo "✔ illisible sans la clé"
+          cd tests && npm install --no-audit --no-fund > /dev/null
+          npx firebase emulators:exec --only firestore --project speed-restore "python3 ../scripts/restore_backup.py ../$F"
+      - uses: actions/upload-artifact@v4
+        with: { name: sauvegarde-finances-chiffree, path: backup/*.enc, retention-days: 30, if-no-files-found: error }
+      - name: Contrôle des soldes et des retraits en attente (lecture seule)
+        run: python3 scripts/finance_report.py

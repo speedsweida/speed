@@ -31,7 +31,7 @@ with sync_playwright() as p:
     D.evaluate("localStorage.setItem('osgo-pro',JSON.stringify({name:'Kamal K',phone:'',skills:['food','taxi'],at:'soueida-centre',rad:10,veh:1,online:false}))"); D.reload(); D.wait_for_timeout(2000)
     D.evaluate("document.querySelector('#ptog').click()")
     D.wait_for_timeout(1500)
-    R.bring_to_front(); R.wait_for_timeout(1500); R.click('[data-a="rd-open"]'); R.wait_for_timeout(400)
+    R.bring_to_front(); R.wait_for_timeout(1500); R.click('[data-sh="dlv"]') if R.is_visible('#r-home') else R.click('[data-a="rd-open"]'); R.wait_for_timeout(400)
     R.fill('#rdnm','Ahmad'); R.fill('#rdph','0933111222'); R.select_option('#rdto','qanawat'); R.fill('#rdval','1500'); R.wait_for_timeout(800); R.click('[data-a="rd-send"]'); R.wait_for_timeout(1500)
     oid=[k for k,v in db(R)['orders'].items() if v.get('src')=='store'][0]; print('created', oid)
     for i in range(20):

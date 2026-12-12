@@ -13,8 +13,9 @@ if not (EMAIL and PW): print('::warning::Compte Robot non configuré : sauvegard
 a = http('POST', f'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={KEY}', {'email': EMAIL, 'password': PW, 'returnSecureToken': True})
 if not a: sys.exit('connexion du robot impossible')
 tok, now = a['idToken'], int(time.time() * 1000)
-FULL = time.gmtime().tm_wday == 6          # dimanche : 35 jours de commandes et d'opérations ; sinon les 3 derniers jours
-DAYS = 35 if FULL or os.environ.get('BACKUP_FULL') == '1' else 3
+FULL = time.gmtime().tm_wday == 6          # dimanche : 35 jours de commandes et d'opérations ; sinon les 8 derniers jours
+# 8 jours (et non 3) : une semaine de facturation entière + 1 jour, pour pouvoir recalculer la facture de la semaine en cours après une restauration
+DAYS = 35 if FULL or os.environ.get('BACKUP_FULL') == '1' else 8
 
 def doc(d): return {'id': d['name'].split('/')[-1], **{k: val(v) for k, v in d.get('fields', {}).items()}}
 def all_docs(c):
@@ -35,14 +36,23 @@ out = {'_at': now, '_days': DAYS}
 for c in ['private', 'pros', 'restos', 'fleets', 'staff', 'fstaff']: out[c] = all_docs(c)
 # soldes et argent
 for c in ['wallets', 'wd', 'cashset', 'buyreq', 'vouchers', 'coupons', 'config']: out[c] = all_docs(c)
+# facturation hebdomadaire (factures, historique, anciens soldes, remboursements, commissions, état du service)
+for c in ['inv', 'invlog', 'invprev', 'refresp', 'commlog', 'invgen']: out[c] = all_docs(c)
+# relevés hebdomadaires figés, historique des recharges, coupons utilisés (lisibles par le droit « audit » du Robot)
+for c in ['stmts', 'topuplog', 'cpnuse']: out[c] = all_docs(c)
 # trésorerie du propriétaire (apports, dépenses, remboursements) et justificatifs : sauvegardés en entier, chaque jour
 for c in ['treso', 'tresoproof']: out[c] = all_docs(c)
 # commandes et opérations récentes
-out['orders'] = since('orders', 'createdAt', DAYS)
-for c in ['ledger', 'tx']: out[c] = since(c, 'at', DAYS)
+# BACKUP_ALL=1 (avant une publication touchant les finances) : tout l'historique des commandes, paiements et écritures
+if os.environ.get('BACKUP_ALL') == '1':
+    for c in ['orders', 'ledger', 'tx']: out[c] = all_docs(c)
+    out['_days'] = 'all'
+else:
+    out['orders'] = since('orders', 'createdAt', DAYS)
+    for c in ['ledger', 'tx']: out[c] = since(c, 'at', DAYS)
 
 os.makedirs('backup', exist_ok=True)
-name = f"backup/speed-{time.strftime('%Y-%m-%d')}{'-complet' if DAYS > 3 else ''}"
+name = f"backup/speed-{time.strftime('%Y-%m-%d')}{'-tout' if out['_days'] == 'all' else '-complet' if DAYS > 8 else ''}"
 raw = gzip.compress(json.dumps(out, ensure_ascii=False).encode())
 subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000', '-salt', '-pass', 'env:SPEED_BACKUP_KEY', '-out', name + '.enc'], input=raw, check=True)
 n = sum(len(v) for v in out.values() if isinstance(v, list))

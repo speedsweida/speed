@@ -685,6 +685,14 @@ button.fghost,.fghost{background:none;border:1px solid var(--line);color:var(--i
 #v-fleet .ftabs button.on{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}
 #v-fleet .ftabs button.on .fico{color:var(--fl2)}
 .fpane{display:flex;flex-direction:column;gap:14px}
+/* accueil Speed Fleet (maquette) : grande carte des courses de la semaine, 3 compteurs, barres par jour — couleur d'accent de Speed Fleet inchangée */
+.fhero{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px;border-radius:18px;color:#fff;background:linear-gradient(135deg,var(--acc,#16a34a),color-mix(in srgb,var(--acc,#16a34a) 70%,#000));box-shadow:var(--sh2,0 10px 30px rgba(0,0,0,.12))}
+.fhero>div{display:flex;flex-direction:column;gap:2px}.fhero span{font-size:13px;opacity:.9;font-weight:600}.fhero strong{font-size:40px;line-height:1.05;font-weight:800}
+.fhero svg{width:46%;height:60px;flex:none}[dir=rtl] .fhero svg{transform:scaleX(-1)}.fhero polyline{fill:none;stroke:#fff;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
+.ftri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ftri .ftile{align-items:center;text-align:center}.ftri .ftile strong{font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.fbars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;height:120px;align-items:end}
+.fbars span{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:4px;height:100%}.fbars i{display:block;width:70%;max-width:28px;border-radius:6px 6px 2px 2px;background:var(--acc,#16a34a)}
+.fbars small{font-size:11px;color:var(--mut)}
 .ftiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .ftile{display:flex;flex-direction:column;gap:6px;padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
 .ftile span{font-size:13px;color:var(--mut)}.ftile strong{font-size:22px;font-weight:800;letter-spacing:-.01em}
@@ -1038,6 +1046,12 @@ html.native .fcode,html.native .vcode b{-webkit-user-select:all;user-select:all}
 .ofsub{margin:0 0 6px;color:var(--mut);font-size:15px}
 .ofline{display:flex;flex-direction:column;gap:2px;padding:12px 0;border-top:1px solid var(--line);font-size:17px}.ofline b{color:#3ddcff;font-size:19px}
 .ofacc.big{width:100%;min-height:62px;border-radius:16px;font-size:20px;margin-top:6px}
+/* offre chauffeur (maquette) : type de course, distance et durée, puis Accepter + ✕ côte à côte — couleurs Speed inchangées */
+.ofhd{display:flex;align-items:center;gap:10px;margin:2px 0 8px;flex-wrap:wrap}.ofhd>b{font-size:17px;font-weight:800}
+.ofic{flex:none;width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:24px;background:var(--card);border:1px solid var(--line)}
+.ofchips{display:flex;gap:6px;margin-inline-start:auto}.ofchips span{padding:4px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:700;white-space:nowrap}
+.ofrow{display:flex;gap:10px;align-items:stretch;margin-top:6px}.ofrow .ofacc.big{flex:1;margin-top:0}
+.ofno{flex:none;width:62px;min-height:62px;border-radius:16px;border:2px solid #ff4d4d;background:transparent;color:#ff4d4d;font-size:24px;font-weight:800;padding:0}
 .stk.seq{display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:14px;background:var(--card)}
 .sq{display:grid;grid-template-columns:24px 1fr;gap:0 8px;align-items:center;font-size:14px}.sq i{font-style:normal;grid-row:span 2;text-align:center}.sq small{color:var(--mut);font-size:12px}
 .sq.on span{font-weight:800;color:#3ddcff}.sq.lock{opacity:.55}
@@ -1375,3 +1389,114 @@ html.lite *{animation:none!important;transition:none!important;box-shadow:none!i
 .lcitem small{color:var(--mut)}.lcbadge{position:absolute;top:10px;inset-inline-end:10px;background:#ef4444;color:#fff;font-style:normal;border-radius:999px;min-width:22px;height:22px;display:grid;place-items:center;font-size:12px}
 .rprep{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}.rprep button{min-height:40px;border-radius:10px;padding:0 10px}
 .prep .sugg{outline:3px solid #f5c400;outline-offset:1px}.cdn{font-variant-numeric:tabular-nums;color:var(--gold)}
+
+/* Speed Support v2 (côté utilisateur) : en-tête de commande, menu, séparateurs de jours, saisie, historique */
+html.lcopen,html.lcopen body{overflow:hidden}
+.lchat{height:100%;height:100dvh;box-shadow:0 0 0 100vmax rgba(0,0,0,.35)}
+.lcav{width:38px;height:38px;border-radius:50%;background:var(--gold);color:#fff;display:grid;place-items:center;font-weight:800;flex:0 0 auto}
+.lchead{position:relative}.lcmenu{position:absolute;top:100%;inset-inline-end:8px;z-index:2;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25);overflow:hidden}
+.lcmenu button{display:block;width:100%;min-height:48px;padding:0 16px;background:none;border:0;color:#ef4444;font-weight:700;text-align:start;white-space:nowrap}
+.lcord{display:flex;gap:10px;align-items:center;margin:8px 12px 0;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);border-inline-start:4px solid var(--gold)}
+.lcord>div{display:flex;flex-direction:column;gap:2px;min-width:0}.lcord small{color:var(--mut);font-size:13px;line-height:1.4}.lcoi{font-size:22px}
+.lcday{align-self:center;font-size:12px;color:var(--mut);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:4px 0}
+.lctyping{display:flex;align-items:center;gap:3px}.lctyping i{width:6px;height:6px;border-radius:50%;background:var(--gold);animation:lcdot 1s infinite}.lctyping i:nth-child(2){animation-delay:.15s}.lctyping i:nth-child(3){animation-delay:.3s}
+@keyframes lcdot{0%,60%,100%{opacity:.25}30%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.lctyping i{animation:none}}
+.lcst{font-size:12px;font-weight:700;color:var(--mut)}.lcst.wait{color:#ea580c}.lcst.open{color:#16a34a}.lcst.res{color:#0a84ff}
+.lcoldh,.tkoldh{margin:14px 2px 4px;font-size:14px;color:var(--mut)}.lcold summary{cursor:pointer;display:flex;flex-direction:column;gap:2px}.lcold .lcm{margin-top:6px;max-width:100%}
+.lcm.a{border-inline-start:3px solid var(--gold)}
+.lcfoot textarea{overflow-y:auto}
+.supo,.rbtn[data-a="supo"]{position:relative}.supn{font-style:normal;background:#ef4444;color:#fff;border-radius:999px;font-size:12px;min-width:20px;height:20px;display:inline-grid;place-items:center;padding:0 5px;margin-inline-start:6px}.supn:empty{display:none}
+.rbtn[data-a="supo"] .supn{position:absolute;top:2px;inset-inline-end:2px;margin:0}
+@media (min-width:700px){.lchat{inset:16px auto;left:0;right:0;height:auto;border-radius:18px;overflow:hidden;border:1px solid var(--line)}}
+.lcfoot textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcm.me a{color:#fff}
+.tkalt{margin-top:10px}.tkalt a{font-weight:700;color:inherit}
+/* listes de commandes : onglets par état (avec nombre), recherche par numéro, filtre par service, couleurs d'état */
+.otools{display:flex;flex-direction:column;gap:8px;margin:4px 0 10px}
+.otabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}.otabs::-webkit-scrollbar{display:none}
+.otabs .ot{flex:0 0 auto;display:flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:14px;white-space:nowrap}
+.otabs .ot i{font-style:normal;font-size:12px;min-width:22px;height:22px;line-height:22px;border-radius:99px;background:var(--line);text-align:center;padding:0 6px}
+.otabs .ot.on{background:var(--gold);border-color:var(--gold);color:#fff}.otabs .ot.on i{background:rgba(255,255,255,.28);color:#fff}
+.otrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.oq{flex:1 1 160px;min-width:0;min-height:42px;border-radius:12px;padding:0 12px;font-size:16px}
+.osvc{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.osvc::-webkit-scrollbar{display:none}
+.osvc button{flex:0 0 auto;min-height:36px;border-radius:999px;padding:0 12px;font-size:13px;border:1px solid var(--line);background:var(--card);color:var(--ink)}.osvc button.on{border-color:var(--gold);color:var(--gold);font-weight:800}
+.ono{font-size:12px;font-weight:700;color:var(--mut)}
+.st.s2{background:rgba(234,88,12,.16)}
+.ocard{border-inline-start:4px solid var(--line)}.ocard.os0{border-inline-start-color:#0a84ff}.ocard.os1{border-inline-start-color:#2563eb}.ocard.os2{border-inline-start-color:#ea580c}.ocard.os3{border-inline-start-color:#1f9d55}.ocard.os-1{border-inline-start-color:#b42318;opacity:.92}
+.hrow{flex-wrap:wrap}.hrow.os-1{opacity:.85}.hsup{width:100%}.hsup .supo{width:100%;min-height:40px;margin-top:4px}
+.rq{width:100%;margin:8px 0}.dot.x{background:#b42318}
+.rord.is-can{opacity:.8}
+@media (min-width:1100px){.rboard{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.orow.os0{border-inline-start:4px solid #0a84ff}.orow.os1{border-inline-start:4px solid #2563eb}.orow.os2{border-inline-start:4px solid #ea580c}.orow.os3{border-inline-start:4px solid #1f9d55}.orow.os-1{border-inline-start:4px solid #b42318}
+/* Speed Connect : boutons 📞 / 💬, écran d'appel, messagerie par commande */
+.cxrow{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.cxbtn{flex:1 1 140px;min-height:46px;border-radius:14px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.cxbtn small{font-weight:600;color:var(--mut)}.cxbtn.call{border-color:#16a34a;color:#16a34a}.cxbtn.msg{border-color:var(--gold)}.cxbtn .badge{color:#ef4444;font-style:normal}
+.cxbtn.tel{border-color:#2563eb;color:#2563eb;text-decoration:none;direction:ltr;unicode-bidi:isolate}
+html.cxopen,html.cxopen body{overflow:hidden}
+.cxcall{position:fixed;inset:0;z-index:9500;background:linear-gradient(180deg,#0b1220,#0f2a3a);color:#fff;display:grid;place-items:center;padding:24px;padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+.cxin{width:min(420px,100%);display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+.cxav{width:110px;height:110px;border-radius:50%;background:rgba(255,255,255,.08);display:grid;place-items:center;font-size:46px;animation:cxp 1.6s ease-in-out infinite}
+@keyframes cxp{0%,100%{box-shadow:0 0 0 0 rgba(0,194,255,.45)}50%{box-shadow:0 0 0 22px rgba(0,194,255,0)}}@media (prefers-reduced-motion:reduce){.cxav{animation:none}}
+.cxname{font-size:24px}.cxst{color:#9fdcf5;font-size:16px;min-height:1.4em}.cxin .note{color:#a9b7c7}
+.cxtime{width:100%;display:flex;flex-direction:column;gap:6px;align-items:center}#cxleft{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}#cxleft.warn{color:#fbbf24}
+.cxbarw{width:100%;height:6px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}#cxbar{display:block;height:100%;background:#22c55e;transition:width .25s linear}
+.cxwarn{background:#fbbf24;color:#111;border-radius:999px;padding:4px 12px;font-weight:800}.cxweak{color:#fbbf24;font-size:14px}
+.cxbtns{display:flex;gap:18px;justify-content:center;margin-top:18px;flex-wrap:wrap}
+.cxb{min-width:84px;min-height:84px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.cxb span{font-size:12px;font-weight:700}.cxb.red{background:#dc2626}.cxb.green{background:#16a34a}.cxb.on{background:#fff;color:#0b1220}
+.chath{display:flex;align-items:center;gap:8px}.chatwho{flex:1;display:flex;flex-direction:column}.chcall{min-width:44px;min-height:44px;border-radius:50%;border:1px solid #16a34a;background:none;font-size:20px}
+.chatf{display:flex;gap:6px;align-items:center}.chatf input:not([type=file]){flex:1;min-width:0}.chb{min-width:40px;min-height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;cursor:pointer;font-size:18px}.chb.rec{background:#ef4444;color:#fff}
+.chimg{max-width:220px;border-radius:10px;display:block}.chloc{display:block;font-weight:700}.chrd.on{color:#0a84ff;font-weight:800}.msg.me .chrd.on{color:#fff}.chatty{padding:2px 10px;color:var(--gold)}.chatclosed{padding:8px 10px}
+.cxtoast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:9600;background:#111827;color:#fff;padding:12px 16px;border-radius:14px;font-weight:700;max-width:90vw;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+
+/* accueil Speed Go (maquette) : rangée « Livraison de repas » qui défile — couleurs Speed inchangées */
+.hsec{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.hsec .fh3{margin:0}
+.hall{min-height:36px;padding:0 6px;background:none;border:0;color:#00c2ff;font-weight:700;font-size:14px}
+.hrow{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 10px;margin-inline:-2px;scrollbar-width:none}.hrow::-webkit-scrollbar{display:none}
+.hrc{flex:0 0 46%;max-width:220px;scroll-snap-align:start;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:0 0 10px;border-radius:18px;overflow:hidden;text-align:start;background:var(--card);border:1px solid var(--line)}
+.hrc .hrb{height:96px;display:grid;place-items:center;font-size:44px}.hrc b{padding:0 10px;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrc .note{padding:0 10px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ===== Speed Driver version A (maquette) : barre d'onglets en bas + pastille « متاح » verte ; couleurs inchangées ===== */
+.pbn{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(560px,100%);z-index:600;display:grid;grid-template-columns:repeat(5,1fr);background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -4px 18px rgba(0,0,0,.12)}
+.pbn button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:62px;padding:6px 2px;border:0;border-radius:0;background:none;color:var(--mut);font-size:11.5px;font-weight:700}
+.pbn button svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pbn button.on{color:var(--gold)}
+.pbn button.on::before{content:"";position:absolute;top:0;width:28px;height:3px;border-radius:0 0 3px 3px;background:var(--gold)}
+.pbn button em{position:absolute;top:6px;inset-inline-start:calc(50% + 6px);font-style:normal;background:#e5484d;color:#fff;border-radius:99px;min-width:18px;height:18px;line-height:18px;font-size:11px;font-weight:800;padding:0 5px}
+#v-pro.needreg .pbn{display:none}
+#v-pro:not(.needreg) .drive{bottom:calc(63px + env(safe-area-inset-bottom))}
+#v-pro .body{padding-bottom:calc(86px + env(safe-area-inset-bottom))}
+#v-pro .drive>.pill .pst{display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:99px;background:color-mix(in srgb,var(--mut) 16%,transparent)}
+#v-pro .drive>.pill.onl .pst{background:rgba(31,157,85,.16);color:#1f9d55}
+#v-pro.dk .drive>.pill.onl .pst{background:rgba(62,207,110,.16);color:#3ecf6e}
+.fhero .fchip{display:inline-block;margin-inline-start:6px;padding:2px 10px;border-radius:99px;font-style:normal;font-size:12px;font-weight:700;background:rgba(255,255,255,.22);color:inherit}
+.ftri .ftile strong{font-size:clamp(12px,3.4vw,18px);letter-spacing:-.02em}
+/* ===== Speed Go version A (maquette) : salutation + ville, pastilles de services, bannières ; couleurs Speed inchangées ===== */
+.gchi{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gchi>div{display:flex;flex-direction:column;min-width:0}
+.gchi b{font-size:22px;font-weight:800;line-height:1.25}
+.gsub{font-size:14px;color:var(--mut);margin-top:2px}
+.gcity{flex:none;padding:7px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:700;white-space:nowrap}
+.gchips{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;padding:2px 2px 4px;margin-inline:-2px}
+.gchips::-webkit-scrollbar{display:none}
+.gch{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:66px;padding:10px 6px;border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.gch .gce{font-size:26px;line-height:1}.gch b{font-size:12.5px;font-weight:700;white-space:nowrap}
+.gban{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:118px;padding:18px 20px;border:0;border-radius:22px;overflow:hidden;text-align:start;color:#fff;background:linear-gradient(135deg,#ff7a59,#ff4d6d);box-shadow:0 8px 22px rgba(255,77,109,.25)}
+.gban.taxi{min-height:96px;background:linear-gradient(135deg,#0091c7,#00c2ff 60%,#3ddcff);box-shadow:0 8px 22px rgba(0,194,255,.22)}
+.gban .gbt{display:flex;flex-direction:column;gap:4px;min-width:0;z-index:1}
+.gban b{font-size:20px;font-weight:800}.gban small{font-size:13px;opacity:.92}
+.gban em{align-self:flex-start;margin-top:6px;font-style:normal;font-size:13px;font-weight:800;padding:6px 14px;border-radius:99px;background:#fff;color:#e0435f}
+.gban.taxi em{color:#0091c7}
+.gban i{font-style:normal;font-size:64px;line-height:1;flex:none;filter:drop-shadow(0 6px 10px rgba(0,0,0,.2))}
+.chome .gchips{flex-wrap:nowrap!important}
+.chome .gch{border-radius:16px!important;min-height:0;height:auto}
+.chome .gban{border-radius:22px!important}
+.chome .gchips{padding-top:6px;padding-bottom:6px}
+#ghead{margin-bottom:14px}#ghead[hidden]{display:none}
+/* accueil Go : Repas et Taxi côte à côte (même forme qu'avant) */
+.gduo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.chome .gduo .gban{flex-direction:column;align-items:flex-start;justify-content:space-between;min-height:176px;padding:16px 14px;gap:6px}
+.chome .gduo .gban i{order:-1;font-size:52px;align-self:flex-end}
+.chome .gduo .gban b{font-size:19px}.chome .gduo .gban small{font-size:12px;line-height:1.4}
+.chome .gduo .gban em{margin-top:4px;font-size:12.5px;padding:6px 14px}
+.chome .gduo .gban .gbt{gap:3px}

@@ -1,4 +1,5 @@
 // support.speedsweida.com : plateforme indépendante des employés Speed Support (connexion par compte d'employé autorisé).
+import { OWNER_UID } from './config.js?v=__V__';
 import { createStore } from './store.js?v=__V__';
 import { initDesk, DESK_TX } from './supportdesk.js?v=__V__';
 import { SEC_URL } from './config.js?v=__V__';
@@ -12,7 +13,7 @@ theme(lsg('osgo-sdtheme') || (matchMedia('(prefers-color-scheme: dark)').matches
 const applyLang = () => { document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr'; $('#sdlang').textContent = lang === 'ar' ? 'Français' : lang === 'fr' ? 'English' : 'العربية'; $('#sdout').textContent = T('out'); };
 (async () => {
   const store = await createStore(); applyLang();
-  const a = store.admin || {}, ok = store.isAdmin && (a.role === 'owner' || (a.perms && (a.perms.support || a.perms.orders || a.perms.clients)));
+  const a = store.admin || {}, ok = store.isAdmin && ((a.role === 'owner' && (store.mode === 'demo' || store.uid === OWNER_UID)) || (a.role === 'staff' && a.perms && (a.perms.support || a.perms.orders || a.perms.clients)));
   if (!ok) {
     const box = $('#sdlogin'); box.hidden = false;
     const form = () => { box.innerHTML = `<form class="card sdform"><img src="icons/icon.svg" alt="" width="56" height="56"><h2>${esc(T('login'))}</h2>${store.isAdmin ? `<p class="err">${esc(T('bad'))}</p>` : ''}<label><span>${esc(T('em'))}</span><input id="sdem" type="email" autocomplete="username" dir="ltr" required></label><label><span>${esc(T('pw'))}</span><input id="sdpw" type="password" autocomplete="current-password" required></label><p class="err" id="sderr"></p><button class="pri">${esc(T('go'))}</button></form>`; };

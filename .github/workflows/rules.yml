@@ -19,7 +19,11 @@ jobs:
       - working-directory: tests
         run: npm install --no-audit --no-fund
       - working-directory: tests
-        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node dispatch.test.mjs && node dispatch_flow.test.mjs && node push_flow.test.mjs && node assistant.test.mjs"
+        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node dispatch.test.mjs && node dispatch_flow.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
+      - name: Propriétaire identifié par son UID Firebase (règles = appli)
+        if: always()
+        working-directory: tests
+        run: node owner_check.mjs
       - name: Aucune correction publiée sans l'autorisation du propriétaire (robot)
         run: python3 tests/robot_test.py
 
@@ -33,15 +37,17 @@ jobs:
         group:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
-          - "tstore tstore2 tsur tadmx tarch thrs tdel tticket"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep"
+          - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
+          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - timeout-minutes: 8
+      - timeout-minutes: 12
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          # plus de ffmpeg (la vidéo du test QR est écrite en Python) ; le miroir apt de GitHub est parfois lent ou en panne :
+          # délais et nouveaux essais pour les paquets système du navigateur de test
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99speed-tests > /dev/null
           pip install -q playwright==1.63.0 qrcode pillow
           python -m playwright install --with-deps chromium > /dev/null
           npm i --prefix /tmp/lf leaflet@1.9.4 --no-audit --no-fund > /dev/null

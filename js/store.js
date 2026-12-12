@@ -5,7 +5,7 @@
 //   store.put(collection, id, data, merge) / store.del(collection, id) / store.get(collection, id)
 //   store.take(orderId, patch)  -> true si la mission était encore libre (transaction)
 //   store.batch([[collection, id, data], ...]) -> écritures groupées (tout ou rien), fusion
-//   store.nextNo()              -> numéro de commande suivant, 0 à 999 puis recommence
+//   store.nextNo()              -> numéro de commande (4 chiffres, 100 compteurs répartis)
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
@@ -68,11 +68,11 @@ async function firebaseStore() {
       finally { await A.signOut(a2).catch(() => {}); }
     },
     async changePassword(pw) { await A.updatePassword(auth.currentUser, pw); },
-    watch(c, filters, cb, lim) {
+    watch(c, filters, cb, lim, onErr) {
       let q = F.collection(db, c);
       if (filters && filters.length) q = F.query(q, ...filters.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
       else q = F.query(q, F.limit(lim || 300));
-      return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
+      return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
     },
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
@@ -95,14 +95,23 @@ async function firebaseStore() {
         tx.update(r, patch); return true;
       });
     },
-    // Numéro de commande à 3 chiffres : 000, 001 … 999 puis 000 (compteur commun, transaction)
+    // Numéro de commande à 4 chiffres, sans document unique saturé : 100 petits compteurs (o00 … o99), un pris au hasard
+    // à chaque essai ; numéro = compteur × 100 + rang (0000 → 9999, unique sur 10 000 commandes). Avec un seul compteur,
+    // le test de charge montrait des conflits dès 100 commandes simultanées (attente de 6 s puis numéro au hasard, en double).
     async nextNo() {
-      return F.runTransaction(db, async tx => {
-        const r = F.doc(db, 'counters', 'orders'), s = await tx.get(r);
-        const n = s.exists() ? ((+s.data().n || 0) + 1) % 1000 : 0;
-        if (s.exists()) tx.update(r, { n }); else tx.set(r, { n });
-        return n;
-      });
+      let last;
+      for (let i = 0; i < 4; i++) {
+        const k = Math.floor(Math.random() * 100), id = 'o' + String(k).padStart(2, '0');
+        try {
+          return await F.runTransaction(db, async tx => {
+            const r = F.doc(db, 'counters', id), s = await tx.get(r);
+            const n = s.exists() ? ((+s.data().n || 0) + 1) % 100 : 0;
+            if (s.exists()) tx.update(r, { n }); else tx.set(r, { n });
+            return k * 100 + n;
+          }, { maxAttempts: 1 });
+        } catch (e) { last = e; }
+      }
+      throw last || new Error('compteur');
     }
   };
 }
@@ -132,9 +141,10 @@ function demoStore() {
     s.cb(L); });
   // L'événement « storage » arrive dans les autres onglets en même temps que les données (le message BroadcastChannel pouvait arriver avant)
   window.addEventListener('storage', e => { if (e.key === K) { try { data = JSON.parse(e.newValue || '{}'); } catch (x) {} emit(); } });
+  // démo : un administrateur prend sa fiche d'équipe (admins/<uid>) si elle existe (tests à plusieurs agents), sinon propriétaire « Démo »
   let adm = false; try { adm = sessionStorage.getItem('osgo-demo-admin') === '1'; } catch (e) {}
   return {
-    mode: 'demo', uid, isAdmin: adm, admin: adm ? { role: 'owner', name: 'Démo' } : null, email: adm ? DEMO_ADMIN.email : (sget('osgo-demo-user') || ''), anon: !adm && !sget('osgo-demo-user'),
+    mode: 'demo', uid, isAdmin: adm, admin: adm ? ((data.admins && data.admins[uid]) || { role: 'owner', name: 'Démo' }) : null, email: adm ? DEMO_ADMIN.email : (sget('osgo-demo-user') || ''), anon: !adm && !sget('osgo-demo-user'),
     async token() { return ''; }, curEmail() { return this.anon ? '' : this.email || ''; },
     async secInfo() { if (this.anon || !this.email) return null; let ev = {}; try { ev = JSON.parse(localStorage.getItem('osgo-demo-ev') || '{}'); } catch (e) {} return { uid: this.uid, email: this.email, verified: !!ev[this.email.toLowerCase()] }; },
     async reloadUser() { return true; },
@@ -169,7 +179,7 @@ function demoStore() {
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async query(c, filters, lim) { fresh(); const L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).slice(0, lim || 50); mr(c, Math.max(1, L.length)); L.forEach(d => { M.b += JSON.stringify(d).length; }); return L; },
     async get(c, id) { mr(c, 1); { const x = data[c] && data[c][id]; if (x) M.b += JSON.stringify(x).length; } fresh(); const d = data[c] && data[c][id]; return d ? { id, ...d } : null; },
-    async nextNo() { fresh(); const c = (data.counters = data.counters || {}); const cur = c.orders; const n = cur ? ((+cur.n || 0) + 1) % 1000 : 0; c.orders = { n }; save(); return n; },
+    async nextNo() { fresh(); const c = (data.counters = data.counters || {}), k = Math.floor(Math.random() * 100), id = 'o' + String(k).padStart(2, '0'); const n = c[id] ? ((+c[id].n || 0) + 1) % 100 : 0; c[id] = { n }; save(); return k * 100 + n; },
     async take(id, patch) { fresh(); const o = data.orders && data.orders[id]; if (!o || o.status !== 0) return false; data.orders[id] = { ...o, ...patch }; save(); return true; }
   };
 }

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['workers/security/**', 'workers/dispatch/**', 'js/places.js', 'workers/topup/smtp.js', 'workers/topup/mail.js']
+    paths: ['workers/security/**', 'workers/dispatch/**', 'workers/connect/**', 'workers/push/**', 'workers/invoices/**', 'js/invcalc.js', 'js/places.js', 'workers/topup/smtp.js', 'workers/topup/mail.js']
 permissions:
   contents: read
 concurrency:
@@ -37,8 +37,14 @@ jobs:
         run: |
           if npx --yes wrangler@3 secret list 2>/dev/null | grep -q '"CODE_KEY"'; then echo "clé déjà présente ✔"; else
             K=$(openssl rand -base64 32); echo "::add-mask::$K"; printf '%s' "$K" | npx --yes wrangler@3 secret put CODE_KEY > /dev/null && echo "clé créée ✔"; fi
+      - name: Canal ntfy de la facturation (copié du secret GitHub NTFY_TOPIC, jamais affiché)
+        working-directory: workers/security
+        env: { NTFY_TOPIC: '${{ secrets.NTFY_TOPIC }}' }
+        run: |
+          if [ -n "$NTFY_TOPIC" ]; then printf '%s' "$NTFY_TOPIC" | npx --yes wrangler@3 secret put NTFY_TOPIC > /dev/null && echo "canal ntfy configuré ✔"; else echo "::warning::secret NTFY_TOPIC absent : pas de notification de facturation"; fi
       - name: Adresse et état du service
         run: |
           SUB=$(curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["subdomain"])')
-          URL="https://speed-security.$SUB.workers.dev"; echo "Adresse du service : $URL"; sleep 5
-          echo "État : $(curl -s $URL/health)"
+          URL="https://speed-security.$SUB.workers.dev"; sleep 5
+          echo "Adresse Speed : https://api.speedsweida.com — état : $(curl -s https://api.speedsweida.com/health)"
+          echo "Ancienne adresse (gardée pour les pages déjà ouvertes) : $URL — état : $(curl -s $URL/health)"

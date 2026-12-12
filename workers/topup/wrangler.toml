@@ -4,6 +4,8 @@
 name = "speed-topup"
 main = "index.js"
 compatibility_date = "2026-12-01"
+# Adresse Speed : https://topup.speedsweida.com (domaine personnalisé ajouté dans Cloudflare, Workers › Domains & Routes).
+# workers_dev reste actif : l'ancienne adresse *.workers.dev continue de répondre pour les pages déjà ouvertes.
 workers_dev = true
 [vars]
 SMTP_HOST = "ssl0.ovh.net"
