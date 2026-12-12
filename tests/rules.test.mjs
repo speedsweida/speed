@@ -988,6 +988,64 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await tw(boss, 'boss', 'tm_audit', { role: 'staff', active: false, perms: permsOf('audit'), preset: 'audit' });
   await can('audit (deactivated)', 'read balances', as('tm_audit').doc('wallets/res').get(), false);
 }
+// ---------- Taxi / Repas : 3 niveaux d'autorisation (Speed Admin → flotte → chauffeur → préférence) ----------
+{
+  const now = Date.now(), o = (id, svc) => ({ cid: 'cli', status: 0, total: 5, km: 1, service: svc, ...(svc === 'food' ? { rstatus: 'ready', sub: 4, fee: 1 } : {}), disp: { pid: id, until: now + 60000 } });
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore();
+    await d.doc('private/wfl').set({ role: 'fleet', fleet: { fn: 'W' } }); await d.doc('fleets/wfl').set({ name: 'WF', status: 'approved', vehicles: [] });
+    for (const [id, x] of Object.entries({ wtx: { skills: ['taxi', 'food'], pref: ['taxi'] }, wfd: { skills: ['taxi', 'food'], pref: ['food'] }, wboth: { skills: ['taxi', 'food'], pref: ['taxi', 'food'] },
+      woff: { skills: ['taxi', 'food'], pref: [] }, wold: { skills: ['taxi', 'food'] }, wsk: { skills: ['taxi'] }, wf1: { skills: ['taxi', 'food'], fleet: 'wfl' }, wf2: { skills: ['taxi', 'food'], fleet: 'wfl' } })) {
+      await d.doc('private/' + id).set({ role: 'pro', pro: { fn: id } }); await d.doc('pros/' + id).set({ name: id, status: 'approved', ...x });
+      for (const s of ['taxi', 'food']) await d.doc(`orders/w_${id}_${s}`).set(o(id, s));
+      for (const s of ['taxi', 'food']) await d.doc(`orders/ws_${id}_${s}`).set({ ...o(id, s), disp: null });
+    }
+    await d.doc('fleetperm/wfl').set({ svc: ['taxi'] }); await d.doc('fdsvc/wf2').set({ fleet: 'wfl', svc: ['food'] });
+  });
+  const acc = (id, s) => as(id).doc(`orders/w_${id}_${s}`).update({ status: 1, pid: id, pname: id, pveh: 0 });
+  const self = (id, s) => as(id).doc(`orders/ws_${id}_${s}`).update({ disp: { pid: id, until: Date.now() + 60000 }, tried: [] });
+  await t('taxi-only driver accepts a taxi', acc('wtx', 'taxi'), true);
+  await t('taxi-only driver cannot accept a meal', acc('wtx', 'food'), false);
+  await t('meal-only driver accepts a meal', acc('wfd', 'food'), true);
+  await t('meal-only driver cannot accept a taxi', acc('wfd', 'taxi'), false);
+  await t('driver with both accepts a taxi', acc('wboth', 'taxi'), true);
+  await t('driver with both accepts a meal', acc('wboth', 'food'), true);
+  await t('both services off: no taxi', acc('woff', 'taxi'), false);
+  await t('both services off: no meal', acc('woff', 'food'), false);
+  await t('both services off: cannot take a free order', self('woff', 'taxi'), false);
+  await t('taxi-only driver cannot take a free meal', self('wtx', 'food'), false);
+  await t('taxi-only driver takes a free taxi', self('wtx', 'taxi'), true);
+  await t('old account (no preference) keeps taxi', acc('wold', 'taxi'), true);
+  await t('old account (no preference) keeps meals', acc('wold', 'food'), true);
+  await t('not qualified for meals: refused', acc('wsk', 'food'), false);
+  await t('fleet allowed taxi only by Speed: no meal', acc('wf1', 'food'), false);
+  await t('fleet allowed taxi only by Speed: taxi ok', acc('wf1', 'taxi'), true);
+  await t('fleet gave meals only but Speed did not: refused', acc('wf2', 'food'), false);
+  await t('fleet gave meals only: no taxi either', acc('wf2', 'taxi'), false);
+  // contournements
+  await t('fleet owner cannot change its Speed authorisation', as('wfl').doc('fleetperm/wfl').set({ svc: ['taxi', 'food'] }), false);
+  await t('driver cannot write his fleet authorisation', as('wf1').doc('fdsvc/wf1').set({ fleet: 'wfl', svc: ['taxi', 'food'] }), false);
+  await t('driver cannot write Speed authorisation', as('wf1').doc('fleetperm/wfl').set({ svc: ['taxi', 'food'] }), false);
+  await t('driver cannot add a meal qualification once approved', as('wsk').doc('pros/wsk').update({ skills: ['taxi', 'food'] }), false);
+  await t('driver cannot leave the fleet to escape (code required)', as('wf1').doc('pros/wf1').update({ fleet: 'other' }), false);
+  await t('driver sets his own preference', as('wboth').doc('pros/wboth').update({ pref: ['food'] }), true);
+  await t('driver preference limited to taxi / meals', as('wboth').doc('pros/wboth').update({ pref: ['taxi', 'admin'] }), false);
+  await t('driver publishes his working services in his position', as('wboth').doc('pos/wboth').set({ lat: 1, lon: 1, at: 1, on: true, svc: ['food'] }), true);
+  await t('position: only taxi / meals as services', as('wboth').doc('pos/wboth').set({ lat: 1, lon: 1, at: 1, on: true, svc: ['x'] }), false);
+  await t('fleet owner gives taxi to his driver', as('wfl').doc('fdsvc/wf1').set({ fleet: 'wfl', svc: ['taxi'], at: 1 }), true);
+  await t('fleet owner cannot set a driver of another fleet', as('wfl').doc('fdsvc/wtx').set({ fleet: 'wfl', svc: ['taxi'] }), false);
+  await t('Speed Admin sets the fleet authorisation', boss.doc('fleetperm/wfl').set({ svc: ['taxi', 'food'], at: 1, by: 'boss' }), true);
+  await t('driver reads his fleet authorisation', as('wf1').doc('fleetperm/wfl').get(), true);
+  await t('stranger cannot read a fleet authorisation', as('wtx').doc('fleetperm/wfl').get(), false);
+  // révocation : la préférence repasse à « taxi » pendant qu'une offre repas est ouverte → l'acceptation est refusée
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('orders/w_wboth_food2').set(o('wboth', 'food')); });
+  await t('driver switches to taxi only', as('wboth').doc('pros/wboth').update({ pref: ['taxi'] }), true);
+  await t('preference changed during an offer: meal refused at acceptance', as('wboth').doc('orders/w_wboth_food2').update({ status: 1, pid: 'wboth', pname: 'x', pveh: 0 }), false);
+  // révocation par Speed : flotte remise en taxi seulement
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('fleetperm/wfl').set({ svc: ['taxi'] }); await c.firestore().doc('orders/w_wf1_food2').set(o('wf1', 'food')); });
+  await t('authorisation revoked: meal refused', as('wf1').doc('orders/w_wf1_food2').update({ status: 1, pid: 'wf1', pname: 'x', pveh: 0 }), false);
+  // mission déjà acceptée : jamais interrompue (le chauffeur continue sa course après le changement)
+  await t('accepted mission continues after revocation', as('wtx').doc('orders/w_wtx_taxi').update({ status: 2 }), true);
+}
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

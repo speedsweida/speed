@@ -554,3 +554,4 @@
 .ffr{display:flex;flex-direction:column;min-width:0}.ffr span{font-size:12px;color:var(--mut)}.ffr b{font-size:14px;overflow-wrap:anywhere}.ffr a{color:var(--acc)}
 .ffile .gal{margin-top:10px}
 tr.ffrow td{background:var(--bg)}
+.fsvcadm{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:8px 0}.fsvcadm label{display:flex;flex-direction:column;gap:4px;min-width:220px}

@@ -12,6 +12,7 @@ import { initConnectAdmin } from './connectadmin.js?v=__V__';
 import { initDispatchAdmin } from './dispatchadmin.js?v=__V__';
 import { TOPUP_URL, SEC_URL } from './config.js?v=__V__';
 import { estimate as costEst, activity as costAct, budget as costBud, alerts as costAlerts } from './costs.js?v=__V__';
+import { svcState, MODES, modeOf, pubOk, WS } from './svcperm.js?v=__V__';
 
 export function initAdmin(ctx) {
   const { $, $$, esc, t, eur, nm, T, SV, SKS } = ctx;
@@ -313,8 +314,9 @@ export function initAdmin(ctx) {
     const offl = (S.allPros.length ? S.allPros : ctx.pros()).filter(p => p.status === 'approved' && !p.online && p.id !== o.cid)
       .map(p => ({ p, sk: (p.skills || []).some(x => sk.includes(x)), off: 1 })).sort((a, b) => b.sk - a.sk || String(a.p.name || '').localeCompare(String(b.p.name || '')));
     if (!ps.length && !offl.length) return `<div class="oc5 asg"><span class="note">${esc(t('asg_none'))}</span></div>`;
+    const wsN = x => pubOk(x.p.wsvc, o.service) ? '' : ' · ⛔ ' + t('ws_noSvc');
     const lbl = x => x.off ? '⚪ ' + (x.p.name || '') + ' · ' + t('asg_off') + (x.sk ? '' : ' · ' + t('asg_other')) : (x.p.busy ? '🔴 ' : x.m >= 4 ? '🟡 ' : '🟢 ') + (x.p.name || '') + (x.p.busy ? ' · ' + t('asg_busy') : x.m >= 4 ? ' · ' + t('asg_seen', x.m) : '') + (x.sk ? '' : ' · ' + t('asg_other'));
-    const opt = x => `<option value="${esc(x.p.id)}"${x.p.busy ? ' disabled' : ''}>${esc(lbl(x))}</option>`;
+    const opt = x => `<option value="${esc(x.p.id)}"${x.p.busy || wsN(x) ? ' disabled' : ''}>${esc(lbl(x) + wsN(x))}</option>`;
     return `<div class="oc5 asg"><select data-asg="${esc(o.id)}">${ps.length ? `<optgroup label="${esc(t('asg_gOn'))}">${ps.map(opt).join('')}</optgroup>` : ''}${offl.length ? `<optgroup label="${esc(t('asg_gOff'))}">${offl.map(opt).join('')}</optgroup>` : ''}</select><button class="pri" data-aa="o-assign" data-id="${esc(o.id)}">${esc(t('asg_btn'))}</button></div>`;
   }
   function orderTable(list, actions) {
@@ -387,6 +389,12 @@ export function initAdmin(ctx) {
   // demandes de modification des infos verrouillées (envoyées depuis l'appli chauffeur ou restaurant)
   const reqList = (role, act) => { const l = S.reqs.filter(r => r.role === role && !r.done).sort((a, b) => b.at - a.at); return l.length ? `<div class="card reqs"><b>✏️ ${esc(t('rq_title', l.length))}</b>${l.map(r => `<div class="rq"><div><b>${esc(r.name || '')}</b> · <span class="note">${esc(r.phone || '')} · ${esc(fdt(r.at))}</span><div>${esc(r.msg || '')}</div></div><div class="acts"><button data-aa="${act}" data-rq="${esc(r.name || '')}" data-id="${esc(r.uid || r.id)}">${esc(t('a_dossier'))}</button><button data-aa="q-done" data-id="${esc(r.id)}">${esc(t('rq_done'))}</button></div></div>`).join('')}</div>` : ''; };
   // Speed Fleet : propriétaires de flotte à valider
+  // Taxi / Repas : services autorisés par Speed pour la flotte (niveau 1) ; à la validation et à tout moment
+  const SVI = { taxi: '🚕', food: '🍔' };
+  function fsvcCtl(x) { const fp = (S.fperm || {})[x.id], cur = fp && Array.isArray(fp.svc) ? modeOf(fp.svc) : '';
+    return `<div class="fsvcadm"><label><span>${esc(t('ws_fleet'))}</span><select data-fperm="${esc(x.id)}" ${can('drivers') ? '' : 'disabled'}>${cur ? '' : `<option value="" selected>${esc(t('ws_unset'))}</option>`}${[['both', 'ws_both'], ['taxi', 'ws_taxi'], ['food', 'ws_food']].map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(t(l))}</option>`).join('')}</select></label>${cur ? '' : `<span class="note">${esc(t('ws_unsetN'))}</span>`}</div>`; }
+  // services d'un chauffeur (qualifications, flotte, préférence) pour la fiche et l'attribution manuelle
+  const dSvc = p => svcState({ skills: p.skills, fleet: p.fleet, pref: p.pref }, p.fleet ? (S.fperm || {})[p.fleet] : null, null);
   function fleets() {
     if (!S.fleets.length) return `<div class="empty">${esc(t('fl_none'))}</div>`;
     const done = ctx.orders().filter(o => o.status === 3);
@@ -394,6 +402,7 @@ export function initAdmin(ctx) {
       const dr = S.allPros.filter(p => p.fleet === x.id), ord = done.filter(o => o.fleet === x.id);
       return `<div class="card fleetadm"><div class="rq"><div><b>🚖 ${esc(x.name || '')}</b> · ${esc(stLabel(x.status))}<div class="note">${esc(x.owner || '')} · ${esc(x.phone || '')}${x.em ? ' · ' + esc(x.em) : ''}</div><div class="note">${esc(t('fl_n', x.nv || 0, dr.length))} · ${esc(t('fl_trips', ord.length, eur(ord.reduce((s, o) => s + (+o.total || 0), 0))))}</div></div>
         <div class="acts">${x.status !== 'approved' ? `<button class="pri" data-aa="f-ok" data-id="${esc(x.id)}">${esc(t('a_ok'))}</button>` : ''}${x.status !== 'suspended' ? `<button data-aa="f-no" data-id="${esc(x.id)}">${esc(t('a_suspend'))}</button>` : ''}<button data-aa="f-file" data-id="${esc(x.id)}">${esc(S.open && S.open.id === x.id ? t('a_hide') : t('a_dossier'))}</button>${isOwner() ? del2('f', x.id) : ''}</div></div>${S.open && S.open.id === x.id ? fullFile(x.id, 'fleet', { em: x.em, co: x.name, ph: x.phone, nv: x.nv }) : ''}
+        ${fsvcCtl(x)}
         <details><summary>${esc(t('fl_drv'))} (${dr.length})</summary>${dr.length ? `<ul class="fldrv">${dr.map(p => `<li>${esc(p.name || '')} · <span class="note">${esc(stLabel(p.status || 'pending'))}${p.online ? ' · 🟢' : ''}</span></li>`).join('')}</ul>` : `<p class="note">${esc(t('fl_nodrv'))}</p>`}</details></div>`;
     }).join('');
   }
@@ -407,7 +416,7 @@ export function initAdmin(ctx) {
       + (list.length ? `<div class="alist">${list.map(p => {
         const done = o.filter(x => x.pid === p.id && x.status === 3), rated = done.filter(x => x.rating), avg = rated.length ? (rated.reduce((s, x) => s + x.rating, 0) / rated.length).toFixed(1) + ' ★' : '';
         return `<div class="card"><div class="oh"><span>${esc(p.name || '')} <code class="spid">${esc(spid(p.id))}</code>${p.kind === 'spro' ? ' <span class="spbadge">Speed Pro</span>' : ''}</span>${p.kind === 'spro' && (p.bio || p.yexp) ? `<div class="note">🧰 ${p.yexp ? esc(String(p.yexp)) + ' ans · ' : ''}${esc(p.bio || '')}</div>` : ''}<span class="st ${stCls(p.status)}">${esc(stLabel(p.status))}</span></div>
-        <div class="note">${esc(p.phone || (priv(p.id).pro && priv(p.id).pro.ph) || '')} · <span class="dot ${p.online ? 'on' : ''}" style="display:inline-block"></span> ${esc(p.online ? t('online') : t('offline'))} · ${esc(nm(p.at))}</div>
+        <div class="note">${esc(p.phone || (priv(p.id).pro && priv(p.id).pro.ph) || '')} · <span class="dot ${p.online ? 'on' : ''}" style="display:inline-block"></span> ${esc(p.online ? t('online') : t('offline'))} · ${esc(nm(p.at))}</div>${(() => { const w = dSvc(p); return `<div class="note">${esc(t('ws_drv'))} : ${WS.map(k => `${SVI[k]} ${w[k].on ? '✓' : w[k].ok ? '—' : '🔒'}`).join(' · ')}</div>`; })()}
         <div class="note">${esc((p.skills || []).map(k => T[lang()].sk[k]).join(', '))} · ${esc(T[lang()].vehs[p.veh] ?? '')} · ${esc(t('missions', done.length))} ${esc(avg)}</div>
         ${(() => { const E = p.exp || {}, w = Object.entries(E).filter(([k, v]) => v && (new Date(v) - Date.now()) / 864e5 <= 30).map(([k, v]) => `${t('ex_' + k)} : ${v}`); return w.length ? `<div class="note warnl">⚠️ ${esc(t('ex_warn'))} ${esc(w.join(' · '))}</div>` : ''; })()}
         ${(() => { const c = ctx.cfg ? ctx.cfg() : {}, T2 = (Array.isArray(c.bonTiers) && c.bonTiers.length ? c.bonTiers : c.bonN > 0 && c.bonA > 0 ? [{ n: +c.bonN, a: +c.bonA }] : []); if (!T2.length) return ''; const d = new Date(), t0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), w0 = c.bonP === 'day' ? t0 : t0 - ((d.getDay() + 6) % 7) * 864e5, k = done.filter(x => (x.doneAt || 0) >= w0).length, a = T2.filter(x => k >= x.n).reduce((s2, x) => s2 + x.a, 0); return a ? `<div class="note okl">🎯 ${esc(t('bon_won', k))} · ${esc(eur(a))}</div>` : ''; })()}
@@ -684,6 +693,8 @@ export function initAdmin(ctx) {
   document.addEventListener('click', e => { const g = e.target.closest('[data-gs]'); if (g) { S.sec = g.dataset.gs; if (S.q && g.dataset.gs !== 'fleets') S.q[g.dataset.gs] = g.dataset.gv; if ($('#agq')) $('#agq').value = ''; render(); window.scrollTo(0, 0); return; }
     if (!e.target.closest('.agsr')) { const b = $('#agr'); if (b) b.hidden = true; } });
   document.addEventListener('input', e => { if (e.target.id === 'agq') { gsearch(e.target.value); return; } const q = e.target.closest('[data-aq]'); if (q) { S.q[q.dataset.aq] = q.value; render(); } });
+  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-fperm]'); if (!f || !can('drivers') || !f.value) return;
+    const svc = MODES[f.value]; try { await ctx.put('fleetperm', f.dataset.fperm, { svc, at: Date.now(), by: store().uid || '' }); ctx.rerender(); } catch (x) { console.warn(x); alert(x.message || String(x)); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-rcm]'); if (!f || !can('restos')) return; const v = f.value.trim(), n = +v;
     if (v !== '' && !(n >= 0 && n <= 50)) { f.value = ''; return; } const r0 = ctx.restos().find(x => x.id === f.dataset.rcm) || {}, was = r0.comm ?? null;
     store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).then(() => { if (window.__commLog) window.__commLog('resto', was, v === '' ? null : n, f.dataset.rcm); }).catch(err => alert(err.message || err)); });
@@ -890,6 +901,7 @@ export function initAdmin(ctx) {
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
     if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); });
+    if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
     if (isOwner() && st.get) st.get('rulesv', 'v24-2026-12-11').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });

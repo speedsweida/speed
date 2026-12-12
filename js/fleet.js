@@ -1,5 +1,6 @@
 // Speed Fleet : les propriétaires de flotte gèrent leurs chauffeurs et véhicules (comme Uber Fleet).
 import { baseLayers, carIcon } from './maps.js?v=__V__';
+import { fleetSvc } from './fleetsvc.js?v=__V__';
 // - inscription (compte « fleet »), validation par l'admin
 // - code d'invitation : le chauffeur le tape dans Speed Driver pour rejoindre la flotte
 // - tableau de bord : chauffeurs (en ligne, position, course en cours), gains, véhicules, relevés hebdomadaires PDF
@@ -113,6 +114,8 @@ export function initFleet(ctx) {
   const P = p => own() || ((ctx.fstaff() || {}).perms || []).includes(p);
   const tabOk = i => i === 0 || (i === 1 && P('drivers')) || (i === 2 && P('map')) || (i === 3 && P('vehicles')) || ((i === 4 || i === 5) && P('accounts')) || (i === 6 && (P('accounts') || P('drivers'))) || (i === 7 && own());
   let LOG = [], LOGX = [], LOGM = null, STAFF = [], INV = [], logW = false;
+  // Taxi / Repas : autorisation de Speed pour la flotte (FP), choix par chauffeur (FDS), filtre d'affichage (SF)
+  let FP = null, FDS = {}, SF = 'all'; const FS = fleetSvc(ctx.lang, esc);
   // journal d'activité : identifiants décroissants dans le temps (les plus récents d'abord, sans index composite)
   const lid = () => String(9e14 - Date.now()).padStart(15, '0') + '_' + Math.random().toString(36).slice(2, 6);
   const log = (a, d) => st().put('fleetlog', lid(), { fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
@@ -128,10 +131,12 @@ export function initFleet(ctx) {
         if (!on && ps) { ps(); ps = null; POS = {}; mix(); } };
       document.addEventListener('visibilitychange', () => fposSync()); fposSync(); }
     st().watch('reviews', [['fleet', '==', uid]], d => { revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
+    st().watchDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
+    st().watch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
   }
   const net = o => ctx.net(o);
   const DAY = 864e5;
-  const myOrders = () => ctx.orders().filter(o => o.fleet === uid);
+  const myOrders = () => ctx.orders().filter(o => o.fleet === uid && (SF === 'all' || o.service === SF));
 
   // ---------- pages ----------
   const pitch = () => `<section class="fhero"><span class="fkick"><img src="icons/fleet.svg" alt="" width="22" height="22"> ${esc(f('kick'))}</span><h1>${esc(f('h1'))}</h1><p class="flead">${esc(f('lead'))}</p>
@@ -172,9 +177,10 @@ export function initFleet(ctx) {
       <section class="fpanel"><b>${esc(f('topT'))}</b>${per.length ? `<div class="frows">${per.map(x => `<div class="frow2"><span class="fav">${esc((x.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(x.d.name || '')}</span><span class="note">${esc(f('trips', x.n))}</span><b>${esc(ctx.money(x.e))}</b></div>`).join('')}</div>` : `<p class="note">${esc(f('noTrip'))}</p>`}</section>`;
   }
   function driverList() {
-    if (!drivers.length) return `<div class="fempty">${fi('users', 34)}<p>${esc(f('none'))}</p></div>`;
+    const all = drivers; let drivers_ = all.filter(d => FS.match(FS.st(d, uid, FP, FDS[d.id]), SF));
+    if (!drivers_.length) return `<div class="fempty">${fi('users', 34)}<p>${esc(f('none'))}</p></div>`;
     const now = Date.now(), vs = F.vehicles || [], d0 = new Date(); d0.setHours(0, 0, 0, 0);
-    return `<div class="fcards">${drivers.map(d => {
+    return FS.adminNote(FP) + `<div class="fcards">${drivers_.map(d => {
       const live = d.online && now - (d.seen || 0) < 4 * 60e3, cur = myOrders().find(o => o.pid === d.id && [1, 2].includes(o.status));
       const done = myOrders().filter(o => o.pid === d.id && o.status === 3), td = done.filter(o => (o.doneAt || 0) >= +d0), wk = done.filter(o => (o.doneAt || 0) >= ctx.weekStart(now));
       const stt = cur ? 'busy' : live ? 'on' : 'off';
@@ -184,6 +190,7 @@ export function initFleet(ctx) {
         ${(() => { const l = revs.filter(r => r.pid === d.id); return l.length ? `<details class="revs"><summary>💬 ${esc(f('revT', l.length, (l.reduce((a, r) => a + (+r.stars || 0), 0) / l.length).toFixed(1)))}</summary>${l.slice(0, 10).map(r => `<div class="rv"><b>${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</b><p>${esc(r.txt || '')}</p></div>`).join('')}</details>` : ''; })()}
         ${perfLine(d)}
         <label><span>${esc(f('veh'))}</span><select data-fv="${esc(d.id)}" ${P('drivers') ? '' : 'disabled'}><option value="">${esc(f('noVeh'))}</option>${vs.map(v => `<option value="${esc(v.id)}" ${d.fleetVeh === v.id ? 'selected' : ''}>${esc(v.plate + ' · ' + v.model)}</option>`).join('')}</select></label>
+        ${FS.ctl(d, FS.st(d, uid, FP, FDS[d.id]), FP, FDS[d.id], P('drivers'))}
         ${own() ? `<button class="fghost fdanger" data-fl="rm" data-id="${esc(d.id)}">${esc(f('rm'))}</button>` : ''}</div>`;
     }).join('')}</div>`;
   }
@@ -297,7 +304,7 @@ export function initFleet(ctx) {
     if (tab === 2) { pane.innerHTML = ''; drawMap(); return; }
     if (typing) return;
     if (tab === 6 && own() && !logW) { logW = true; st().watch('fleetlog', [['fleet', '==', uid]], d => { LOG = (d || []).sort((a, b) => b.at - a.at); if (tab === 6) render(); }, 100); }
-    pane.innerHTML = tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? reports() : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders());
+    pane.innerHTML = ([0, 1, 4, 5, 6].includes(tab) ? FS.bar(SF) : '') + (tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? reports() : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders()));
   }
 
   async function register(b) {
@@ -327,6 +334,7 @@ export function initFleet(ctx) {
     const t = e.target.closest('[data-ft]'); if (t) { tab = +t.dataset.ft; render(); return; }
     const b = e.target.closest('[data-fl]'); if (!b) return;
     const a = b.dataset.fl;
+    if (a === 'sf') { SF = ['taxi', 'food'].includes(b.dataset.v) ? b.dataset.v : 'all'; render(); return; }
     if (a === 'goreg') { e.preventDefault(); const r = document.getElementById('freg'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (a === 'reg') register(b);
     if (a === 'code') { if (!own()) return; b.disabled = true; const m = document.getElementById('fcmsg'); try { await newCode(); log('code', F.code ? 'renew' : 'new'); if (m) m.textContent = ''; } catch (x) { console.warn(x); if (m) m.textContent = ctx.t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } b.disabled = false; }
@@ -361,6 +369,8 @@ export function initFleet(ctx) {
     if (a === 'srm' && confirm(px('sRmQ'))) { const sm = STAFF.find(x => x.id === b.dataset.id) || {}; await st().del('fstaff', b.dataset.id).then(() => log('staff-rm', sm.name || '')).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', async e => {
+    const sv = e.target.closest('[data-fsv]'); if (sv && F && P('drivers')) { const id = sv.dataset.fsv, svc = FS.modeList(sv.value);
+      await st().put('fdsvc', id, { fleet: uid, svc, at: Date.now(), by: st().uid }).then(() => log('svc', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + svc.join('+'))).catch(x => { console.warn(x); alert(x && x.code === 'permission-denied' ? 'permission-denied' : String(x)); }); return; }
     const ct = e.target.closest('[data-fct]'); if (ct && F) { const id = ct.dataset.fct, row = ct.closest('.fctr'), q = k => (row.querySelector(`[data-fct="${id}"][data-k="${k}"]`) || {}).value || '';
       const c = { t: q('t') || 'com', v: Math.max(0, +q('v') || 0), s: q('s') || '' }; if (c.t !== 'com') c.v = +(c.v / (ctx.rate ? ctx.rate() : 1)).toFixed(4); else c.v = Math.min(100, Math.round(c.v));
       const C = { ...(F.contracts || {}), [id]: c }; await st().put('fleets', uid, { contracts: C }, true).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }

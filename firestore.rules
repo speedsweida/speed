@@ -30,6 +30,15 @@ service cloud.firestore {
     function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     // chauffeur / prestataire validé par l'équipe Speed
     function proOk() { return authed() && exists(/databases/$(db)/documents/pros/$(me())) && get(/databases/$(db)/documents/pros/$(me())).data.get('status', '') == 'approved'; }
+    // Taxi / Repas (js/svcperm.js) : un chauffeur ne reçoit ni n'accepte un service que si les 3 niveaux l'autorisent :
+    // qualifications validées (pros.skills), Speed Admin → flotte (fleetperm), flotte → chauffeur (fdsvc), et sa propre préférence (pros.pref).
+    // Niveau absent (ancien compte, ancienne version) : pas de restriction supplémentaire, jamais d'autorisation en plus. Autres services : inchangés.
+    function wsList(l) { return l is list && l.size() <= 2 && l.hasOnly(['taxi', 'food']); }
+    function wsFl(s, f) { return f == '' || ((!exists(/databases/$(db)/documents/fleetperm/$(f)) || s in get(/databases/$(db)/documents/fleetperm/$(f)).data.get('svc', ['taxi', 'food']))
+        && (!exists(/databases/$(db)/documents/fdsvc/$(me())) || get(/databases/$(db)/documents/fdsvc/$(me())).data.get('fleet', '') != f
+            || s in get(/databases/$(db)/documents/fdsvc/$(me())).data.get('svc', ['taxi', 'food']))); }
+    function wsOk(s) { let p = get(/databases/$(db)/documents/pros/$(me())).data;
+      return !(s in ['taxi', 'food']) || ((!('skills' in p) || s in p.skills) && (!('pref' in p) || s in p.pref) && wsFl(s, p.get('fleet', ''))); }
 
     match /orders/{id} {
       // prix minimum vérifié côté serveur (tarifs de l'admin) : un client ne peut pas envoyer un prix trop bas
@@ -107,14 +116,14 @@ service cloud.firestore {
         // envoi automatique (taxi, repas) : un chauffeur ne peut se proposer la course qu'à lui-même, ou la refuser
         || (authed() && resource.data.status == 0 && changes(['disp','tried'])
             && ((request.resource.data.disp == null && resource.data.get('disp', null) != null && resource.data.disp.pid == me())
-                || (request.resource.data.disp != null && request.resource.data.disp.pid == me() && proOk()
+                || (request.resource.data.disp != null && request.resource.data.disp.pid == me() && proOk() && wsOk(resource.data.get('service', ''))
                     && (resource.data.get('disp', null) == null || resource.data.disp.get('until', 0) < request.time.toMillis())
                     && request.resource.data.disp.until is int && request.resource.data.disp.until <= request.time.toMillis() + 180000
                     && !('adm' in request.resource.data.disp)
                     && resource.data.get('rstatus', 'ready') in ['accepted', 'ready'])))
         // le chauffeur à qui la course est proposée l'accepte
         || (authed() && resource.data.status == 0 && resource.data.get('disp', null) != null && resource.data.disp.pid == me()
-            && request.resource.data.pid == me() && request.resource.data.status == 1 && changes(['status','pid','pname','pveh','pav','fleet','stack','stackPct','ts']) && proOk()
+            && request.resource.data.pid == me() && request.resource.data.status == 1 && changes(['status','pid','pname','pveh','pav','fleet','stack','stackPct','ts']) && proOk() && wsOk(resource.data.get('service', ''))
             && request.resource.data.get('stack', false) == (resource.data.disp.get('stack', 0) == 1)
             && (!request.resource.data.get('stack', false) || (request.resource.data.stackPct is number && request.resource.data.stackPct >= 10 && request.resource.data.stackPct <= 100))
             && request.resource.data.get('fleet', '') in ['', myFleet()])
@@ -464,7 +473,8 @@ service cloud.firestore {
       allow read: if authed() && (uid == me() || me() in resource.data.get('vis', []) || resource.data.get('fleet', '') == me() || canR('drivers') || canR('orders') || fstf(resource.data.get('fleet', ''), 'map'));
       // (aucune lecture supplémentaire dans la règle : une écriture de position ne coûte qu'une écriture)
       allow write: if authed() && uid == me()
-                    && request.resource.data.keys().hasOnly(['lat', 'lon', 'hd', 'at', 'on', 'veh', 'fleet', 'vis'])
+                    && request.resource.data.keys().hasOnly(['lat', 'lon', 'hd', 'at', 'on', 'veh', 'fleet', 'vis', 'svc'])
+                    && (!('svc' in request.resource.data) || wsList(request.resource.data.svc))
                     && request.resource.data.get('vis', []) is list && request.resource.data.get('vis', []).size() <= 6;
     }
     match /pros/{uid} {
@@ -476,12 +486,30 @@ service cloud.firestore {
                                    || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
       allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
-                        && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))
+                        && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null)
+                        // Taxi / Repas : qualifications verrouillées une fois validé (seule l'équipe Speed les change) ; préférences limitées à ces 2 services
+                        && (resource.data.get('status', '') != 'approved' || (('taxi' in request.resource.data.get('skills', [])) == ('taxi' in resource.data.get('skills', []))
+                                                                              && ('food' in request.resource.data.get('skills', [])) == ('food' in resource.data.get('skills', []))))
+                        && (!('pref' in request.resource.data) || wsList(request.resource.data.pref))
+                        && (!('wsvc' in request.resource.data) || wsList(request.resource.data.wsvc)))
                     || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetCode', 'fleetVeh'])
                         && request.resource.data.get('fleet', '') in ['', me()])
                     // employé de la flotte (droit « drivers ») : seulement le véhicule attribué
                     || (fstf(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh']));
       allow delete: if can('drivers');
+    }
+    // Taxi / Repas, niveau 1 : services autorisés pour une flotte, décidés par Speed Admin (le propriétaire de la flotte ne peut jamais les changer)
+    match /fleetperm/{fid} {
+      allow read: if authed() && (fid == me() || canR('drivers') || fsm(fid) || get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', '') == fid);
+      allow write: if can('drivers') && request.resource.data.keys().hasOnly(['svc', 'at', 'by']) && wsList(request.resource.data.svc);
+    }
+    // Taxi / Repas, niveau 2 : services autorisés par la flotte pour un de ses chauffeurs (jamais par le chauffeur lui-même)
+    match /fdsvc/{uid} {
+      function fdOwn(f) { return authed() && f != '' && (f == me() || fstf(f, 'drivers')) && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == f; }
+      allow read: if authed() && (uid == me() || resource.data.get('fleet', '') == me() || canR('drivers') || fsm(resource.data.get('fleet', '')));
+      allow create, update: if (can('drivers') || (fdOwn(request.resource.data.get('fleet', '')) && uid != me()))
+                    && request.resource.data.keys().hasOnly(['fleet', 'svc', 'at', 'by']) && wsList(request.resource.data.svc);
+      allow delete: if can('drivers') || (fdOwn(resource.data.get('fleet', '')) && uid != me());
     }
     // Speed Fleet : le propriétaire crée sa flotte (en attente) ; seule l'équipe « drivers » la valide
     match /fleets/{uid} {
