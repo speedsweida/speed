@@ -2730,7 +2730,9 @@ function dispatchTick() {
     const amC = o.cid === UID || (view() === 'resto' && o.service === 'food' && !!o.rid && o.rid === rid0());
     const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0);
     if (!amC && !(amPro && idle > 45e3)) continue;
-    if (d && d.until + (amC ? 0 : 6000) > now) continue;
+    // l'appli du client relance en premier ; le restaurant (commande d'un client) et le chauffeur attendent 6 s,
+    // sinon deux téléphones écrivent en même temps et les règles refusent le second (offre déjà en cours)
+    if (d && d.until + (o.cid === UID ? 0 : 6000) > now) continue;
     if (lastW[o.id] && now - lastW[o.id] < 4000) continue;
     const tried = [...(o.tried || [])]; if (d && d.pid && !tried.includes(d.pid)) tried.push(d.pid);
     const A = pt(o, 'from'); if (!A) continue;
