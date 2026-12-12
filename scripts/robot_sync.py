@@ -31,12 +31,14 @@ SIGN = '\n\n---\n_Robot Speed (automatique)_'
 def may_merge(green, sensitive, approve):
     # règle du propriétaire : aucune correction publiée sans son autorisation (sensible ou non)
     return bool(green) and approve is True
-def approval_ok(b, prn, head_ms):
-    # l'autorisation vaut pour CETTE pull request et pour le code tel qu'il était quand le propriétaire l'a approuvé :
-    # une autorisation ancienne (autre pull request, ou code modifié depuis) ne publie jamais rien
-    if b.get('approve') is not True: return False
-    if b.get('appPr') is not None and int(b.get('appPr')) != int(prn): return False
-    return bool(head_ms) and int(b.get('appAt') or 0) > int(head_ms)
+def approval_ok(b, prn, head_sha):
+    # l'autorisation vaut pour CETTE pull request et pour CE code exactement (commit affiché quand le propriétaire a cliqué) :
+    # une autorisation ancienne (autre pull request, ou code modifié depuis) ne publie jamais rien.
+    # appPr / appSha ne peuvent être écrits que par le propriétaire (règles Firebase) ; la fusion exige en plus ce même commit.
+    if b.get('approve') is not True or not head_sha: return False
+    try: same_pr = int(b.get('appPr')) == int(prn)
+    except (TypeError, ValueError): return False
+    return same_pr and b.get('appSha') == head_sha
 def finTouch(f): return any(FIN.search(l) for l in (f.get('patch') or '').splitlines() if l[:1] in '+-' and l[:3] not in ('+++', '---'))
 def iso_ms(s):
     try: return calendar.timegm(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S')) * 1000
@@ -148,6 +150,8 @@ def main():
         link = {}
         for pr in (gh('pulls?state=all&per_page=100') or []):
             sigs = set()
+            # seulement les pull requests du dépôt lui-même : jamais celles d'un fork (dépôt public, n'importe qui peut en ouvrir)
+            if ((pr.get('head') or {}).get('repo') or {}).get('full_name') != REPO: continue
             m = re.match(r'robot/([a-z0-9]+)', pr['head']['ref'])
             if m and m.group(1) in bugs: sigs.add(m.group(1))
             sigs |= {byIssue[int(n)] for n in FIXES.findall(pr.get('body') or '') if int(n) in byIssue}
@@ -232,24 +236,25 @@ def main():
                     gh(f"issues/{b['issueN']}", 'PATCH', {'state': 'closed', 'state_reason': 'completed'})
                 if by: upd.update({'pr': f'https://github.com/{REPO}/pull/{by}', 'prn': by, 'fix': f'Intégrée par #{by}'})
                 elif opn or b.get('pr'): drop += ['pr', 'prn']
+                drop += ['prsha']
                 save(sig, upd, drop); continue
             # 5) correction proposée (pull request ouverte) : publiée seulement avec l'autorisation du propriétaire
             if opn:
                 p = opn[0]
                 sens = any(SENSITIVE.search(f['filename']) or finTouch(f) or not f.get('patch') for x in opn for f in files(x)) or any(l['name'] == 'sensible' for x in opn for l in x.get('labels', []))
-                upd.update({'pr': p['html_url'], 'prn': p['number'], 'fix': p['title'][:200], 'sensitive': sens})
+                upd.update({'pr': p['html_url'], 'prn': p['number'], 'prsha': p['head']['sha'], 'fix': p['title'][:200], 'sensitive': sens})
                 if st not in ('proposed',): upd['status'] = 'proposed'; st = 'proposed'
                 if len(opn) > 1: upd['cause'] = 'Plusieurs corrections ouvertes pour ce bug : ' + ', '.join(f"#{x['number']}" for x in opn) + '. Seule la première est publiable.'
                 if not p.get('draft'):
                     runs = (gh(f"commits/{p['head']['sha']}/check-runs?per_page=100") or {}).get('check_runs', [])
                     green = runs and all(r['status'] == 'completed' and r['conclusion'] in ('success', 'skipped', 'neutral') for r in runs)
-                    head_ms = iso_ms(((gh(f"commits/{p['head']['sha']}") or {}).get('commit') or {}).get('committer', {}).get('date', '')) if b.get('approve') is True else 0
-                    okA = approval_ok(b, p['number'], head_ms)
+                    okA = approval_ok(b, p['number'], p['head']['sha'])
                     # autorisation donnée pour une autre pull request ou avant un changement de code : à redonner (bouton réaffiché)
                     if b.get('approve') is True and not okA: upd['reapprove'] = True
                     elif b.get('reapprove'): upd['reapprove'] = False
                     if may_merge(green, sens, okA):
-                        r = gh(f"pulls/{p['number']}/merge", 'PUT', {'merge_method': 'squash'})
+                        # GitHub refuse la fusion si la pull request a reçu du code depuis le commit approuvé
+                        r = gh(f"pulls/{p['number']}/merge", 'PUT', {'merge_method': 'squash', 'sha': b['appSha']})
                         if r is not None:
                             upd.update({'status': 'merged', 'fixsha': r.get('sha') or '', 'upd': now}); drop += ['recur', 'recurAt']; merged += 1
                             gh('actions/workflows/rules.yml/dispatches', 'POST', {'ref': 'main'})  # tests + publication
@@ -258,9 +263,9 @@ def main():
             #    (y compris une fiche que l'ancien robot avait marquée « corrigé » seulement parce que son ticket était fermé)
             if gone and not ci and (st in ('proposed', 'fixed', 'analysing') or b.get('pr')):
                 upd.update({'status': 'new', 'cause': f"Correction #{gone[-1]['number']} fermée sans fusion et non retrouvée dans main : le bug reste à corriger.", 'upd': now})
-                drop += ['pr', 'prn', 'fix', 'sensitive']; st = 'new'
+                drop += ['pr', 'prn', 'prsha', 'fix', 'sensitive']; st = 'new'
             elif not prs and st == 'proposed':
-                upd.update({'status': 'new', 'cause': 'Aucune correction en cours : le bug reste à corriger.', 'upd': now}); drop += ['pr', 'prn', 'fix', 'sensitive']; st = 'new'
+                upd.update({'status': 'new', 'cause': 'Aucune correction en cours : le bug reste à corriger.', 'upd': now}); drop += ['pr', 'prn', 'prsha', 'fix', 'sensitive']; st = 'new'
             # 7) ticket fermé sur GitHub sans preuve (ni fusion, ni test réussi sur main) → rouvert : un bug n'est jamais « corrigé » sans vérification
             if issue and issue['state'] == 'closed' and issue.get('state_reason') != 'not_planned' and st not in DONE:
                 gh(f"issues/{b['issueN']}", 'PATCH', {'state': 'open'}); reopened += 1

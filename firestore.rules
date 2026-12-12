@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v24-2026-12-11 — 24e version, publiée le 11/12/2026 (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v25-2026-12-13 — 25e version, publiée le 13/12/2026 (autorisation des corrections liée à une pull request et à un commit) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -933,8 +933,11 @@ service cloud.firestore {
     match /bugs/{sig} {
       allow read: if canR('tech');
       // seul le propriétaire approuve une correction (le robot ne peut jamais s'approuver lui-même)
-      allow create: if can('tech') && (isOwner() || request.resource.data.get('approve', false) == false);
-      allow update: if can('tech') && (isOwner() || request.resource.data.get('approve', false) == resource.data.get('approve', false));
+      // l'autorisation (approve) et ce qu'elle vise (pull request appPr, commit appSha, date, auteur) : écrits par le propriétaire seul
+      function bugAppKeys() { return ['approve', 'appAt', 'appBy', 'appPr', 'appSha']; }
+      allow create: if can('tech') && (isOwner() || (request.resource.data.get('approve', false) == false && !request.resource.data.keys().hasAny(['appAt', 'appBy', 'appPr', 'appSha'])));
+      allow update: if can('tech') && (isOwner() || (request.resource.data.get('approve', false) == resource.data.get('approve', false)
+                                                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(bugAppKeys())));
       allow delete: if isOwner();
     }
     // Trésorerie du propriétaire (Speed Admin › Trésorerie et dépenses) : apports en capital, avances remboursables,
@@ -974,7 +977,7 @@ service cloud.firestore {
     }
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     match /rulesv/{v} {
-      allow get: if v == 'v24-2026-12-11';
+      allow get: if v == 'v25-2026-12-13';
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {

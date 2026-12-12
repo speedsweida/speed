@@ -456,7 +456,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('restaurant cannot dispatch an order it has not accepted', res.doc('orders/rd2').update({ disp: { pid: 'drv', until: Date.now() + 60000 }, tried: [] }), false);
   await t('restaurant cannot assign the driver itself', res.doc('orders/rd1').update({ status: 1, pid: 'drv' }), false);
   await t('another restaurant cannot dispatch the order', thief.doc('orders/rd1').update({ disp: null, tried: [] }), false);
-  await t('rules version marker readable', cli.doc('rulesv/v24-2026-12-11').get(), true);
+  await t('rules version marker readable', cli.doc('rulesv/v25-2026-12-13').get(), true);
   await t('old rules version marker refused', cli.doc('rulesv/2026-12-13').get(), false);
 }
 
@@ -482,6 +482,14 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('the robot cannot create an approved bug', bot.doc('bugs/z9').set({ m: 'x', approve: true }), false);
   await t('the owner approves a sensitive fix', boss.doc('bugs/a1b2c3').update({ approve: true }), true);
   await t('the robot updates status but keeps the approval', bot.doc('bugs/a1b2c3').update({ st: 'fixed', approve: true }), true);
+  // ce que vise l'autorisation (pull request, commit) : le propriétaire seul — sinon le robot pourrait « déplacer » une ancienne autorisation
+  await t('the owner binds the approval to a PR and a commit', boss.doc('bugs/a1b2c3').update({ appPr: 41, appSha: 'abc', appAt: now, appBy: 'boss' }), true);
+  await t('the robot cannot retarget the approval to another PR', bot.doc('bugs/a1b2c3').update({ appPr: 42 }), false);
+  await t('the robot cannot retarget the approval to another commit', bot.doc('bugs/a1b2c3').update({ appSha: 'def' }), false);
+  await t('the robot cannot refresh the approval date', bot.doc('bugs/a1b2c3').update({ appAt: now + 1 }), false);
+  await t('the robot cannot remove the approval target', bot.doc('bugs/a1b2c3').update({ appSha: null }), false);
+  await t('the robot still writes its own fields (pull request, commit to approve)', bot.doc('bugs/a1b2c3').update({ prn: 42, prsha: 'def', reapprove: true }), true);
+  await t('the robot cannot create a bug with an approval target', bot.doc('bugs/z8').set({ m: 'x', appPr: 1, appSha: 'abc' }), false);
   // interdiction de modifier automatiquement les données financières : le robot (surveillance, sauvegarde) lit mais n'écrit jamais l'argent
   await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('wallets/cli').set({ bal: 10 }); await f.doc('orders/fin1').set({ cid: 'cli', status: 3, total: 9, service: 'taxi' }); });
   await t('the robot writes the monitoring status', bot.doc('bugs/_monitor').set({ at: now, ok: true, msg: 'ok' }), true);

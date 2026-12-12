@@ -14,10 +14,11 @@ t('tests en échec, approuvée → pas publiée', R.may_merge(False, False, True
 t('verte et approuvée par le propriétaire → publiée', R.may_merge(True, False, True), True)
 t('verte, sensible et approuvée → publiée', R.may_merge(True, True, True), True)
 T0 = R.iso_ms('2026-12-12T10:00:00Z')
-t('autorisation après le dernier changement de code → valable', R.approval_ok({'approve': True, 'appAt': T0 + 1000, 'appPr': 10}, 10, T0), True)
-t('autorisation AVANT le dernier changement de code → non valable', R.approval_ok({'approve': True, 'appAt': T0 - 1000, 'appPr': 10}, 10, T0), False)
-t('autorisation donnée pour une autre pull request → non valable', R.approval_ok({'approve': True, 'appAt': T0 + 1000, 'appPr': 9}, 10, T0), False)
-t('pas d’autorisation → non valable', R.approval_ok({'appAt': T0 + 1000}, 10, T0), False)
+t('autorisation pour cette PR et ce code exact → valable', R.approval_ok({'approve': True, 'appPr': 10, 'appSha': 's10'}, 10, 's10'), True)
+t('code modifié depuis l’autorisation (autre commit) → non valable', R.approval_ok({'approve': True, 'appPr': 10, 'appSha': 's10'}, 10, 's10b'), False)
+t('autorisation donnée pour une autre pull request → non valable', R.approval_ok({'approve': True, 'appPr': 9, 'appSha': 's10'}, 10, 's10'), False)
+t('ancienne autorisation sans PR ni commit → non valable', R.approval_ok({'approve': True, 'appAt': T0 + 1000}, 10, 's10'), False)
+t('pas d’autorisation → non valable', R.approval_ok({'appPr': 10, 'appSha': 's10'}, 10, 's10'), False)
 
 ISO = lambda ms: __import__('time').strftime('%Y-%m-%dT%H:%M:%SZ', __import__('time').gmtime(ms / 1000))
 class World:
@@ -70,7 +71,7 @@ class World:
         s.calls.clear(); R.http = s.http; R.gh_log = lambda j: '\n'.join(f'2026 ✓ {x} (3s)' for x in s.passed); R.main()
     def did(s, method, frag): return [c for c in s.calls if c[0] == method and frag in c[1]]
 def pr(nb, ref, state='open', merged=False, body='', title='Correction'):
-    return {'number': nb, 'state': state, 'draft': False, 'head': {'ref': ref, 'sha': 's%d' % nb}, 'labels': [], 'title': title, 'html_url': f'pr{nb}', 'body': body,
+    return {'number': nb, 'state': state, 'draft': False, 'head': {'ref': ref, 'sha': 's%d' % nb, 'repo': {'full_name': 'o/r'}}, 'labels': [], 'title': title, 'html_url': f'pr{nb}', 'body': body,
             'merged_at': ISO(T0 + 5e6) if merged else None, 'merge_commit_sha': 'e' * 40 if merged else None}
 def issue(nb, sig, state='open', reason=None): return {'number': nb, 'state': state, 'state_reason': reason, 'html_url': f'i{nb}', 'body': f'signature `{sig}`', 'closed_at': ISO(T0) if state == 'closed' else None}
 TF = lambda name: {'filename': f'tests/e2e/{name}.py', 'status': 'added', 'patch': '+x'}
@@ -81,17 +82,19 @@ W = World(); W.bugs = {'aaa': {'m': 'x', 'status': 'new', 'issueN': 1}, 'bbb': {
 W.issues = {1: issue(1, 'aaa'), 2: issue(2, 'bbb')}; W.prs = [pr(10, 'robot/aaa'), pr(11, 'robot/bbb')]; W.files = {10: [JS, TF('ta')], 11: [JS, TF('tb')]}
 W.run(); t('robot complet : aucune fusion sans approbation', len(W.did('PUT', '/merge')), 0)
 t('correction ouverte → « Correction prête »', W.bugs['aaa']['status'], 'proposed')
-W.bugs['aaa'].update({'approve': True, 'appAt': T0 + 1000, 'appPr': 10}); W.run()
+t('le commit de la correction est noté pour l’autorisation', W.bugs['aaa'].get('prsha'), 's10')
+W.bugs['aaa'].update({'approve': True, 'appAt': T0 + 1000, 'appPr': 10, 'appSha': 's10'}); W.run()
 t('robot complet : seule la correction approuvée est publiée', [c[1].split('/pulls/')[1] for c in W.did('PUT', '/merge')], ['10/merge'])
+t('la fusion exige le commit approuvé (GitHub refuse si le code a changé)', W.did('PUT', '/merge')[0][2].get('sha'), 's10')
 t('correction publiée → « Publié »', W.bugs['aaa']['status'], 'merged')
 # 2. autorisation ancienne : le code a changé après « Approuver et publier » → rien n'est publié, le bouton revient
-W = World(); W.bugs = {'aaa': {'m': 'x', 'status': 'proposed', 'issueN': 1, 'approve': True, 'appAt': T0 - 1000}}; W.issues = {1: issue(1, 'aaa')}
+W = World(); W.bugs = {'aaa': {'m': 'x', 'status': 'proposed', 'issueN': 1, 'approve': True, 'appAt': T0 - 1000, 'appPr': 10, 'appSha': 'ancien'}}; W.issues = {1: issue(1, 'aaa')}
 W.prs = [pr(10, 'robot/aaa')]; W.files = {10: [JS, TF('ta')]}; W.run()
 t('code modifié après l’autorisation → pas publiée', len(W.did('PUT', '/merge')), 0)
 t('code modifié après l’autorisation → autorisation à redonner', W.bugs['aaa'].get('reapprove'), True)
 t('le robot n’écrit jamais « approve »', any('fieldPaths=approve' in c[1] for c in W.calls), False)
 # 3. autorisation donnée pour une ancienne pull request (fermée) : une nouvelle correction n'est pas publiée avec elle
-W = World(); W.bugs = {'aaa': {'m': 'x', 'status': 'proposed', 'issueN': 1, 'approve': True, 'appAt': T0 + 1000, 'appPr': 9}}; W.issues = {1: issue(1, 'aaa')}
+W = World(); W.bugs = {'aaa': {'m': 'x', 'status': 'proposed', 'issueN': 1, 'approve': True, 'appAt': T0 + 1000, 'appPr': 9, 'appSha': 's10'}}; W.issues = {1: issue(1, 'aaa')}
 W.prs = [pr(10, 'robot/aaa'), pr(9, 'robot/aaa', state='closed')]; W.files = {10: [JS, TF('ta')], 9: [JS, TF('ta')]}; W.run()
 t('autorisation d’une autre pull request → pas publiée', len(W.did('PUT', '/merge')), 0)
 # 4. pull request fermée SANS fusion, correction absente de main → jamais « corrigé » ; ticket rouvert, bouton retiré
@@ -154,5 +157,13 @@ t('correction publiée, ticket fermé → inchangé', (W.bugs['mmm']['status'], 
 W = World(); W.bugs = {'nnn': {'m': 'q', 'status': 'new', 'issueN': 13}}; W.issues = {13: issue(13, 'nnn')}
 W.prs = [pr(18, 'robot/nnn')]; W.files = {18: [{'filename': 'js/wallet.js', 'status': 'modified', 'patch': '+ bal = 1'}, TF('tn')]}; W.run()
 t('correction sensible → marquée sensible, non publiée', (W.bugs['nnn'].get('sensitive'), len(W.did('PUT', '/merge'))), (True, 0))
+
+# 13. dépôt public : une pull request venue d'un fork (même avec une branche robot/<sig> ou « Fixes #N ») n'est jamais reliée ni publiée
+W = World(); W.bugs = {'ooo': {'m': 'q', 'status': 'new', 'issueN': 14, 'approve': True, 'appPr': 19, 'appSha': 's19'}}; W.issues = {14: issue(14, 'ooo')}
+F = pr(19, 'robot/ooo', body='Fixes #14'); F['head']['repo'] = {'full_name': 'pirate/r'}; W.prs = [F]; W.files = {19: [JS, TF('to')]}; W.run()
+t('PR d’un fork → ignorée, jamais publiée', (W.bugs['ooo']['status'], W.bugs['ooo'].get('prn'), len(W.did('PUT', '/merge'))), ('new', None, 0))
+W = World(); W.bugs = {'ppp': {'m': 'q', 'status': 'new', 'issueN': 15}}; W.issues = {15: issue(15, 'ppp')}
+F = pr(20, 'robot/ppp'); F['head']['repo'] = None; W.prs = [F]; W.run()
+t('PR dont le fork a été supprimé → ignorée', W.bugs['ppp'].get('prn'), None)
 
 print(f'\n{n - fail} OK, {fail} FAIL'); sys.exit(1 if fail else 0)

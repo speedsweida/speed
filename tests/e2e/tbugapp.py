@@ -1,12 +1,12 @@
 # Centre technique (Speed Admin) : « Approuver et publier » vaut pour UNE correction précise (numéro de la pull request),
-# et le bouton revient seulement si le robot signale que l'autorisation est à redonner (code modifié ou autre pull request).
+# et pour CE code (commit affiché), et le bouton revient seulement si le robot signale que l'autorisation est à redonner (code modifié ou autre pull request).
 from playwright.sync_api import sync_playwright
 import json, time, re
 ADM = re.search(r"localhost:8766/(#[^'\"]+)", open('/tmp/tadmx.py').read()).group(1)
 now = int(time.time() * 1000)
 db = {'orders': {}, 'pros': {}, 'restos': {}, 'bugs': {
-    'aaa': {'m': 'TypeError A', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/41', 'prn': 41, 'fix': 'Correction A', 'sev': 'h', 'n': 1, 'last': now},
-    'bbb': {'m': 'TypeError B', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/42', 'prn': 42, 'fix': 'Correction B', 'sev': 'h', 'n': 1, 'last': now, 'approve': True, 'appAt': now - 9e6, 'appPr': 40, 'reapprove': True},
+    'aaa': {'m': 'TypeError A', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/41', 'prn': 41, 'prsha': 'sha41', 'fix': 'Correction A', 'sev': 'h', 'n': 1, 'last': now},
+    'bbb': {'m': 'TypeError B', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/42', 'prn': 42, 'prsha': 'sha42', 'fix': 'Correction B', 'sev': 'h', 'n': 1, 'last': now, 'approve': True, 'appAt': now - 9e6, 'appPr': 40, 'reapprove': True},
     'ccc': {'m': 'TypeError C', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/43', 'prn': 43, 'fix': 'Correction C', 'sev': 'h', 'n': 1, 'last': now, 'approve': True, 'appAt': now, 'appPr': 43},
     'ddd': {'m': 'TypeError D', 'status': 'fixed', 'pr': 'https://github.com/x/y/pull/33', 'prn': 33, 'fix': 'Intégrée par #33', 'sev': 'h', 'n': 1, 'last': now}}}
 with sync_playwright() as p:
@@ -25,7 +25,7 @@ with sync_playwright() as p:
     assert 'Intégrée par #33' in pg.inner_text('body') and not btn('ddd'), 'bug corrigé par une autre pull request : affiché dans « Corrigés », sans bouton'
     pg.click('[data-aa="bug-f"][data-id="todo"]'); pg.wait_for_timeout(500)
     btn('bbb').click(); pg.wait_for_timeout(1000)
-    B = json.loads(pg.evaluate("localStorage.getItem('osgo-demo-db')"))['bugs']['bbb']; print('bbb', {k: B.get(k) for k in ('approve', 'appPr', 'reapprove')})
-    assert B.get('approve') is True and B.get('appPr') == 42 and B.get('reapprove') is False and B.get('appAt', 0) > now - 60000, B
+    B = json.loads(pg.evaluate("localStorage.getItem('osgo-demo-db')"))['bugs']['bbb']; print('bbb', {k: B.get(k) for k in ('approve', 'appPr', 'appSha', 'reapprove')})
+    assert B.get('approve') is True and B.get('appPr') == 42 and B.get('appSha') == 'sha42' and B.get('reapprove') is False and B.get('appAt', 0) > now - 60000, B
     assert not btn('bbb'), "après l'autorisation, le bouton disparaît"
     assert not errs, errs; b.close(); print('OK tbugapp')
