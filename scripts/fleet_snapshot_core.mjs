@@ -80,7 +80,69 @@ function verifyRestoredContent(expected, actual) {
   // a restore adapter must define and independently verify any necessary project-reference mapping.
   return canonical(contentForVerification(expected)) === canonical(contentForVerification(actual));
 }
+// Offline reconciliation: derive the only permitted result of a Fleet split from a
+// complete pinned pre-migration snapshot. Reject ambiguous legacy/private overlap
+// and orphan accounts. Never mutate the input or silently merge conflicting fields.
+const fleetFinancialKeys = ['exp','share','shares','hmax','contracts'];
+function expectedFleetSplit(before) {
+  contentForVerification(before);
+  if (!before.scope.includes('fleets') || !before.scope.includes('fleetaccounts')) throw new Error('incomplete fleet scope');
+  const expected = JSON.parse(canonical(before)), root = expected.root;
+  const fleets = expected.collections.fleets, accounts = expected.collections.fleetaccounts;
+  const id = d => d.name.slice(d.name.lastIndexOf('/') + 1);
+  const known = new Set(fleets.map(id)), byId = new Map(accounts.map(d => [id(d), d]));
+  for (const account of accounts) {
+    if (!known.has(id(account))) throw new Error('orphan private fleet');
+    if (Object.keys(account.fields || {}).some(k => !fleetFinancialKeys.includes(k))) throw new Error('unexpected private field');
+  }
+  for (const fleet of fleets) {
+    const fields = fleet.fields || {}, moved = Object.fromEntries(fleetFinancialKeys.filter(k => Object.hasOwn(fields,k)).map(k => [k,fields[k]]));
+    const existing = byId.get(id(fleet));
+    if (Object.keys(moved).length) {
+      if (existing && canonical(existing.fields || {}) !== canonical(moved)) throw new Error('conflicting private fleet');
+      if (!existing) accounts.push({name:root+'/fleetaccounts/'+id(fleet),fields:moved});
+      for (const k of fleetFinancialKeys) delete fields[k];
+    }
+  }
+  return expected;
+}
+function verifyFleetSplit(before, after) {
+  // All scoped unrelated documents and fields must also match exactly.
+  return verifyRestoredContent(expectedFleetSplit(before), after);
+}
+function splitSelfTest() {
+  const root='projects/fixture/databases/(default)/documents';
+  const d=(collection,id,fields)=>({name:root+'/'+collection+'/'+id,fields});
+  const share={integerValue:'0'}, exp={arrayValue:{values:[]}}, status={stringValue:'approved'}, hmax={nullValue:null};
+  const before={version:1,root,scope:['fleets','fleetaccounts','orders'],collections:{
+    fleets:[d('fleets','a',{status,share,exp,hmax}),d('fleets','b',{status}),d('fleets','c',{status,share}),d('fleets','d',{status})],
+    fleetaccounts:[d('fleetaccounts','b',{share}),d('fleetaccounts','c',{share})],
+    orders:[d('orders','o',{total:{integerValue:'99'}})]
+  }};
+  const clone=x=>JSON.parse(canonical(x));
+  const saved=canonical(before), after=expectedFleetSplit(before);
+  let checks=0;
+  const assert=ok=>{if(!ok)throw new Error('fleet split fixture failed');checks++};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
+  assert(canonical(before)===saved);
+  assert(verifyFleetSplit(before,after));
+  assert(after.collections.fleetaccounts.length===3);
+  assert(after.collections.fleets.every(x=>!fleetFinancialKeys.some(k=>Object.hasOwn(x.fields,k))));
+  assert(canonical(after.collections.fleetaccounts.find(x=>x.name.endsWith('/a')).fields)===canonical({share,exp,hmax}));
+  assert(verifyFleetSplit(after,after));
+  let bad=clone(after);bad.collections.fleetaccounts.pop();assert(!verifyFleetSplit(before,bad));
+  bad=clone(after);bad.collections.fleets[0].fields.share=share;assert(!verifyFleetSplit(before,bad));
+  bad=clone(after);bad.collections.orders[0].fields.total={integerValue:'100'};assert(!verifyFleetSplit(before,bad));
+  bad=clone(after);bad.collections.fleets[0].fields.status={stringValue:'suspended'};assert(!verifyFleetSplit(before,bad));
+  bad=clone(before);bad.collections.fleetaccounts[1].fields.share={integerValue:'1'};rejects(()=>expectedFleetSplit(bad));
+  bad=clone(before);bad.collections.fleetaccounts.push(d('fleetaccounts','orphan',{share}));rejects(()=>expectedFleetSplit(bad));
+  bad=clone(before);bad.collections.fleetaccounts[0].fields.unexpected=share;rejects(()=>expectedFleetSplit(bad));
+  bad=clone(before);bad.scope=bad.scope.filter(x=>x!=='fleetaccounts');delete bad.collections.fleetaccounts;rejects(()=>expectedFleetSplit(bad));
+  return checks;
+}
+
 async function selfTest() {
+  if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
   // Return the original count of typed-snapshot assertions for the current CI caller.
   if (cryptoSelfTest() !== 16) throw new Error('envelope fixture checks failed');
@@ -115,4 +177,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {captureSnapshot, verifyRestoredContent, selfTest};
+export {captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, selfTest};
