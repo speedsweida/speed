@@ -1041,7 +1041,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('driver switches to taxi only', as('wboth').doc('pros/wboth').update({ pref: ['taxi'] }), true);
   await t('preference changed during an offer: meal refused at acceptance', as('wboth').doc('orders/w_wboth_food2').update({ status: 1, pid: 'wboth', pname: 'x', pveh: 0 }), false);
   // révocation par Speed : flotte remise en taxi seulement
-  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('fleetperm/wfl').set({ svc: ['taxi'] }); await c.firestore().doc('orders/w_wf1_food2').set(o('wf1', 'food')); });
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore(); await d.doc('fleetperm/wfl').set({ svc: ['taxi'] }); await d.doc('orders/w_wf1_food2').set(o('wf1', 'food')); });
   await t('authorisation revoked: meal refused', as('wf1').doc('orders/w_wf1_food2').update({ status: 1, pid: 'wf1', pname: 'x', pveh: 0 }), false);
   // mission déjà acceptée : jamais interrompue (le chauffeur continue sa course après le changement)
   await t('accepted mission continues after revocation', as('wtx').doc('orders/w_wtx_taxi').update({ status: 2 }), true);

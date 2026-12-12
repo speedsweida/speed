@@ -19,6 +19,11 @@ import { secGate, secForgot } from './security.js?v=__V__';
 import { initWallet } from './wallet.js?v=__V__';
 import { initStatements } from './statements.js?v=__V__';
 import { svcState, canWork, pubOk, isWS, WS } from './svcperm.js?v=__V__';
+// Taxi / Repas : état chargé avec le compte du chauffeur (voir « préférences du chauffeur » plus bas)
+let PROD = null, FPD = null, FDD = null, WST = null, wsFl = null, wsStop = [], wsPub = '';
+const WSI = { taxi: '🚕', food: '🍔' };
+// avant le chargement des autorisations : comportement d'avant (les règles Firebase vérifient de toute façon à l'acceptation)
+const wk = s => !isWS(s) || !WST || canWork(WST, s);
 import { partnerHtml } from './partner.js?v=__V__';
 import { initFleet, driverFleetHtml, driverFleetAction } from './fleet.js?v=__V__';
 import { initSpro, TRADES } from './spro.js?v=__V__';
@@ -924,9 +929,6 @@ function legsLine(here, stops, cb) { return multiRoute([here && { lat: +(+here.l
 let jobSig = '';
 function jobSync() { if (!store || !UID) return; const s = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)).map(o => o.id + ':' + o.status).sort().join(','); if (s === jobSig) return; const was = jobSig; jobSig = s; if (live && me.online && (was || s)) { lastSent = { ...live, t: Date.now(), job: !!s }; sendPos(Date.now()); } }
 // ---------- Taxi / Repas : préférences du chauffeur (comme Uber Driver) et autorisations (Speed Admin, flotte) ----------
-let PROD = null, FPD = null, FDD = null, WST = null, wsFl = null, wsStop = [], wsPub = '';
-// avant le chargement des autorisations : comportement d'avant (les règles Firebase vérifient de toute façon à l'acceptation)
-const wk = s => !isWS(s) || !WST || canWork(WST, s);
 function wsRecalc() {
   WST = PROD ? svcState({ skills: PROD.skills, fleet: PROD.fleet, pref: PROD.pref }, FPD, FDD) : null;
   // liste publiée (envoi des missions par les autres applis et le serveur) : réécrite seulement si elle change
@@ -938,7 +940,6 @@ function wsWatch(fl) {
     wsStop.push(store.watchDoc('fdsvc', UID, d => { FDD = d; wsRecalc(); if (view() === 'pro') renderPro(); }, () => {})); }
   wsRecalc();
 }
-const WSI = { taxi: '🚕', food: '🍔' };
 function wsBtn() {
   let b = $('#ppref'); if (!b) { b = document.createElement('button'); b.type = 'button'; b.id = 'ppref'; b.className = 'rnd'; $('#ptog').insertAdjacentElement('afterend', b); b.addEventListener('click', wsOpen); }
   const on = WST ? WST.on : WS.filter(s => (me.skills || []).includes(s));
@@ -955,7 +956,7 @@ function wsOpen() {
       PROD = { ...(PROD || {}), pref }; wsRecalc(); wsRender(); renderPro();
       try { await put('pros', UID, { pref, wsvc: WST.on }, true); } catch (x) { console.warn(x); }
       // offres déjà reçues pour un service désactivé : rendues tout de suite
-      wsDrop(); } });
+      wsDrop(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !m.hidden) m.hidden = true; }); }
   m.hidden = false; wsRender(); const f = m.querySelector('[data-wss]:not([disabled])') || m.querySelector('[data-ws="x"]'); if (f) f.focus();
 }
@@ -1888,7 +1889,7 @@ function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncO
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
 function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).catch(() => {}); } catch (e) {} }
 async function put(c, id, data, merge) { try { await store.put(c, id, data, merge); if (c === 'orders' && data && ('disp' in data || 'status' in data || 'rstatus' in data)) pushEv('order', id); return true; } catch (e) { console.warn(e); window.__wrej = { c, at: Date.now(), code: (e && e.code) || String(e), keys: Object.keys(data || {}).join(',') }; if (window.__repErr && !/unavailable|network/i.test(window.__wrej.code)) window.__repErr('write-refused ' + c + ' ' + window.__wrej.code + ' [' + window.__wrej.keys + ']', 'put:' + c); sync(false, 'refused'); setTimeout(() => sync(true, store.mode === 'demo' ? 'demo' : 'syncFb'), 3000); return false; } }
-function saveMe(create) { ls.set('osgo-pro', JSON.stringify(me)); if (me.name && store && isReg('pro')) put('pros', UID, { ...(create ? { status: 'pending', docs: me.docs || [], av: me.av || '' } : {}), name: me.name, phone: '', busy: !!me.busy, seen: Date.now(), skills: me.skills, at: me.at, rad: me.rad, online: me.online, veh: me.veh, updatedAt: (me.updatedAt = Date.now()), ...(me.online && live ? { ogh: geohash(live.lat, live.lon, 6), cl: { lat: coarse(live.lat), lon: coarse(live.lon) } } : { ogh: null }) }, !create); if (!create && store && isReg('pro') && !me.online) put('pos', UID, { on: false, vis: [], at: Date.now() }, 'set'); }
+function saveMe(create) { ls.set('osgo-pro', JSON.stringify(me)); if (me.name && store && isReg('pro')) put('pros', UID, { ...(create ? { status: 'pending', docs: me.docs || [], av: me.av || '' } : {}), name: me.name, phone: '', busy: !!me.busy, seen: Date.now(), skills: proSt === 'approved' && PROD && Array.isArray(PROD.skills) ? PROD.skills : me.skills, at: me.at, rad: me.rad, online: me.online, veh: me.veh, updatedAt: (me.updatedAt = Date.now()), ...(me.online && live ? { ogh: geohash(live.lat, live.lon, 6), cl: { lat: coarse(live.lat), lon: coarse(live.lon) } } : { ogh: null }) }, !create); if (!create && store && isReg('pro') && !me.online) put('pos', UID, { on: false, vis: [], at: Date.now() }, 'set'); }
 
 // ---------- événements ----------
 document.addEventListener('click', async e => {

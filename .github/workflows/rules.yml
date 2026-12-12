@@ -38,7 +38,7 @@ jobs:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile"
+          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile tws twsf"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

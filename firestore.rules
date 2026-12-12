@@ -487,9 +487,9 @@ service cloud.firestore {
       allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
                         && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null)
-                        // Taxi / Repas : qualifications verrouillées une fois validé (seule l'équipe Speed les change) ; préférences limitées à ces 2 services
-                        && (resource.data.get('status', '') != 'approved' || (('taxi' in request.resource.data.get('skills', [])) == ('taxi' in resource.data.get('skills', []))
-                                                                              && ('food' in request.resource.data.get('skills', [])) == ('food' in resource.data.get('skills', []))))
+                        // Taxi / Repas : une fois validé, le chauffeur ne peut plus s'ajouter ces qualifications (seule l'équipe Speed le fait) ; préférences limitées à ces 2 services
+                        && (resource.data.get('status', '') != 'approved' || ((!('taxi' in request.resource.data.get('skills', [])) || 'taxi' in resource.data.get('skills', []))
+                                                                              && (!('food' in request.resource.data.get('skills', [])) || 'food' in resource.data.get('skills', []))))
                         && (!('pref' in request.resource.data) || wsList(request.resource.data.pref))
                         && (!('wsvc' in request.resource.data) || wsList(request.resource.data.wsvc)))
                     || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetCode', 'fleetVeh'])
