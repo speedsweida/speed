@@ -6,6 +6,7 @@ import { OWNER_UID } from '../../js/config.js';
 // propriétaire : identifiant Firebase fixé (js/config.js) ; les tests de l'émulateur le remplacent par leur compte de test
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
+import { svcState, isWS } from '../../js/svcperm.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -84,6 +85,13 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 }
 
 // ---------- événements (vérifiés dans la base) ----------
+// Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
+export async function wsAllowed(db, pid, service) {
+  if (!isWS(service)) return true;
+  const p = await db.get('pros/' + pid); if (!p) return true; // fiche introuvable : comme avant (l'acceptation reste vérifiée par les règles)
+  const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
+  return svcState(p, fp, fd)[service].on;
+}
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
@@ -96,7 +104,7 @@ export async function pushEvent(env, deps, tok, b) {
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, 'offer', o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, 'offer', o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {

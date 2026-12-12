@@ -315,3 +315,6 @@ Object.assign(ADM.en, { ff_title: 'Full file', ff_name: 'Name', ff_rn: 'Restaura
 Object.assign(ADM.fr, { ff_login: 'Compte (connexion)' });
 Object.assign(ADM.ar, { ff_login: 'حساب الدخول' });
 Object.assign(ADM.en, { ff_login: 'Sign-in account' });
+Object.assign(ADM.fr, { ws_fleet: 'Services autorisés par Speed', ws_both: 'Taxi et livraison de repas', ws_taxi: 'Taxi uniquement', ws_food: 'Livraison de repas uniquement', ws_unset: '— à choisir —', ws_unsetN: 'Pas encore choisi : la flotte garde ses droits actuels (rien de nouveau n’est accordé).', ws_noSvc: 'service désactivé', ws_drv: 'Services', ws_offAll: 'aucun service actif' });
+Object.assign(ADM.ar, { ws_fleet: 'الخدمات المسموحة من Speed', ws_both: 'تاكسي وتوصيل طعام', ws_taxi: 'تاكسي فقط', ws_food: 'توصيل طعام فقط', ws_unset: '— اختر —', ws_unsetN: 'لم يُحدّد بعد: الأسطول يبقى على صلاحياته الحالية (بدون أي صلاحية جديدة).', ws_noSvc: 'الخدمة متوقفة', ws_drv: 'الخدمات', ws_offAll: 'ولا خدمة مفعّلة' });
+Object.assign(ADM.en, { ws_fleet: 'Services allowed by Speed', ws_both: 'Taxi and food delivery', ws_taxi: 'Taxi only', ws_food: 'Food delivery only', ws_unset: '— choose —', ws_unsetN: 'Not chosen yet: the fleet keeps its current rights (nothing new is granted).', ws_noSvc: 'service off', ws_drv: 'Services', ws_offAll: 'no service on' });
