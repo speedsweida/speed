@@ -88,7 +88,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
 export async function wsAllowed(db, pid, service) {
   if (!isWS(service)) return true;
-  const p = await db.get('pros/' + pid); if (!p) return false;
+  const p = await db.get('pros/' + pid); if (!p) return true; // fiche introuvable : comme avant (l'acceptation reste vérifiée par les règles)
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
   return svcState(p, fp, fd)[service].on;
 }
