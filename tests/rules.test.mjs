@@ -3,7 +3,7 @@ import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebas
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
@@ -78,6 +78,72 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   } finally {
     key.fill(0); plain?.fill(0); decrypted?.fill(0);
     if (created) await env.withSecurityRulesDisabled(c => c.firestore().doc(relative).delete());
+  }
+}
+// Exercise the exact REST write plans against Firestore, not only SDK transactions.
+{
+  const root = 'projects/speed-test/databases/(default)/documents';
+  const base = 'http://127.0.0.1:8080/v1/' + root;
+  const ids = ['plan-new-fixture', 'plan-existing-fixture', 'plan-stale-fixture', 'plan-conflict-fixture'];
+  const name = (collection, id) => root + '/' + collection + '/' + id;
+  const names = ids.flatMap(id => ['fleets','fleetaccounts'].map(col => name(col,id)));
+  const rest = async (suffix, body) => {
+    const response = await fetch(base + suffix, {method:'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!response.ok) throw new Error('emulator HTTP ' + response.status);
+    return response.json();
+  };
+  const write = writes => rest(':commit',{writes});
+  const newDoc = (col,id,fields) => ({update:{name:name(col,id),fields},currentDocument:{exists:false}});
+  const snap = async subset => {
+    const expectedNames = subset.flatMap(id => ['fleets','fleetaccounts'].map(col=>name(col,id)));
+    const rows = await rest(':batchGet',{documents:expectedNames});
+    if (!Array.isArray(rows) || rows.length !== expectedNames.length ||
+        new Set(rows.map(r=>r.found?.name || r.missing)).size !== expectedNames.length ||
+        rows.some(r=>!expectedNames.includes(r.found?.name || r.missing) || !r.readTime))
+      throw new Error('incomplete fixture read');
+    return captureSnapshot({root,scope:['fleets','fleetaccounts'],readTime:rows[0].readTime,
+      readPage:async ({collection})=>({documents:rows.filter(r=>r.found?.name.startsWith(root+'/'+collection+'/')).map(r=>r.found)})});
+  };
+  const share = {integerValue:'0'}, exp = {arrayValue:{values:[{integerValue:'9223372036854775807'}]}};
+  const source = {status:{stringValue:'approved'},share,exp};
+  try {
+    await write(ids.map(id=>newDoc('fleets',id,source)).concat(newDoc('fleetaccounts',ids[1],{share,exp})));
+    const before = await snap(ids.slice(0,2));
+    const plans = planFleetWrites(before);
+    for (const plan of plans) await write(plan.writes);
+    const after = await snap(ids.slice(0,2));
+    t2('fleet REST plan: new and existing identical account migrate without loss', plans.length===2 && verifyFleetSplit(before,after));
+    t2('fleet REST plan: migrated documents need no further writes', planFleetWrites(after).length===0);
+
+    const stale = await snap([ids[2]]);
+    const stalePlan = planFleetWrites(stale)[0];
+    await write([{update:{name:name('fleets',ids[2]),fields:{status:{stringValue:'suspended'}}},updateMask:{fieldPaths:['status']}}]);
+    const changed = await snap([ids[2]]);
+    let rejected = false;
+    try { await write(stalePlan.writes); } catch { rejected = true; }
+    t2('fleet REST plan: stale source version rejects entire commit', rejected && verifyRestoredContent(changed,await snap([ids[2]])));
+    for (const plan of planFleetWrites(changed)) await write(plan.writes);
+    t2('fleet REST plan: fresh retry preserves concurrent operational change', verifyFleetSplit(changed,await snap([ids[2]])));
+
+    const conflict = await snap([ids[3]]);
+    const conflictPlan = planFleetWrites(conflict)[0];
+    await write([newDoc('fleetaccounts',ids[3],{share:{integerValue:'9'}})]);
+    const occupied = await snap([ids[3]]);
+    rejected = false;
+    try { await write(conflictPlan.writes); } catch { rejected = true; }
+    t2('fleet REST plan: competing destination rejects entire commit', rejected && verifyRestoredContent(occupied,await snap([ids[3]])));
+    let refusal = false;
+    try { planFleetWrites(occupied); } catch { refusal = true; }
+    t2('fleet REST plan: conflicting destination cannot be silently retried', refusal);
+  } catch {
+    t2('fleet REST plan: emulator integration failed',false);
+  } finally {
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore(), batch = db.batch();
+      for (const n of names) batch.delete(db.doc(n.slice(root.length+1)));
+      await batch.commit();
+    });
   }
 }
 await env.withSecurityRulesDisabled(async c => {
