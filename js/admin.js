@@ -151,7 +151,7 @@ export function initAdmin(ctx) {
         <td>${x.n}<br><span class="note">${esc(d(x.last))}</span></td>
         <td>${esc(stl(x))}${x.b.approve ? ' ✓' : ''}</td>
         <td>${x.b.fix ? esc(x.b.fix) : '—'}${x.b.pr ? `<br><a class="lnk" href="${esc(x.b.pr)}" target="_blank" rel="noopener">${esc(t('bg_pr'))}</a>` : ''}${x.b.sensitive ? `<br><b class="err">${esc(t('bg_sens'))}</b>` : ''}${x.b.issue ? `<br><a class="lnk" href="${esc(x.b.issue)}" target="_blank" rel="noopener">${esc(t('bg_issue'))}</a>` : ''}</td>
-        <td>${isOwner() ? (x.b.pr && !x.b.approve && !done(x) ? `<button class="pri" data-aa="bug-ok" data-id="${esc(x.sig)}">${esc(t('bg_ok'))}</button>` : '') + (!done(x) ? `<button data-aa="bug-ign" data-id="${esc(x.sig)}">${esc(t('bg_ign'))}</button>` : `<button data-aa="bug-re" data-id="${esc(x.sig)}">${esc(t('bg_re'))}</button>`) : ''}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">✓ ${esc(t('bg_none'))}</p>`}
+        <td>${isOwner() ? (x.b.pr && (!x.b.approve || x.b.reapprove) && !done(x) ? `<button class="pri" data-aa="bug-ok" data-id="${esc(x.sig)}">${esc(t('bg_ok'))}</button>` : '') + (!done(x) ? `<button data-aa="bug-ign" data-id="${esc(x.sig)}">${esc(t('bg_ign'))}</button>` : `<button data-aa="bug-re" data-id="${esc(x.sig)}">${esc(t('bg_re'))}</button>`) : ''}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">✓ ${esc(t('bg_none'))}</p>`}
       <p class="note">⏪ ${esc(t('bg_rb'))} <a class="lnk" href="https://github.com/speedsweida/speed/actions/workflows/rollback.yml" target="_blank" rel="noopener">${esc(t('bg_rbL'))}</a></p></section>`;
   }
   // ---------- centre technique (propriétaire seulement) ----------
@@ -710,7 +710,7 @@ export function initAdmin(ctx) {
     if (a === 'tk-f') { S.tkf = id; render(); return; }
     if (a === 'bug-f') { S.bugf = id; render(); return; }
     if ((a === 'bug-ok' || a === 'bug-ign' || a === 'bug-re') && isOwner()) { if (a === 'bug-ok' && !confirm(t('bg_okQ'))) return;
-      await ctx.put('bugs', id, a === 'bug-ok' ? { approve: true, appAt: Date.now(), appBy: ctx.uid() } : { status: a === 'bug-ign' ? 'ignored' : 'new', upd: Date.now() }, 'set'); return; }
+      await ctx.put('bugs', id, a === 'bug-ok' ? { approve: true, appAt: Date.now(), appBy: ctx.uid(), reapprove: false, ...(((S.bugs || []).find(x => x.id === id) || {}).prn ? { appPr: ((S.bugs || []).find(x => x.id === id) || {}).prn } : {}) } : { status: a === 'bug-ign' ? 'ignored' : 'new', upd: Date.now() }, 'set'); return; }
     if (a === 'o-clr') { S.f.orders = 'all'; S.f.svc = 'all'; S.q.orders = ''; render(); return; }
     if (a === 'bn-add' && can('marketing')) { const ti = $('#bnti').value.trim().slice(0, 50); if (!ti) { $('#bnti').focus(); return; } const d = v => v ? new Date(v + 'T00:00').getTime() : 0;
       const ok = await ctx.put('banners', 'b' + Date.now().toString(36), { title: ti, txt: $('#bntx').value.trim().slice(0, 120), svc: $('#bnsv').value, city: $('#bnct').value, from: d($('#bnf').value), to: d($('#bnto').value) ? d($('#bnto').value) + 864e5 - 1 : 0, col: $('#bncol').value, on: true, by: ctx.uid(), at: Date.now() }); if (!ok) alert(t('refused')); return; }
