@@ -1,9 +1,10 @@
 // Tests des règles Firestore (portefeuille, verrouillage des infos) : lancés sur GitHub Actions avec l'émulateur
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { selfTest as snapshotSelfTest } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent } from '../scripts/fleet_snapshot_core.mjs';
+import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -11,6 +12,72 @@ async function t(name, p, ok) { try { await (ok ? assertSucceeds(p) : assertFail
 // Offline typed snapshot fixture checks; no production access.
 try { t2('fleet snapshot: all 15 offline fixture assertions pass', (await snapshotSelfTest()) === 15); }
 catch { t2('fleet snapshot: offline fixture checks failed', false); }
+
+// Restoration integration fixture. All requests are hard-coded to the same local
+// emulator project as initializeTestEnvironment above. No production adapter,
+// credentials, persistent files or network destination other than loopback.
+{
+  const root = 'projects/speed-test/databases/(default)/documents';
+  const base = 'http://127.0.0.1:8080/v1/' + root;
+  const relative = 'fleetaccounts/snapshot-restore-fixture';
+  const name = root + '/' + relative;
+  const fixture = {
+    share: {integerValue: '0'},
+    hmax: {nullValue: null},
+    shares: {mapValue: {fields: {example: {doubleValue: 1.25}}}},
+    exp: {arrayValue: {values: [{stringValue: 'اختبار'}, {integerValue: '9223372036854775807'}]}},
+    contracts: {mapValue: {fields: {
+      signed: {timestampValue: '2026-01-02T03:04:05.123456Z'},
+      evidence: {bytesValue: 'AAEC/w=='},
+      point: {geoPointValue: {latitude: 1, longitude: 2}},
+      ref: {referenceValue: root + '/pros/fixture-only'}
+    }}}
+  };
+  const key = randomBytes(32);
+  let plain, decrypted, created = false;
+  const rest = async (suffix, body, method = 'POST') => {
+    const response = await fetch(base + suffix, {
+      method, headers: {Authorization: 'Bearer owner', 'Content-Type': 'application/json'},
+      ...(body === undefined ? {} : {body: JSON.stringify(body)})
+    });
+    if (!response.ok) throw new Error('emulator HTTP ' + response.status);
+    return response.json();
+  };
+  const read = async () => {
+    const result = await rest(':batchGet', {documents: [name]});
+    const entry = Array.isArray(result) && result.find(x => x.found && x.found.name === name);
+    if (!entry || !entry.readTime) throw new Error('fixture document absent');
+    return entry;
+  };
+  const snap = entry => captureSnapshot({root, scope: ['fleetaccounts'], readTime: entry.readTime,
+    // This is a one-document fixture adapter, not a collection-wide backup.
+    readPage: async () => ({documents: [entry.found]})
+  });
+  const putNew = fields => rest(':commit', {writes: [{update: {name, fields}, currentDocument: {exists: false}}]});
+  try {
+    await putNew(fixture);
+    created = true;
+    const before = await snap(await read());
+    plain = Buffer.from(JSON.stringify(before));
+    const envelope = sealSnapshot(plain, key, 'speed-test/emulator-restore-fixture');
+    decrypted = openSnapshot(envelope, key, 'speed-test/emulator-restore-fixture');
+    const recovered = JSON.parse(decrypted.toString('utf8'));
+    let conflict = false;
+    try { await putNew(recovered.collections.fleetaccounts[0].fields); } catch { conflict = true; }
+    t2('fleet snapshot: restore refuses an existing destination', conflict && verifyRestoredContent(before, await snap(await read())));
+    await rest('/' + relative, undefined, 'DELETE');
+    await putNew(recovered.collections.fleetaccounts[0].fields);
+    const after = await snap(await read());
+    t2('fleet snapshot: emulator authenticated restore preserves exact typed fields', verifyRestoredContent(before, after));
+    const absent = await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/snapshot-restore-fixture').get());
+    t2('fleet snapshot: restoration never writes a public fleet document', !absent.exists);
+  } catch {
+    t2('fleet snapshot: emulator restoration integration failed', false);
+  } finally {
+    key.fill(0); plain?.fill(0); decrypted?.fill(0);
+    if (created) await env.withSecurityRulesDisabled(c => c.firestore().doc(relative).delete());
+  }
+}
 await env.withSecurityRulesDisabled(async c => {
   const d = c.firestore();
   await d.doc('admins/boss').set({ role: 'owner', active: true });
