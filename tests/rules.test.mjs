@@ -146,6 +146,56 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     });
   }
 }
+// Real collection pagination / pinned-time proof. Unlike the preceding batchGet
+// fixtures, this exercises the list endpoint and tests whether it really honors
+// readTime even when a new document is inserted between pages. Loopback only.
+{
+  const root='projects/speed-test/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/'+root;
+  const ids=['page-a-fixture','page-b-fixture','page-c-fixture'];
+  const names=ids.map(id=>root+'/fleetaccounts/'+id);
+  const rest=async(suffix,body)=>{
+    const res=await fetch(base+suffix,{method:body===undefined?'GET':'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+      redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
+    if(!res.ok)throw new Error('emulator list HTTP '+res.status);
+    return res.json();
+  };
+  const write=async names=>rest(':commit',{writes:names.map(name=>({
+    update:{name,fields:{share:{integerValue:'0'}}},currentDocument:{exists:false}
+  }))});
+  try {
+    await write(names.slice(0,2));
+    const rows=await rest(':batchGet',{documents:[names[0]]});
+    const readTime=rows[0]?.readTime;
+    if(!readTime || rows[0]?.found?.name!==names[0])throw new Error('missing pin');
+    let pages=0, inserted=false;
+    const readPage=async({root:requestedRoot,collection,pageToken,readTime:pin})=>{
+      if(requestedRoot!==root || collection!=='fleetaccounts' || pin!==readTime)
+        throw new Error('unexpected fixture scope');
+      const params=new URLSearchParams({pageSize:'1',orderBy:'__name__ asc',readTime:pin});
+      if(pageToken)params.set('pageToken',pageToken);
+      const page=await rest('/'+collection+'?'+params);
+      pages++;
+      if(!inserted){inserted=true;await write([names[2]]);}
+      return page;
+    };
+    const pinned=await captureSnapshot({root,scope:['fleetaccounts'],readTime,readPage});
+    const actual=pinned.collections.fleetaccounts.map(d=>d.name);
+    t2('fleet snapshot list: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
+    t2('fleet snapshot list: pinned read excludes concurrent insertion',!actual.includes(names[2]));
+    const later=await rest('/fleetaccounts?pageSize=100');
+    t2('fleet snapshot list: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
+  } catch {
+    t2('fleet snapshot list: pinned pagination integration failed',false);
+  } finally {
+    await env.withSecurityRulesDisabled(async ctx=>{
+      const db=ctx.firestore(), batch=db.batch();
+      for(const id of ids)batch.delete(db.doc('fleetaccounts/'+id));
+      await batch.commit();
+    });
+  }
+}
 await env.withSecurityRulesDisabled(async c => {
   const d = c.firestore();
   await d.doc('admins/boss').set({ role: 'owner', active: true });
