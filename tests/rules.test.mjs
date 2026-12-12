@@ -456,7 +456,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('restaurant cannot dispatch an order it has not accepted', res.doc('orders/rd2').update({ disp: { pid: 'drv', until: Date.now() + 60000 }, tried: [] }), false);
   await t('restaurant cannot assign the driver itself', res.doc('orders/rd1').update({ status: 1, pid: 'drv' }), false);
   await t('another restaurant cannot dispatch the order', thief.doc('orders/rd1').update({ disp: null, tried: [] }), false);
-  await t('rules version marker readable', cli.doc('rulesv/v25-2026-12-13').get(), true);
+  await t('rules version marker readable', cli.doc('rulesv/v26-2026-12-13').get(), true);
   await t('old rules version marker refused', cli.doc('rulesv/2026-12-13').get(), false);
 }
 
