@@ -2492,7 +2492,10 @@ route_();
     store.del = async (c, id) => { const r = await raw.del(c, id); log('del', c, id); return r; };
     store.batch = async ops => { const r = await raw.batch(ops); (ops || []).forEach(x => log('batch', x[0], x[1], x[2])); return r; };
   }
-  store.watchDoc('private', UID, d => { acct = d || {}; renderHome(); render(); }, e => { console.warn('private', e && e.code); if (store.anon && acct === null) { acct = {}; render(); } });
+  // identifiant de connexion (e-mail, ou numéro pour un compte créé par téléphone) gardé dans le profil privé, pour que l'équipe Speed puisse contacter chaque compte ; écrit une seule fois
+  let loginSaved = false;
+  const saveLogin = d => { if (loginSaved || !d || !d.role || !store || store.anon || store.isAdmin || !store.email || d.login === store.email) return; loginSaved = true; store.put('private', UID, { login: store.email }, true).catch(e => console.warn('login', e && e.code)); };
+  store.watchDoc('private', UID, d => { acct = d || {}; saveLogin(d); renderHome(); render(); }, e => { console.warn('private', e && e.code); if (store.anon && acct === null) { acct = {}; render(); } });
   // session anonyme (pas encore de compte) : si la fiche ne répond pas, on n'attend pas indéfiniment
   setTimeout(() => { if (store.anon && acct === null) { acct = {}; renderHome(); render(); } }, 6000);
   tkStart();

@@ -115,6 +115,7 @@ await t('fleet removes driver', fl.doc('pros/drv').update({ fleet: '', fleetName
 await t('driver cannot change his name (pros)', drv.doc('pros/drv').update({ name: 'Faux' }), false);
 await t('driver can still go online', drv.doc('pros/drv').update({ online: true }), true);
 await t('driver cannot change his phone (private)', drv.doc('private/drv').update({ 'pro.ph': '0999' }), false);
+await t('driver saves his sign-in account (login)', drv.doc('private/drv').set({ login: 'k@m' }, { merge: true }), true);
 await t('driver account cannot add a client profile', drv.doc('private/drv').update({ client: { fn: 'K', ph: '0944' } }), false);
 await t('driver account cannot order', drv.doc('orders/x1').set({ cid: 'drv', status: 0, service: 'taxi', total: 5 }), false);
 await t('client orders', mko(cli, 'cli', 'x2', { cid: 'cli', status: 0, service: 'taxi', total: 5 }), true);
