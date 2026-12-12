@@ -360,8 +360,8 @@ export function initAdmin(ctx) {
   function fullFile(uid, role, extra) {
     const pv = priv(uid), d = Object.assign({}, (extra || {}), pv[role] || {}), L = [];
     const add = (k, v, href) => { if (v == null || v === '') return; L.push(`<div class="ffr"><span>${esc(t('ff_' + k))}</span><b>${href ? `<a href="${esc(href)}" dir="ltr">${esc(v)}</a>` : esc(v)}</b></div>`); };
-    add('name', [d.fn, d.ln].filter(Boolean).join(' ')); add('rn', d.rn || d.name_r); add('co', d.co); add('em', d.em, d.em ? 'mailto:' + d.em : ''); add('ph', d.ph, d.ph ? 'tel:' + String(d.ph).replace(/[^0-9+]/g, '') : '');
-    add('plate', d.plate); add('vil', d.vil ? nm(d.vil) : ''); add('ra', d.ra ? nm(d.ra) : ''); add('nv', d.nv); add('at', d.at ? fdt(d.at) : ''); add('id', spid(uid));
+    add('name', [d.fn, d.ln].filter(Boolean).join(' ')); const lg = pv.login || '', TD = '@tel.speed-sy.app', lgTel = lg.endsWith(TD) ? '+963 ' + lg.slice(0, -TD.length) : ''; add('rn', d.rn || d.name_r); add('co', d.co); add('em', d.em || (!lgTel ? lg : ''), (d.em || (!lgTel ? lg : '')) ? 'mailto:' + (d.em || lg) : ''); if (lg && d.em && lg !== d.em && !lgTel) add('login', lg, 'mailto:' + lg); add('ph', d.ph, d.ph ? 'tel:' + String(d.ph).replace(/[^0-9+]/g, '') : '');
+    if (lgTel) add('login', lgTel, 'tel:' + lgTel.replace(/[^0-9+]/g, '')); add('plate', d.plate); add('vil', d.vil ? nm(d.vil) : ''); add('ra', d.ra ? nm(d.ra) : ''); add('nv', d.nv); add('at', d.at ? fdt(d.at) : ''); add('id', spid(uid));
     return `<div class="ffile"><h4>📁 ${esc(t('ff_title'))}</h4><div class="ffg">${L.join('')}</div>${(extra && extra.pics) || ''}</div>`;
   }
   function dossier(kind, x) {
