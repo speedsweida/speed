@@ -1,3 +1,4 @@
+import { cryptoSelfTest } from './fleet_snapshot_crypto.mjs';
 // Fleet privacy migration — OFFLINE prototype only, no credentials, no network, no file writes.
 // Preserve Firestore REST typed documents without robot_sync.val() conversion.
 // Scope covers only explicitly listed TOP-LEVEL collections. Not a complete backup.
@@ -80,6 +81,9 @@ function verifyRestoredContent(expected, actual) {
   return canonical(contentForVerification(expected)) === canonical(contentForVerification(actual));
 }
 async function selfTest() {
+  // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
+  // Return the original count of typed-snapshot assertions for the current CI caller.
+  if (cryptoSelfTest() !== 16) throw new Error('envelope fixture checks failed');
   let checks=0;
   const assert = (ok) => {if(!ok) throw new Error("fixture assertion failed"); checks++};
   const rejects = async(fn) => {let failed=false;try{await fn()}catch{failed=true} assert(failed)};
