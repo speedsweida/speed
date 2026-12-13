@@ -344,14 +344,34 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
   const later=missing+'/history/new';
   const deep=child+'/details/leaf';
   const names=[parent,child,deep,later];
-  let stage='seed',status=0,requests=0;
+  let stage='seed',status=0,requests=0,diagnostic='none',trace=[];
+  // Only fixed classifications, never REST error text, document paths or page tokens.
+  const classify=message=>{
+    const m=String(message||'');
+    return [
+      ['page-token',/page.?token|pagination|cursor/i],
+      ['read-time',/read.?time|timestamp|snapshot|consistency/i],
+      ['show-missing',/show.?missing|missing documents/i],
+      ['ordering',/order.?by|ordering/i],
+      ['unsupported',/not supported|unimplemented|unsupported/i],
+      ['parent',/parent|collection/i]
+    ].filter(([,pattern])=>pattern.test(m)).map(([label])=>label).join(',')||'unclassified';
+  };
+  const record=(operation,q)=>{
+    trace.push({operation,root:q.parent===root,continuation:!!q.pageToken});
+    if(trace.length>12)trace.shift();
+  };
   const rest=async(path,body)=>{
     status=0;
     const r=await fetch(base+path,{method:body===undefined?'GET':'POST',
       headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
       redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
     status=r.status;
-    if(!r.ok)throw Error('emulator hierarchy HTTP '+status);
+    if(!r.ok){
+      const error=await r.json().catch(()=>null);
+      diagnostic=classify(error?.error?.message);
+      throw Error('emulator hierarchy HTTP '+status);
+    }
     return r.json();
   };
   const write=writes=>rest(root+':commit',{writes});
@@ -367,11 +387,11 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     let changed=false,allPinned=true;
     const inventory=async(readTime,mutate)=>inventoryHierarchy({root,scope:[collection],readTime,
       listCollectionIds:async q=>{
-        stage='listCollectionIds';requests++;allPinned=allPinned&&q.readTime===readTime;
+        stage='listCollectionIds';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime;
         return rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
       },
       listDocuments:async q=>{
-        stage='listDocuments';requests++;allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
+        stage='listDocuments';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
         const params=new URLSearchParams({readTime:q.readTime,showMissing:'true',pageSize:'1'});
         if(q.pageToken)params.set('pageToken',q.pageToken);
         const result=await rest(q.parent+'/'+q.collectionId+'?'+params);
@@ -396,7 +416,7 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       isDeepStrictEqual(current.missingParents,[missing,child].sort()));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
   }catch{
-    t2('fleet hierarchy: recursive REST integration failed',false,{stage,status,requests});
+    t2('fleet hierarchy: recursive REST integration failed',false,{stage,status,requests,diagnostic,trace});
   }finally{
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(),batch=db.batch();
