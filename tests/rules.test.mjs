@@ -147,7 +147,7 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   }
 }
 // Real collection pagination / pinned-time proof. Unlike the preceding batchGet
-// fixtures, this exercises the list endpoint and tests whether it really honors
+// fixtures, this exercises a paginated query and tests whether it really honors
 // readTime even when a new document is inserted between pages. Loopback only.
 {
   const root='projects/speed-test/databases/(default)/documents';
@@ -178,10 +178,24 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     const readPage=async({root:requestedRoot,collection,pageToken,readTime:pin})=>{
       if(requestedRoot!==root || collection!=='fleetaccounts' || pin!==readTime)
         throw new Error('unexpected fixture scope');
-      const params=new URLSearchParams({pageSize:'1',orderBy:'__name__ asc',readTime:pin});
-      if(pageToken)params.set('pageToken',pageToken);
-      stage=pageToken?'read subsequent pinned page':'read first pinned page';
-      const page=await rest('/'+collection+'?'+params);
+      // Use the POST RunQuery consistency selector rather than a GET timestamp
+      // parameter (the previous ListDocuments request returned HTTP 400).
+      // The cursor is an exclusive document-name bound, not an offset. Every
+      // page must use exactly the same server pin; never retry without it.
+      const structuredQuery={
+        from:[{collectionId:collection}],
+        orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],
+        limit:1
+      };
+      if(pageToken)structuredQuery.startAt={values:[{referenceValue:pageToken}],before:false};
+      stage=pageToken?'read subsequent pinned query':'read first pinned query';
+      const rows=await rest(':runQuery',{structuredQuery,readTime:pin});
+      if(!Array.isArray(rows) || !rows.length || rows.some(row=>!row || row.error || !row.readTime))
+        throw new Error('invalid pinned query response');
+      const documents=rows.filter(row=>row.document).map(row=>row.document);
+      if(documents.length>1 || documents.some(doc=>typeof doc.name!=='string' || (pageToken && doc.name<=pageToken)))
+        throw new Error('invalid query cursor response');
+      const page={documents,...(documents.length?{nextPageToken:documents[0].name}:{})};
       pages++;
       if(!inserted){stage='insert concurrent fixture';inserted=true;await write([names[2]]);}
       stage='validate returned page';
@@ -189,14 +203,14 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     };
     const pinned=await captureSnapshot({root,scope:['fleetaccounts'],readTime,readPage});
     const actual=pinned.collections.fleetaccounts.map(d=>d.name);
-    t2('fleet snapshot list: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
-    t2('fleet snapshot list: pinned read excludes concurrent insertion',!actual.includes(names[2]));
+    t2('fleet snapshot query: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
+    t2('fleet snapshot query: pinned read excludes concurrent insertion',!actual.includes(names[2]));
     stage='read current view';
     const later=await rest('/fleetaccounts?pageSize=100');
-    t2('fleet snapshot list: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
+    t2('fleet snapshot query: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
   } catch {
     // Only fixed fixture stages, status and page count; no response body or document data.
-    t2('fleet snapshot list: pinned pagination integration failed',false,{stage,httpStatus,pages});
+    t2('fleet snapshot query: pinned pagination integration failed',false,{stage,httpStatus,pages});
   } finally {
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(), batch=db.batch();
