@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
-import { selfTest as snapshotSelfTest, captureSnapshot, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
@@ -505,10 +505,50 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       before.collections.includes(missing+'/history')&&before.collections.includes(child+'/details'));
     t2('fleet hierarchy: concurrent insert excluded, no document field values returned',
       !before.documents.includes(later)&&!JSON.stringify(before).includes('integerValue'));
+    // Independently read typed top-level and descendant documents at the old
+    // pin, after the concurrent delete/insert. Loopback fixtures only.
+    const normalizedPin=value=>{
+      const m=typeof value==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+      return m?m[1]+'.'+(m[2]||'').padEnd(9,'0')+'Z':null;
+    };
+    const captureAt=async(inv)=>{
+      const scope=[collection], at=inv.readTime, key=normalizedPin(at);
+      if(!key)throw Error('invalid capture fixture pin');
+      const readPage=makePinnedQueryReader({root,scope,readTime:at,pageSize:1,
+        runQuery:async body=>{
+          stage='hierarchy capture query';
+          if(body.readTime!==at)throw Error('invalid capture fixture pin');
+          const rows=await rest(root+':runQuery',body);
+          if(!Array.isArray(rows)||rows.some(r=>normalizedPin(r.readTime)!==key))throw Error('invalid capture fixture pin');
+          return rows;
+        }});
+      const snapshot=await captureSnapshot({root,scope,readTime:at,readPage});
+      return captureHierarchyDocuments({snapshot,inventory:inv,readDocument:async q=>{
+        stage='hierarchy capture descendant';
+        if(q.readTime!==at||!names.includes(q.name))throw Error('invalid capture fixture pin');
+        const rows=await rest(root+':batchGet',{documents:[q.name],readTime:at});
+        if(!Array.isArray(rows)||rows.length!==1||normalizedPin(rows[0].readTime)!==key||
+          rows[0].found?.name!==q.name||Object.hasOwn(rows[0],'missing'))throw Error('invalid capture fixture response');
+        return rows[0].found;
+      }});
+    };
+    const capturedBefore=await captureAt(before);
+    t2('fleet hierarchy capture: all original typed documents retained at old pin',
+      isDeepStrictEqual(capturedBefore.documents.map(d=>d.name),[parent,child,deep].sort())&&
+      capturedBefore.documents.every(d=>d.fields?.fixture?.integerValue==='42'));
+    t2('fleet hierarchy capture: deleted parent not materialized, missing paths preserved',
+      isDeepStrictEqual(capturedBefore.missingParents,[missing])&&!capturedBefore.documents.some(d=>d.name===missing));
     stage='current pin';const current=await inventory(await pin(),false);
     t2('fleet hierarchy: current view confirms concurrent changes and newly missing parent',
       isDeepStrictEqual(current.documents,[parent,later,deep].sort())&&
       isDeepStrictEqual(current.missingParents,[missing,child].sort()));
+    const capturedNow=await captureAt(current);
+    t2('fleet hierarchy capture: newer pin reflects insert and delete without losing descendants',
+      isDeepStrictEqual(capturedNow.documents.map(d=>d.name),[parent,later,deep].sort())&&
+      capturedNow.documents.every(d=>d.fields?.fixture?.integerValue==='42'));
+    t2('fleet hierarchy capture: newer missing parents are not converted into documents',
+      isDeepStrictEqual(capturedNow.missingParents,[missing,child].sort())&&
+      !capturedNow.documents.some(d=>d.name===missing||d.name===child));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
     t2('fleet hierarchy: partial tombstones independently confirmed or absent from transport',confirmedTombstones===partialTombstones&&current.missingParents.includes(child));
   }catch(error){
