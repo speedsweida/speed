@@ -273,7 +273,91 @@ async function pinnedReaderSelfTest(){
   return checks;
 }
 
+// Offline hierarchy inventory for the migration backup scope. The injected
+// transport must reject HTTP errors and preserve the same readTime on every page.
+// REST contracts: listCollectionIds and listDocuments(showMissing=true).
+// Never log the inventory, which contains document paths. No production caller.
+async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollectionIds,maxRequests=10000}) {
+  checkRoot(root);
+  const selected=checkScope(scope);
+  if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(readTime)||
+    typeof listDocuments!=='function'||typeof listCollectionIds!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1)throw Error('invalid hierarchy inventory configuration');
+  let requests=0;
+  const collections=[],documents=[],missing=[];
+  const validSegment=s=>typeof s==='string'&&s.length>0&&s!=='.'&&s!=='..'&&!s.includes('/');
+  async function pages(adapter,params,key,consume){
+    const tokens=new Set();let pageToken='';
+    do{
+      if(tokens.has(pageToken)||++requests>maxRequests)throw Error('hierarchy inventory budget or pagination failure');
+      tokens.add(pageToken);
+      const page=await adapter({...params,readTime,pageToken,pageSize:100});
+      if(!page||typeof page!=='object'||Array.isArray(page)||Object.keys(page).some(k=>k!==key&&k!=='nextPageToken')||
+        (Object.hasOwn(page,key)&&!Array.isArray(page[key]))||(Object.hasOwn(page,'nextPageToken')&&typeof page.nextPageToken!=='string'))throw Error('invalid hierarchy response');
+      for(const row of page[key]||[])consume(row);
+      pageToken=page.nextPageToken||'';
+    }while(pageToken);
+  }
+  async function children(parent){
+    const ids=new Set();
+    await pages(listCollectionIds,{parent},'collectionIds',id=>{
+      if(!validSegment(id)||ids.has(id))throw Error('invalid or duplicate collection id');
+      ids.add(id);
+    });
+    return [...ids].sort();
+  }
+  const top=await children(root);
+  async function visit(parent,collectionId,depth){
+    if(depth>100)throw Error('hierarchy depth exceeded');
+    const prefix=parent+'/'+collectionId+'/';
+    collections.push(parent+'/'+collectionId);
+    const rows=new Map();
+    await pages(listDocuments,{parent,collectionId,showMissing:true},'documents',doc=>{
+      if(!doc||typeof doc.name!=='string'||!doc.name.startsWith(prefix)||!validSegment(doc.name.slice(prefix.length))||rows.has(doc.name))throw Error('invalid or duplicate hierarchy document');
+      const absent=!Object.hasOwn(doc,'createTime')&&!Object.hasOwn(doc,'updateTime')&&!Object.hasOwn(doc,'fields');
+      if(!absent&&(typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'))throw Error('incomplete hierarchy document metadata');
+      rows.set(doc.name,absent);
+    });
+    for(const [name,absent] of rows){
+      (absent?missing:documents).push(name);
+      const ids=await children(name);
+      if(absent&&!ids.length)throw Error('missing parent without descendants');
+      for(const id of ids)await visit(name,id,depth+1);
+    }
+  }
+  for(const id of selected)if(top.includes(id))await visit(root,id,1);
+  // No document contents are returned. This is inventory, not backup.
+  return {readTime,scope:selected,topLevelCollections:top,collections:collections.sort(),documents:documents.sort(),missingParents:missing.sort(),requests};
+}
+async function hierarchySelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-13T12:00:00.123456Z';
+  const a=root+'/fleets/a',b=root+'/fleets/b',child=b+'/history/c';
+  const row=name=>({name,createTime:readTime,updateTime:readTime,fields:{secret:{integerValue:'42'}}});
+  let checks=0;const assert=x=>{if(!x)throw Error('hierarchy fixture failed');checks++};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed)};
+  const calls=[];
+  const base={root,scope:['fleets','fleetaccounts'],readTime,
+    listCollectionIds:async q=>{calls.push(q);if(q.parent===root)return q.pageToken?{collectionIds:['pros']}:{collectionIds:['fleets'],nextPageToken:'next'};if(q.parent===b)return {collectionIds:['history']};return {};},
+    listDocuments:async q=>{calls.push(q);if(q.parent===root)return q.pageToken?{documents:[{name:b}]}:{documents:[row(a)],nextPageToken:'next'};if(q.parent===b)return {documents:[row(child)]};throw Error('unexpected fixture path');}};
+  const i=await inventoryHierarchy(base);
+  assert(i.documents.join('|')===[a,child].join('|'));
+  assert(i.missingParents.length===1&&i.missingParents[0]===b);
+  assert(i.collections.includes(b+'/history')&&!i.collections.includes(root+'/pros'));
+  assert(i.topLevelCollections.join(',')==='fleets,pros');
+  assert(!JSON.stringify(i).includes('secret'));
+  assert(calls.every(q=>q.readTime===readTime)&&calls.filter(q=>q.collectionId).every(q=>q.showMissing===true));
+  await rejects(()=>inventoryHierarchy({...base,maxRequests:1}));
+  await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async()=>({collectionIds:['fleets'],nextPageToken:'loop'})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[row(root+'/pros/x')]})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[row(a),row(a)]})}));
+  await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async()=>({collectionIds:['fleets','fleets']})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({error:{code:403}})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{name:a,fields:{}}]})}));
+  await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async q=>q.parent===root?{collectionIds:['fleets']}:{}}));
+  return checks;
+}
+
 async function selfTest() {
+  if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 22) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
@@ -311,4 +395,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
