@@ -210,6 +210,17 @@ function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
     if(pageToken)structuredQuery.startAt={values:[{referenceValue:pageToken}],before:false};
     const rows=await runQuery({structuredQuery,readTime:pin});
     if(!Array.isArray(rows)||!rows.length||rows.some(row=>!row||typeof row!=='object'||Array.isArray(row)||row.error||typeof row.readTime!=='string'||!row.readTime))throw new Error('invalid pinned query response');
+    // This query has no offset, transaction or explain option. A response
+    // suggesting skipped results, an unexpected transaction or an incomplete
+    // empty page must not be interpreted as a complete backup.
+    const responseKeys=new Set(['document','readTime','skippedResults','done']);
+    for(const row of rows){
+      if(Object.keys(row).some(k=>!responseKeys.has(k))||
+         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(row.readTime)||
+         (Object.hasOwn(row,'skippedResults')&&row.skippedResults!==0)||
+         (Object.hasOwn(row,'done')&&typeof row.done!=='boolean'))
+        throw new Error('unexpected pinned query response');
+    }
     const documents=[];let last=pageToken;
     // Firestore document IDs sort by UTF-8 bytes, not JS UTF-16 code units.
     const cmp=(a,b)=>Buffer.compare(Buffer.from(a,'utf8'),Buffer.from(b,'utf8'));
@@ -220,6 +231,7 @@ function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
       documents.push(doc);last=doc.name;
     }
     if(documents.length>pageSize)throw new Error('snapshot page limit exceeded');
+    if(!documents.length&&rows[rows.length-1].done===false)throw new Error('incomplete empty snapshot page');
     // Keep reading until an authoritative empty page; never infer completion
     // from a short nonempty response.
     return {documents,...(documents.length?{nextPageToken:last}:{})};
@@ -252,11 +264,17 @@ async function pinnedReaderSelfTest(){
   rows=[{readTime,document:{name:root+'/fleetaccounts/a'}}];await rejects(()=>read(args));
   rows=[row('b')];await rejects(()=>read({...args,pageToken:name('b')}));
   rows=[row('\uE000'),row('\u{10000}')];assert((await read(args)).documents.length===2);
+  rows=[{readTime,skippedResults:1}];await rejects(()=>read(args));
+  rows=[{readTime,done:false}];await rejects(()=>read(args));
+  rows=[{readTime,done:'true'}];await rejects(()=>read(args));
+  rows=[{readTime,transaction:'unexpected'}];await rejects(()=>read(args));
+  rows=[{readTime:'invalid'}];await rejects(()=>read(args));
+  rows=[{readTime,skippedResults:0,done:true}];assert((await read(args)).documents.length===0);
   return checks;
 }
 
 async function selfTest() {
-  if (await pinnedReaderSelfTest() !== 16) throw new Error('pinned reader checks failed');
+  if (await pinnedReaderSelfTest() !== 22) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
