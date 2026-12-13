@@ -29,6 +29,28 @@ with sync_playwright() as p:
       return results;
     }""")
     assert len(results)==18 and all(r['valid'] for r in results), results
+    # Synthetic lifecycle test of the actual Fleet client: a queued callback from
+    # a previous scope must not be accepted, even after unsubscribe.
+    scope=E.evaluate("""async () => {
+      const {initFleet}=await import('/js/fleet.js?v=__V__');
+      const entries=[]; let renders=0;
+      const watch=(kind,key,cb)=>{const entry={kind,key,cb,stopped:false};entries.push(entry);return ()=>{entry.stopped=true;};};
+      const st={uid:'a',watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
+        watchDoc:(c,id,cb)=>watch(c,id,cb),watchVerifiedDoc:(c,id,cb)=>watch(c,id,cb)};
+      const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,
+        fstaff:()=>null,$:s=>document.querySelector(s),esc:String,rerender:()=>renders++});
+      app.start('a');
+      const first=entries.slice(); const oldFleet=first.find(e=>e.kind==='fleets');
+      oldFleet.cb({status:'pending',name:'A'});
+      const before=app.fleet()?.name==='A';
+      st.uid='b';app.start('b');const allStopped=first.every(e=>e.stopped);
+      const newFleet=entries.slice(first.length).find(e=>e.kind==='fleets');
+      newFleet.cb({status:'pending',name:'B'});
+      const n=renders;
+      for(const e of first) e.cb(e.kind==='fleets'?{status:'pending',name:'stale'}:[]);
+      return {before,allStopped,staleIgnored:renders===n && app.fleet()?.name==='B'};
+    }""")
+    assert all(scope.values()), scope
     E.close()
     F=page('flX','http://localhost:8766/?app=fleet')
     F.click('[data-ft="7"]'); F.wait_for_timeout(300); F.fill('#fsin','Sami'); F.check('[data-fip="map"]'); F.click('[data-fac="inv"]'); F.wait_for_timeout(600)
