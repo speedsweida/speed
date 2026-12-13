@@ -551,6 +551,49 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       !capturedNow.documents.some(d=>d.name===missing||d.name===child));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
     t2('fleet hierarchy: partial tombstones independently confirmed or absent from transport',confirmedTombstones===partialTombstones&&current.missingParents.includes(child));
+    // Exercise authenticated recursive restoration exclusively in this isolated
+    // loopback collection. No real data, no administrative production adapter.
+    // Restore existing documents only; absent ancestors must remain absent.
+    stage='hierarchy encrypted fixture restore';
+    const restoreKey=randomBytes(32);
+    let plain,opened;
+    try{
+      plain=Buffer.from(JSON.stringify(capturedBefore));
+      const context='speed-test/recursive-hierarchy-restore-fixture';
+      opened=openSnapshot(sealSnapshot(plain,restoreKey,context),restoreKey,context);
+      const saved=JSON.parse(opened.toString('utf8'));
+      const expectedNames=[parent,child,deep].sort();
+      if(saved.root!==root||!isDeepStrictEqual(saved.scope,[collection])||
+        !isDeepStrictEqual(saved.documents.map(d=>d.name).sort(),expectedNames)||
+        !isDeepStrictEqual(saved.missingParents,[missing]))throw Error('invalid recursive restore fixture');
+      const writes=saved.documents.map(d=>({update:{name:d.name,fields:d.fields||{}},currentDocument:{exists:false}}));
+      const comparable=snap=>({scope:snap.scope,missingParents:[...snap.missingParents].sort(),
+        documents:snap.documents.map(d=>({name:d.name,fields:d.fields||{}})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)});
+      // A partially occupied destination must reject the whole atomic batch.
+      // In particular, the deleted child must NOT be recreated on conflict.
+      let conflict=false;
+      try{await write(writes);}catch{conflict=true;}
+      const afterConflict=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: occupied destination rejects entire batch',
+        conflict&&isDeepStrictEqual(comparable(capturedNow),comparable(afterConflict)));
+      // Only remove fixed synthetic fixture documents, never a collection or
+      // any real Fleet data. The missing parent is not a write target.
+      await write([parent,later,deep].map(name=>({delete:name})));
+      await write(writes);
+      const restored=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: authenticated restore retains all typed descendants',
+        isDeepStrictEqual(comparable(saved),comparable(restored)));
+      t2('fleet hierarchy restore: deleted ancestor remains missing after restore',
+        restored.missingParents.includes(missing)&&!restored.documents.some(d=>d.name===missing));
+      let retryRejected=false;
+      try{await write(writes);}catch{retryRejected=true;}
+      const afterRetry=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: repeat refuses overwrite without changing content',
+        retryRejected&&isDeepStrictEqual(comparable(restored),comparable(afterRetry)));
+    }finally{
+      restoreKey.fill(0);plain?.fill(0);opened?.fill(0);
+    }
+
   }catch(error){
     // Record only known local invariant labels, never arbitrary exception text.
     const known=new Set(['invalid hierarchy inventory configuration','hierarchy inventory budget or pagination failure',
