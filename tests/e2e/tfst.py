@@ -51,6 +51,15 @@ with sync_playwright() as p:
       return {before,allStopped,staleIgnored:renders===n && app.fleet()?.name==='B'};
     }""")
     assert all(scope.values()), scope
+    # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
+    log_rows=E.evaluate("""async () => {
+      const {verifiedQueryRows}=await import('/js/store.js?v=__V__');
+      const doc={id:'server-id',data:()=>({id:'fake-id',d:'fixture'})};
+      const snap=(fromCache,hasPendingWrites,docs=[doc])=>({metadata:{fromCache,hasPendingWrites},docs});
+      return [verifiedQueryRows(snap(true,false))===null,verifiedQueryRows(snap(false,true))===null,
+        verifiedQueryRows(snap(false,false))[0].id==='server-id',verifiedQueryRows(snap(false,false,[])).length===0];
+    }""")
+    assert all(log_rows), log_rows
     E.close()
     F=page('flX','http://localhost:8766/?app=fleet')
     F.click('[data-ft="7"]'); F.wait_for_timeout(300); F.fill('#fsin','Sami'); F.check('[data-fip="map"]'); F.click('[data-fac="inv"]'); F.wait_for_timeout(600)

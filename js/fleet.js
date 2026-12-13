@@ -121,6 +121,7 @@ export function initFleet(ctx) {
   const financialReady = () => !!F && !legacyFinance && financeAllowed() && A !== null;
   const operationalReportsAllowed = () => ctx.state() === 'ok' && !!F && F.status === 'approved' && !!verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('drivers');
   const clearPrivate = () => {
+    stopLogs();
     if (A !== null) { A = null; const b = $('#fleetbody'); if (b) { b.dataset.k = ''; b.innerHTML = ''; } }
   };
   function stopFinance() {
@@ -148,7 +149,28 @@ export function initFleet(ctx) {
     return st().put('fleetaccounts', uid, patch, 'set');
   }
   const privateUnavailable = () => '<p class="note">' + esc(({fr:'Comptabilité indisponible ou en cours de vérification.', ar:'الحسابات غير متاحة أو قيد التحقق.', en:'Accounts unavailable or being verified.'})[ctx.lang()] || 'Accounts unavailable') + '</p>';
-  let LOG = [], LOGX = [], LOGM = null, STAFF = [], INV = [], logW = false;
+  let LOG = [], LOGX = [], LOGM = null, STAFF = [], INV = [];
+  let logStop = null, logEpoch = 0, logPageEpoch = 0, logReady = false;
+  const logsAllowed = () => financialReady() && own() && st().uid === uid;
+  function clearLogs() { ++logPageEpoch; LOG = []; LOGX = []; LOGM = null; logReady = false; }
+  function stopLogs() { ++logEpoch; if (logStop) logStop(); logStop = null; clearLogs(); }
+  function syncLogs() {
+    if (!logsAllowed()) { stopLogs(); return; }
+    if (tab !== 6 || logStop) return;
+    const generation = logEpoch, scope = fleetEpoch;
+    const current = () => generation === logEpoch && scope === fleetEpoch && logsAllowed();
+    logStop = st().watchVerifiedQuery('fleetlog', [['fleet', '==', uid]], d => {
+      if (!current()) return;
+      LOG = (d || []).sort((a, b) => b.at - a.at); logReady = true;
+      if (tab === 6) ctx.rerender();
+    }, 100, () => {
+      if (!current()) return;
+      clearLogs();
+      // Do not preserve a focused input's stale report DOM on loss of verification.
+      const pane = $('#fpane'); if (tab === 6 && pane) pane.innerHTML = '';
+      if (tab === 6) ctx.rerender();
+    });
+  }
   let scopeStops = [];
   const inFleetScope = (generation, cb) => (...args) => { if (generation === fleetEpoch) cb(...args); };
   function scopedWatch(c, filters, cb, lim, onErr) {
@@ -175,7 +197,7 @@ export function initFleet(ctx) {
     scopeStops.forEach(stop => { if (stop) stop(); }); scopeStops = [];
     fposSync = () => {};
     fleetStop = null; staffStop = null; F = null; verifiedStaff = null; legacyFinance = false;
-    drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; logW = false; FP = null; FDS = {};
+    drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
     if (map) { map.remove(); map = null; marks = {}; }
     const box = $('#fleetbody'); if (box) { box.dataset.k = ''; box.innerHTML = ''; }
     uid = id;
@@ -377,8 +399,8 @@ export function initFleet(ctx) {
     $('#fmapw').hidden = tab !== 2;
     const pane = $('#fpane'), typing = pane.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
     if (tab === 2) { pane.innerHTML = ''; drawMap(); return; }
+    syncLogs();
     if (typing) return;
-    if (tab === 6 && own() && !logW) { logW = true; scopedWatch('fleetlog', [['fleet', '==', uid]], d => { LOG = (d || []).sort((a, b) => b.at - a.at); if (tab === 6) render(); }, 100, () => { LOG = []; LOGX = []; LOGM = null; if (tab === 6) render(); }); }
     pane.innerHTML = ((tab === 4 || tab === 5) && !financialReady()) ? privateUnavailable() : tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? (financialReady() ? reports() : operationalReportsAllowed() && !financeAllowed() ? operationalReports() : privateUnavailable()) : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders());
   }
 
@@ -439,7 +461,14 @@ export function initFleet(ctx) {
     if (a === 'edel') { const ex = ((A || {}).exp || []).find(x => x.id === b.dataset.id) || {}; await saveFinance({ exp: ((A || {}).exp || []).filter(x => x.id !== b.dataset.id) }).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
     if (a === 'rpdf') { reportPdf(); return; }
     if (a === 'rcsv') { reportCsv(); return; }
-    if (a === 'lmore') { if (!own() || !financialReady()) return; const generation = fleetEpoch, last = (LOGX.length ? LOGX : LOG).slice(-1)[0]; try { const L = await st().pageId('fleetlog', [['fleet', '==', uid]], 50, last ? last.id : null); if (generation !== fleetEpoch || !own() || !financialReady()) return; LOGX = (LOGX.length ? LOGX : LOG.slice()).concat(L.filter(x => !LOG.some(y => y.id === x.id))); LOGM = L.length === 50; } catch (x) { console.warn(x); } if (generation === fleetEpoch) render(); return; }
+    if (a === 'lmore') {
+      if (!logsAllowed() || !logReady) return;
+      const generation = fleetEpoch, epoch = logPageEpoch, seq = logEpoch, last = (LOGX.length ? LOGX : LOG).slice(-1)[0];
+      const current = () => generation === fleetEpoch && seq === logEpoch && epoch === logPageEpoch && logsAllowed() && logReady;
+      try { const L = await st().pageIdVerified('fleetlog', [['fleet', '==', uid]], 50, last ? last.id : null); if (!current()) return; const prev = LOGX.length ? LOGX : LOG.slice(); LOGX = prev.concat(L.filter(x => !prev.some(y => y.id === x.id))); LOGM = L.length === 50; }
+      catch (x) { if (!current()) return; LOGX = []; LOGM = null; console.warn(x); }
+      if (current()) render(); return;
+    }
     if (a === 'inv') { invite(b); return; }
     if (a === 'invdel') { await st().del('fsinv', b.dataset.id).then(() => log('inv-del', b.dataset.id)).catch(x => console.warn(x)); return; }
     if (a === 'invcp') { b.textContent = copyTxt(b.dataset.id) ? '✓' : b.dataset.id; return; }
@@ -520,7 +549,7 @@ export function initFleet(ctx) {
       <div class="fbtns"><button class="pri" data-fac="rpdf">🖨️ ${esc(px('pdf'))}</button><button data-fac="rcsv">⬇️ ${esc(px('xls'))}</button></div><p class="note">${esc(px('dueN'))}</p></section>
       <section class="fpanel"><b>${esc(px('pT'))}</b>${L.length ? `<div class="ftw"><table class="ftab"><thead><tr>${px('cols').map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${L.map(x => `<tr><td><b>${esc(x.d.name || '')}</b><br><span class="note">${esc(px('cTs')[Math.max(0, CT.indexOf((x.ctr && x.ctr.t) || 'com'))])}</span></td><td>${x.n}</td><td>${x.canc}</td><td>${x.stars != null ? '★ ' + x.stars.toFixed(1) + ' (' + x.nrev + ')' : '—'}</td><td>${esc(hrs(x.mins))}</td><td>${esc(m(x.perH))}</td><td>${x.km.toFixed(0)}</td><td>${esc(m(x.rev))}</td><td><b>${esc(m(x.own))}</b></td><td>${esc(m(x.cashIn))}</td><td>${esc(m(x.due))}</td><td>${esc(f('st')[x.d.status] || x.d.status || '')}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(f('none'))}</p>`}
       <p class="note">${esc(px('docN'))}</p></section>
-      ${own() ? `<section class="fpanel"><b>🗒️ ${esc(px('lT'))}</b><p class="note">${esc(px('lS'))}</p>${logs.length ? `<div class="alog">${logs.map(x => `<div class="alr"><span class="note">${esc(new Date(x.at).toLocaleString())} · ${esc(x.bn || '')}</span> <b>${esc(lbl(x.a))}</b> ${esc(x.d || '')}</div>`).join('')}</div>${LOGM !== false && logs.length >= 50 ? `<button data-fac="lmore">${esc(px('lMore'))}</button>` : ''}` : `<p class="note">${esc(px('lNone'))}</p>`}</section>` : ''}`;
+      ${own() ? `<section class="fpanel"><b>🗒️ ${esc(px('lT'))}</b><p class="note">${esc(px('lS'))}</p>${!logReady ? privateUnavailable() : logs.length ? `<div class="alog">${logs.map(x => `<div class="alr"><span class="note">${esc(new Date(x.at).toLocaleString())} · ${esc(x.bn || '')}</span> <b>${esc(lbl(x.a))}</b> ${esc(x.d || '')}</div>`).join('')}</div>${LOGM !== false && logs.length >= 50 ? `<button data-fac="lmore">${esc(px('lMore'))}</button>` : ''}` : `<p class="note">${esc(px('lNone'))}</p>`}</section>` : ''}`;
   }
   function reportCsv() {
     if (!financialReady()) { if (operationalReportsAllowed() && !financeAllowed()) exportReportCsv([opColumns(), ...opRows()]); return; }

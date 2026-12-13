@@ -11,16 +11,21 @@ import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
-// Candidate adapter for future restricted Fleet order streams. This does not
-// erase IndexedDB, replace Firestore authorization, or change any existing caller.
+// Adapter for restricted Fleet streams. This does not erase IndexedDB or
+// replace Firestore authorization.
 // A consumer must clear its data on unavailable and independently verify its
 // identity, fleet and permission before subscribing and rendering.
+export function verifiedQueryRows(snap) {
+  if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return null;
+  return snap.docs.map(d => ({ ...d.data(), id: d.id }));
+}
 export function verifiedQueryListener(subscribe, cb, unavailable) {
   let active = true;
   const stop = subscribe(snap => {
     if (!active) return;
-    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) { unavailable(); return; }
-    cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+    const rows = verifiedQueryRows(snap);
+    if (rows === null) { unavailable(); return; }
+    cb(rows);
   }, () => {
     if (!active) return;
     active = false;
@@ -93,7 +98,7 @@ async function firebaseStore() {
       return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
     },
     // Never present a cached or optimistic query as verified. An empty server
-    // result is distinct from an unavailable query. No existing stream uses this yet.
+    // result is distinct from an unavailable query.
     watchVerifiedQuery(c, filters, cb, lim, unavailable) {
       const q = F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
       return verifiedQueryListener((next, error) => F.onSnapshot(q, { includeMetadataChanges: true }, next, error), cb, unavailable);
@@ -108,6 +113,7 @@ async function firebaseStore() {
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
     // pagination par identifiant (égalités seulement + ordre des identifiants : aucun index composite à créer)
     async pageId(c, filters, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(F.documentId()), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
+    async pageIdVerified(c, filters, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(F.documentId()), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const rows = verifiedQueryRows(await F.getDocsFromServer(F.query(F.collection(db, c), ...q))); if (rows === null) throw new Error('unverified page'); return rows; },
     async page(c, filters, field, dir, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(field, dir || 'desc'), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // lecture unique (pas d'écoute) : on paie seulement les documents renvoyés, une fois
     async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
@@ -211,6 +217,8 @@ function demoStore() {
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
+    // Demo only; does not emulate server authorization.
+    async pageIdVerified(c, filters, lim, after) { return this.pageId(c, filters, lim, after); },
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async query(c, filters, lim) { fresh(); const L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).slice(0, lim || 50); mr(c, Math.max(1, L.length)); L.forEach(d => { M.b += JSON.stringify(d).length; }); return L; },
     async get(c, id) { mr(c, 1); { const x = data[c] && data[c][id]; if (x) M.b += JSON.stringify(x).length; } fresh(); const d = data[c] && data[c][id]; return d ? { id, ...d } : null; },
