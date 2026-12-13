@@ -154,6 +154,7 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   const base='http://127.0.0.1:8080/v1/'+root;
   const ids=['page-a-fixture','page-b-fixture','page-c-fixture'];
   const names=ids.map(id=>root+'/fleetaccounts/'+id);
+  const fleetNames=ids.map(id=>root+'/fleets/'+id);
   let stage='initialization', httpStatus=0, pages=0;
   const rest=async(suffix,body)=>{
     httpStatus=0;
@@ -169,14 +170,14 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   }))});
   try {
     stage='seed fixtures';
-    await write(names.slice(0,2));
+    await write([...names.slice(0,2),...fleetNames.slice(0,2)]);
     stage='read server pin';
     const rows=await rest(':batchGet',{documents:[names[0]]});
     const readTime=rows[0]?.readTime;
     if(!readTime || rows[0]?.found?.name!==names[0])throw new Error('missing pin');
     let inserted=false;
     const readPage=async({root:requestedRoot,collection,pageToken,readTime:pin})=>{
-      if(requestedRoot!==root || collection!=='fleetaccounts' || pin!==readTime)
+      if(requestedRoot!==root || !['fleetaccounts','fleets'].includes(collection) || pin!==readTime)
         throw new Error('unexpected fixture scope');
       // Use the POST RunQuery consistency selector rather than a GET timestamp
       // parameter (the previous ListDocuments request returned HTTP 400).
@@ -197,24 +198,37 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
         throw new Error('invalid query cursor response');
       const page={documents,...(documents.length?{nextPageToken:documents[0].name}:{})};
       pages++;
-      if(!inserted){stage='insert concurrent fixture';inserted=true;await write([names[2]]);}
+      if(!inserted){
+        stage='change concurrent fixtures';inserted=true;
+        await write([names[2],fleetNames[2]]);
+        await rest(':commit',{writes:[
+          {update:{name:names[1],fields:{share:{integerValue:'17'}}},updateMask:{fieldPaths:['share']}},
+          {delete:fleetNames[1]}
+        ]});
+      }
       stage='validate returned page';
       return page;
     };
-    const pinned=await captureSnapshot({root,scope:['fleetaccounts'],readTime,readPage});
+    const pinned=await captureSnapshot({root,scope:['fleetaccounts','fleets'],readTime,readPage});
     const actual=pinned.collections.fleetaccounts.map(d=>d.name);
+    const fleetActual=pinned.collections.fleets.map(d=>d.name);
     t2('fleet snapshot query: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
     t2('fleet snapshot query: pinned read excludes concurrent insertion',!actual.includes(names[2]));
+    t2('fleet snapshot query: pinned later page retains original typed value',pinned.collections.fleetaccounts.find(d=>d.name===names[1])?.fields?.share?.integerValue==='0');
+    t2('fleet snapshot query: same pin spans collections and retains deleted document',fleetActual.includes(fleetNames[0]) && fleetActual.includes(fleetNames[1]) && !fleetActual.includes(fleetNames[2]));
     stage='read current view';
     const later=await rest('/fleetaccounts?pageSize=100');
     t2('fleet snapshot query: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
+    t2('fleet snapshot query: concurrent update exists in current view',later.documents?.find(d=>d.name===names[1])?.fields?.share?.integerValue==='17');
+    const fleetLater=await rest('/fleets?pageSize=100');
+    t2('fleet snapshot query: concurrent deletion and insertion exist in current view',fleetLater.documents?.some(d=>d.name===fleetNames[2])===true && !fleetLater.documents?.some(d=>d.name===fleetNames[1]));
   } catch {
     // Only fixed fixture stages, status and page count; no response body or document data.
     t2('fleet snapshot query: pinned pagination integration failed',false,{stage,httpStatus,pages});
   } finally {
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(), batch=db.batch();
-      for(const id of ids)batch.delete(db.doc('fleetaccounts/'+id));
+      for(const id of ids){batch.delete(db.doc('fleetaccounts/'+id));batch.delete(db.doc('fleets/'+id));}
       await batch.commit();
     });
   }
