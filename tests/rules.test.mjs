@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
+import { projectionSelfTest } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -12,6 +13,10 @@ async function t(name, p, ok) { try { await (ok ? assertSucceeds(p) : assertFail
 // Offline typed snapshot fixture checks; no production access.
 try { t2('fleet snapshot: all 15 offline fixture assertions pass', (await snapshotSelfTest()) === 15); }
 catch { t2('fleet snapshot: offline fixture checks failed', false); }
+
+// Pure order projection contract (no production access; not yet wired to live writers).
+try { t2('fleet order projection: 24 offline fixture assertions pass', projectionSelfTest() === 24); }
+catch { t2('fleet order projection: fixture assertions failed', false); }
 
 // Restoration integration fixture. All requests are hard-coded to the same local
 // emulator project as initializeTestEnvironment above. No production adapter,
