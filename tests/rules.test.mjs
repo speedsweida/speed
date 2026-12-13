@@ -3,7 +3,7 @@ import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebas
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
@@ -278,40 +278,36 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     const readTime=rows[0]?.readTime;
     if(!readTime || rows[0]?.found?.name!==names[0])throw new Error('missing pin');
     let inserted=false;
-    const readPage=async({root:requestedRoot,collection,pageToken,readTime:pin})=>{
-      if(requestedRoot!==root || !['fleetaccounts','fleets'].includes(collection) || pin!==readTime)
-        throw new Error('unexpected fixture scope');
-      // Use the POST RunQuery consistency selector rather than a GET timestamp
-      // parameter (the previous ListDocuments request returned HTTP 400).
-      // The cursor is an exclusive document-name bound, not an offset. Every
-      // page must use exactly the same server pin; never retry without it.
-      const structuredQuery={
-        from:[{collectionId:collection}],
-        orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],
-        limit:1
-      };
-      if(pageToken)structuredQuery.startAt={values:[{referenceValue:pageToken}],before:false};
-      stage=pageToken?'read subsequent pinned query':'read first pinned query';
-      const rows=await rest(':runQuery',{structuredQuery,readTime:pin});
-      if(!Array.isArray(rows) || !rows.length || rows.some(row=>!row || row.error || !row.readTime))
-        throw new Error('invalid pinned query response');
-      const documents=rows.filter(row=>row.document).map(row=>row.document);
-      if(documents.length>1 || documents.some(doc=>typeof doc.name!=='string' || (pageToken && doc.name<=pageToken)))
-        throw new Error('invalid query cursor response');
-      const page={documents,...(documents.length?{nextPageToken:documents[0].name}:{})};
-      pages++;
-      if(!inserted){
-        stage='change concurrent fixtures';inserted=true;
-        await write([names[2],fleetNames[2]]);
-        await rest(':commit',{writes:[
-          {update:{name:names[1],fields:{share:{integerValue:'17'}}},updateMask:{fieldPaths:['share']}},
-          {delete:fleetNames[1]}
-        ]});
+    // Exercise the same reusable reader intended for the eventual administrative
+    // adapter, rather than duplicating its query and cursor implementation here.
+    // The injected transport is loopback-only, with fake fixture data.
+    const scope=['fleetaccounts','fleets'];
+    const requests=[];
+    const readPage=makePinnedQueryReader({root,scope,readTime,pageSize:1,
+      runQuery:async body=>{
+        if(body.readTime!==readTime)throw new Error('lost fixture pin');
+        stage=body.structuredQuery.startAt?'read subsequent pinned query':'read first pinned query';
+        const rows=await rest(':runQuery',body);
+        requests.push(body);
+        pages++;
+        if(!inserted){
+          stage='change concurrent fixtures';inserted=true;
+          await write([names[2],fleetNames[2]]);
+          await rest(':commit',{writes:[
+            {update:{name:names[1],fields:{share:{integerValue:'17'}}},updateMask:{fieldPaths:['share']}},
+            {delete:fleetNames[1]}
+          ]});
+        }
+        stage='validate returned page';
+        return rows;
       }
-      stage='validate returned page';
-      return page;
-    };
+    });
     const pinned=await captureSnapshot({root,scope:['fleetaccounts','fleets'],readTime,readPage});
+    t2('fleet snapshot query: reusable reader pins every request across both collections',
+      requests.length===pages && requests.every(r=>r.readTime===readTime && r.structuredQuery.limit===1 &&
+        r.structuredQuery.orderBy[0].field.fieldPath==='__name__' &&
+        (!r.structuredQuery.startAt || r.structuredQuery.startAt.before===false)) &&
+      scope.every(c=>requests.some(r=>r.structuredQuery.from[0].collectionId===c)));
     const actual=pinned.collections.fleetaccounts.map(d=>d.name);
     const fleetActual=pinned.collections.fleets.map(d=>d.name);
     t2('fleet snapshot query: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
