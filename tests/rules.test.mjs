@@ -3,7 +3,7 @@ import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebas
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { selfTest as snapshotSelfTest, captureSnapshot, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
@@ -327,6 +327,80 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(), batch=db.batch();
       for(const id of ids){batch.delete(db.doc('fleetaccounts/'+id));batch.delete(db.doc('fleets/'+id));}
+      await batch.commit();
+    });
+  }
+}
+// Recursive hierarchy REST integration, local emulator only. A deleted
+// parent must not hide an existing subcollection. Keep the fixture in its own
+// top-level collection and compare the pinned inventory with the current view.
+{
+  const root='projects/speed-test/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/';
+  const collection='fleet-hierarchy-fixture';
+  const parent=root+'/'+collection+'/present';
+  const missing=root+'/'+collection+'/missing';
+  const child=missing+'/history/old';
+  const later=missing+'/history/new';
+  const deep=child+'/details/leaf';
+  const names=[parent,child,deep,later];
+  let stage='seed',status=0,requests=0;
+  const rest=async(path,body)=>{
+    status=0;
+    const r=await fetch(base+path,{method:body===undefined?'GET':'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+      redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
+    status=r.status;
+    if(!r.ok)throw Error('emulator hierarchy HTTP '+status);
+    return r.json();
+  };
+  const write=writes=>rest(root+':commit',{writes});
+  const create=name=>({update:{name,fields:{fixture:{integerValue:'42'}}},currentDocument:{exists:false}});
+  const pin=async()=>{
+    const r=await rest(root+':batchGet',{documents:[parent]});
+    if(!r[0]?.readTime||r[0]?.found?.name!==parent)throw Error('missing fixture pin');
+    return r[0].readTime;
+  };
+  try{
+    await write([create(parent),create(child),create(deep)]);
+    stage='pin';const readTime=await pin();
+    let changed=false,allPinned=true;
+    const inventory=async(readTime,mutate)=>inventoryHierarchy({root,scope:[collection],readTime,
+      listCollectionIds:async q=>{
+        stage='listCollectionIds';requests++;allPinned=allPinned&&q.readTime===readTime;
+        return rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
+      },
+      listDocuments:async q=>{
+        stage='listDocuments';requests++;allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
+        const params=new URLSearchParams({readTime:q.readTime,showMissing:'true',pageSize:'1'});
+        if(q.pageToken)params.set('pageToken',q.pageToken);
+        const result=await rest(q.parent+'/'+q.collectionId+'?'+params);
+        if(mutate&&!changed){
+          stage='concurrent fixture mutation';changed=true;
+          await write([create(later),{delete:child}]);
+        }
+        return result;
+      }
+    });
+    const before=await inventory(readTime,true);
+    t2('fleet hierarchy: pinned recursive inventory retains all original documents',
+      isDeepStrictEqual(before.documents,[parent,child,deep].sort())&&allPinned&&changed);
+    t2('fleet hierarchy: missing parent is reported and descendants are enumerated',
+      isDeepStrictEqual(before.missingParents,[missing])&&
+      before.collections.includes(missing+'/history')&&before.collections.includes(child+'/details'));
+    t2('fleet hierarchy: concurrent insert excluded, no document field values returned',
+      !before.documents.includes(later)&&!JSON.stringify(before).includes('integerValue'));
+    stage='current pin';const current=await inventory(await pin(),false);
+    t2('fleet hierarchy: current view confirms concurrent changes and newly missing parent',
+      isDeepStrictEqual(current.documents,[parent,later,deep].sort())&&
+      isDeepStrictEqual(current.missingParents,[missing,child].sort()));
+    t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
+  }catch{
+    t2('fleet hierarchy: recursive REST integration failed',false,{stage,status,requests});
+  }finally{
+    await env.withSecurityRulesDisabled(async ctx=>{
+      const db=ctx.firestore(),batch=db.batch();
+      for(const name of names)batch.delete(db.doc(name.slice(root.length+1)));
       await batch.commit();
     });
   }
