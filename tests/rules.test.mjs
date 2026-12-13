@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
-import { projectionSelfTest } from '../scripts/fleet_order_projection.mjs';
+import { projectionSelfTest, planFleetOrderProjection, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -17,6 +17,60 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
 // Pure order projection contract (no production access; not yet wired to live writers).
 try { t2('fleet order projection: 24 offline fixture assertions pass', projectionSelfTest() === 24); }
 catch { t2('fleet order projection: fixture assertions failed', false); }
+
+
+// Projection transaction integration: emulator-only fixtures, no application writer.
+// The destination collection intentionally has no client access rule yet. The
+// verified attribution is supplied separately and never inferred from pros.
+{
+  const id='fleet-projection-tx-fixture', places=new Set(['soueida-centre','shahba']);
+  const source={fleet:'fixture-original',pid:'fixture-driver',status:1,service:'taxi',
+    from:'soueida-centre',to:'shahba',createdAt:10,km:2.5,total:90,fee:12};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore(), src=db.doc('orders/'+id), dst=db.doc('fleetorderops/'+id);
+    const reconcile=(expectedFleet, interrupt=false)=>db.runTransaction(async tx=>{
+      const s=await tx.get(src), d=await tx.get(dst);
+      const data=s.exists?s.data():null;
+      if ((data?.fleet || null)!==expectedFleet) throw new Error('unverified historical attribution');
+      const plan=planFleetOrderProjection(id,data,d.exists?d.data():null,places);
+      if(plan.action==='create'||plan.action==='replace') tx.set(dst,plan.data);
+      if(interrupt) throw new Error('simulated interruption before commit');
+      return plan.action;
+    });
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    try{
+      await src.set(source);
+      t2('fleet projection transaction: interruption leaves no destination and source intact',
+        await rejects(()=>reconcile(source.fleet,true)) && !(await dst.get()).exists && isDeepStrictEqual((await src.get()).data(),source));
+      t2('fleet projection transaction: unverified attribution cannot create projection',
+        await rejects(()=>reconcile('fixture-other')) && !(await dst.get()).exists);
+      const outcomes=await Promise.all([reconcile(source.fleet),reconcile(source.fleet)]);
+      const active=(await dst.get()).data();
+      t2('fleet projection transaction: concurrent retries create one exact projection',
+        outcomes.includes('create')&&outcomes.includes('noop')&&verifyFleetOrderProjection(id,source,active,places));
+      t2('fleet projection transaction: source and financial values untouched',
+        isDeepStrictEqual((await src.get()).data(),source)&&!Object.hasOwn(active,'total')&&!Object.hasOwn(active,'fee'));
+      const finished={...source,status:3,doneAt:20};
+      await src.set(finished);
+      t2('fleet projection transaction: completion replaces rather than merges route fields',
+        await reconcile(source.fleet)==='replace'&&verifyFleetOrderProjection(id,finished,(await dst.get()).data(),places));
+      t2('fleet projection transaction: repeat is idempotent',await reconcile(source.fleet)==='noop');
+      const stable=(await dst.get()).data();
+      await src.update({fleet:'fixture-other'});
+      t2('fleet projection transaction: historical mismatch rejected even with new attribution',
+        await rejects(()=>reconcile('fixture-other'))&&isDeepStrictEqual((await dst.get()).data(),stable));
+      await src.delete();
+      t2('fleet projection transaction: orphan rejected without deleting projection',
+        await rejects(()=>reconcile(null))&&isDeepStrictEqual((await dst.get()).data(),stable));
+      // Candidate collection is private by default until explicit rules and
+      // migration have been designed; this is not a test of final Fleet access.
+      const client=env.authenticatedContext('fixture-unrelated').firestore();
+      await t('fleet projection transaction: no client read of prototype collection',client.doc('fleetorderops/'+id).get(),false);
+      await t('fleet projection transaction: no client write of prototype collection',client.doc('fleetorderops/'+id).set(stable),false);
+    }catch{t2('fleet projection transaction: emulator integration failed',false);}
+    finally{await dst.delete();await src.delete();}
+  });
+}
 
 // Restoration integration fixture. All requests are hard-coded to the same local
 // emulator project as initializeTestEnvironment above. No production adapter,
