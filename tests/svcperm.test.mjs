@@ -1,0 +1,24 @@
+// Taxi / Repas : calcul des 3 niveaux d'autorisation (js/svcperm.js) et notification de proposition (workers/push)
+import { svcState, canWork, pubOk, modeOf, MODES } from '../js/svcperm.js';
+import { wsAllowed } from '../workers/push/push.js';
+let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x)); };
+const S = (p, fp, fd) => svcState(p, fp, fd);
+t('taxi only', S({ skills: ['taxi', 'food'], pref: ['taxi'] }).on.join() === 'taxi');
+t('meals only', S({ skills: ['taxi', 'food'], pref: ['food'] }).on.join() === 'food');
+t('both', S({ skills: ['taxi', 'food'], pref: ['taxi', 'food'] }).on.join() === 'taxi,food');
+t('both off', S({ skills: ['taxi', 'food'], pref: [] }).on.length === 0);
+t('old account (no preference): as before', S({ skills: ['taxi', 'food'] }).on.join() === 'taxi,food');
+t('preference never grants a service without qualification', S({ skills: ['taxi'], pref: ['taxi', 'food'] }).food.why === 'skill');
+t('Speed limits the fleet', S({ skills: ['taxi', 'food'], fleet: 'F' }, { svc: ['taxi'] }).food.why === 'admin');
+t('fleet limits the driver', S({ skills: ['taxi', 'food'], fleet: 'F' }, { svc: ['taxi', 'food'] }, { fleet: 'F', svc: ['food'] }).taxi.why === 'fleet');
+t('fleet choice of another fleet is ignored', S({ skills: ['taxi', 'food'], fleet: 'G' }, null, { fleet: 'F', svc: ['food'] }).on.join() === 'taxi,food');
+t('fleet cannot give what Speed did not', S({ skills: ['taxi', 'food'], fleet: 'F' }, { svc: ['taxi'] }, { fleet: 'F', svc: ['taxi', 'food'] }).food.ok === false);
+t('other services unchanged', canWork(S({ skills: ['taxi'], pref: [] }), 'parcel') === true);
+t('published list: old version → no filter', pubOk(undefined, 'food') && !pubOk(['taxi'], 'food') && pubOk(['taxi'], 'taxi'));
+t('3 choices', modeOf(MODES.taxi) === 'taxi' && modeOf(MODES.food) === 'food' && modeOf(MODES.both) === 'both');
+const db = D => ({ get: async p => D[p] || null });
+t('offer notification: allowed driver', await wsAllowed(db({ 'pros/a': { skills: ['taxi', 'food'], pref: ['taxi'] } }), 'a', 'taxi'));
+t('offer notification: not sent for a disabled service', !(await wsAllowed(db({ 'pros/a': { skills: ['taxi', 'food'], pref: ['taxi'] } }), 'a', 'food')));
+t('offer notification: not sent when Speed did not allow the fleet', !(await wsAllowed(db({ 'pros/a': { skills: ['taxi', 'food'], fleet: 'F' }, 'fleetperm/F': { svc: ['taxi'] } }), 'a', 'food')));
+t('offer notification: other services unchanged', await wsAllowed(db({}), 'a', 'parcel'));
+console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

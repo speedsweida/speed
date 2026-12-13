@@ -70,7 +70,9 @@ export function decide({ orders, drivers, pt, cfg = {}, now = Date.now(), M = nu
     const cands = [];
     for (const d of drivers) {
       if (!d.online || d.lat == null || tried.has(d.id) || now - (d.at || 0) > 10 * 60e3) continue;
-      if (o.nveh != null && o.nveh > 0 && (d.veh || 0) !== o.nveh) continue;               // véhicule demandé (camionnette…)
+      if (o.nveh != null && o.nveh > 0 && (d.veh || 0) !== o.nveh) continue;
+      // Taxi / Repas : services choisis et autorisés publiés par Speed Driver (pos.svc) ; ancienne version (null) : comme avant, les règles vérifient à l'acceptation
+      if (Array.isArray(d.svc) && (o.service === 'taxi' || o.service === 'food') && !d.svc.includes(o.service)) continue;               // véhicule demandé (camionnette…)
       const act = [...(d.active || []), ...(taken[d.id] || [])].map(id => byId[id]).filter(Boolean), cap = Math.min(c.maxBatch, d.cap || c.maxBatch);
       if (act.length >= cap) continue;
       const here = { lat: d.lat, lon: d.lon }, reach = travel(c, here, A, M);

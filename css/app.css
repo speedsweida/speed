@@ -1500,3 +1500,27 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .chome .gduo .gban b{font-size:19px}.chome .gduo .gban small{font-size:12px;line-height:1.4}
 .chome .gduo .gban em{margin-top:4px;font-size:12.5px;padding:6px 14px}
 .chome .gduo .gban .gbt{gap:3px}
+/* ===== Speed Driver : préférences Taxi / Repas (bouton près de « GO », comme Uber Driver) ===== */
+#v-pro #ppref{position:absolute;top:auto;right:16px;left:auto;bottom:calc(var(--sheeth,140px) + 32px);width:60px;height:60px;border-radius:50%;display:grid;place-items:center;padding:0;z-index:521;background:var(--card,#141e3d);color:var(--ink,#fff);border:1px solid var(--line,#24305a);box-shadow:0 8px 22px rgba(0,0,0,.35)}
+#v-pro #ppref[hidden]{display:none}
+#v-pro #ppref svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round}
+#v-pro #ppref .wsb{position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);padding:1px 6px;border-radius:99px;background:#16a34a;color:#fff;font-size:11px;line-height:16px;white-space:nowrap;border:2px solid var(--bg,#0a1128)}
+#v-pro #ppref.off .wsb{background:#dc2626}
+.hasoffer #ppref{visibility:hidden}
+.wsheet{position:fixed;inset:0;z-index:2000;background:rgba(5,10,25,.55);display:flex;align-items:flex-end;justify-content:center}
+.wsheet[hidden]{display:none}
+.wsbox{width:min(560px,100%);background:var(--card,#141e3d);color:var(--ink,#f4f6fb);border-radius:24px 24px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+.wsh{display:flex;align-items:center;justify-content:space-between}.wsh b{font-size:19px}
+.wsx{width:44px;height:44px;border-radius:50%;padding:0;font-size:18px;min-height:0}
+.wsrow{display:flex;align-items:center;gap:12px;width:100%;min-height:72px;padding:10px 14px;border-radius:18px;border:1px solid var(--line,#24305a);background:var(--bg,#0a1128);color:inherit;text-align:start}
+.wsrow .wsi{font-size:30px;line-height:1}.wsrow .wst{flex:1;display:flex;flex-direction:column;min-width:0}.wsrow .wst b{font-size:16px}.wsrow .wst small{font-size:12.5px;color:var(--mut,#9aa6c4);line-height:1.4}
+.wssw{flex:none;width:52px;height:30px;border-radius:99px;background:#5b6477;position:relative;transition:background .2s}
+.wssw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:inset-inline-start .2s}
+.wsrow.on .wssw{background:#16a34a}.wsrow.on .wssw::after{inset-inline-start:25px}
+.wsrow.lock{opacity:.75}.wsrow.lock .wssw{background:#3a4566}
+/* Speed Fleet : filtre Taxi / Repas / Tous et services par chauffeur */
+.fsvcbar{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+.fsvcbar button{min-height:40px;padding:0 16px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:14px}
+.fsvcbar button.on{background:var(--acc,#16a34a);border-color:var(--acc,#16a34a);color:#fff}
+.fsvcl{display:flex;flex-direction:column;gap:4px;margin-top:8px}.fsvcn{margin:4px 0 0}
+.fsvca{margin:0 0 12px}

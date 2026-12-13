@@ -56,4 +56,23 @@ t('route: both pick-ups first when restaurants are close', pos('p', 'a') < 2 && 
 t('ready time of a waiting order is respected', readyAt(food('z'), now) === now + 20 * min);
 t('restaurant usually 5 min late: learned delay added', readyAt(food('z', { pLate: 5 }), now) === now + 25 * min);
 
+// Taxi / Repas : services publiés par le chauffeur (pos.svc)
+{ const taxi = (id, x) => ({ id, no: id, service: 'taxi', status: 0, from: 'r1', to: 'c1', tried: [], ...x }), rdy = { rstatus: 'ready' };
+  let X = decide({ orders: [food('wf', rdy)], drivers: [drv('tx', 0.5, { svc: ['taxi'] }), drv('fd', 1.5, { svc: ['food'] })], pt, now });
+  t('meal goes to the meal driver, never to the taxi-only driver (even closer)', X[0].best && X[0].best.pid === 'fd', X);
+  X = decide({ orders: [taxi('wt')], drivers: [drv('fd', 0.5, { svc: ['food'] }), drv('tx', 1.5, { svc: ['taxi'] })], pt, now });
+  t('taxi goes to the taxi driver, never to the meal-only driver', X[0].best && X[0].best.pid === 'tx', X);
+  X = decide({ orders: [taxi('wt')], drivers: [drv('off', 0.5, { svc: [] })], pt, now });
+  t('both services off: no offer', !X[0].best, X);
+  X = decide({ orders: [taxi('wt'), food('wf', rdy)], drivers: [drv('bo', 0.5, { svc: ['taxi', 'food'] })], pt, now });
+  t('driver with both services can get either', X.some(d => d.best && d.best.pid === 'bo'), X);
+  X = decide({ orders: [food('wf', rdy)], drivers: [drv('old', 0.5)], pt, now });
+  t('old app (no list): unchanged behaviour', X[0].best && X[0].best.pid === 'old', X);
+  const ride = taxi('cur', { status: 1, pid: 'bo' });
+  X = decide({ orders: [ride, food('wf', rdy)], drivers: [drv('bo', 0.5, { svc: ['taxi', 'food'], active: ['cur'] })], pt, now });
+  t('never a meal while carrying a passenger', !X.find(d => d.oid === 'wf').best, X);
+  const m1 = food('m1', { status: 1, pid: 'bo', rid: 'R1' });
+  X = decide({ orders: [m1, food('wf', { ...rdy, rid: 'R1' })], drivers: [drv('bo', 0.5, { svc: ['taxi', 'food'], active: ['m1'] })], pt, now });
+  t('meal batching kept for a driver doing meals', X.find(d => d.oid === 'wf').best && X.find(d => d.oid === 'wf').best.kind === 'batch', X);
+}
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);
