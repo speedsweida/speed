@@ -447,7 +447,7 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     stage='initialise loopback grpc';const grpcList=makeGrpcList();
     await write([create(parent),create(child),create(deep)]);
     stage='pin';const readTime=await pin();
-    let changed=false,allPinned=true;
+    let changed=false,allPinned=true,confirmedTombstones=0,partialTombstones=0;
     const inventory=async(readTime,mutate)=>inventoryHierarchy({root,scope:[collection],readTime,
       listCollectionIds:async q=>{
         stage='listCollectionIds';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime;
@@ -467,6 +467,29 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
           missingMetadata:page.filter(d=>!('createTime' in d)&&!('updateTime' in d)&&!('fields' in d)).length,
           partialMetadata:page.filter(d=>('createTime' in d||'updateTime' in d||'fields' in d)&&!(d.createTime&&d.updateTime)).length
         });
+        // Some emulator ListDocuments(showMissing) tombstones include a
+        // partial timestamp. Never infer absence from incomplete metadata:
+        // independently confirm the exact document is missing at the SAME pin.
+        // This normalization is restricted to this loopback fixture transport.
+        const pinKey=value=>{
+          const m=typeof value==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+          return m?m[1]+'.'+(m[2]||'').padEnd(9,'0')+'Z':null;
+        };
+        for(let i=0;i<page.length;i++){
+          const d=page[i];
+          const partial=('createTime' in d||'updateTime' in d||'fields' in d)&&!(d.createTime&&d.updateTime);
+          if(!partial)continue;
+          partialTombstones++;
+          // Only the known fixture paths may be requested; fail closed on
+          // malformed, unexpected or contradictory responses.
+          if(!names.includes(d.name)&&d.name!==missing)throw Error('invalid fixture tombstone confirmation');
+          stage='confirm partial hierarchy metadata';requests++;
+          const checked=await rest(root+':batchGet',{documents:[d.name],readTime:q.readTime});
+          if(!Array.isArray(checked)||checked.length!==1||checked[0].missing!==d.name||
+            Object.hasOwn(checked[0],'found')||!pinKey(checked[0].readTime)||
+            pinKey(checked[0].readTime)!==pinKey(q.readTime))throw Error('invalid fixture tombstone confirmation');
+          page[i]={name:d.name};confirmedTombstones++;
+        }
         if(mutate&&!changed){
           stage='concurrent fixture mutation';changed=true;
           await write([create(later),{delete:child}]);
@@ -487,13 +510,14 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       isDeepStrictEqual(current.documents,[parent,later,deep].sort())&&
       isDeepStrictEqual(current.missingParents,[missing,child].sort()));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
+    t2('fleet hierarchy: partial tombstones independently confirmed or absent from transport',confirmedTombstones===partialTombstones&&current.missingParents.includes(child));
   }catch(error){
     // Record only known local invariant labels, never arbitrary exception text.
     const known=new Set(['invalid hierarchy inventory configuration','hierarchy inventory budget or pagination failure',
       'invalid hierarchy response','invalid or duplicate collection id','hierarchy depth exceeded',
       'invalid or duplicate hierarchy document','incomplete hierarchy document metadata',
       'missing parent without descendants','invalid hierarchy pin','invalid hierarchy pin seconds',
-      'invalid hierarchy metadata time','missing fixture pin']);
+      'invalid hierarchy metadata time','missing fixture pin','invalid fixture tombstone confirmation']);
     const invariant=known.has(error?.message)?error.message:'unclassified';
     t2('fleet hierarchy: recursive emulator integration failed',false,{stage,status,requests,diagnostic,invariant,trace});
   }finally{
