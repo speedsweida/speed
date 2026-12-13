@@ -45,6 +45,54 @@ function verifyFleetOrderProjection(id, source, actual, knownPlaces) {
   const keys = Object.keys(expected);
   return Object.keys(actual).length === keys.length && keys.every(k => Object.hasOwn(actual,k) && Object.is(actual[k],expected[k]));
 }
+
+// Pure reconciliation plan, NOT a database writer. The caller must read both
+// documents in the same transaction, verify the migration snapshot and retry
+// on concurrent writes. A missing source is represented explicitly by null.
+// Never delete an orphan or move a historical order to another fleet silently.
+const PROJECTION_KEYS = new Set(['id','fleet','pid','status','service','createdAt','doneAt','km','from','to']);
+function planFleetOrderProjection(id, source, current, knownPlaces) {
+  if (!validId(id) || !(knownPlaces instanceof Set) || source === undefined || current === undefined)
+    throw new Error('incomplete reconciliation inputs');
+  const next = source === null ? null : projectFleetOrder(id, source, knownPlaces);
+  if (current === null) return next === null ? {action:'noop'} : {action:'create', data:next};
+  if (!current || typeof current !== 'object' || Array.isArray(current) ||
+      current.id !== id || !validId(current.fleet) ||
+      Object.keys(current).some(k => !PROJECTION_KEYS.has(k)))
+    throw new Error('unexpected projection; manual reconciliation required');
+  if (next === null || next.fleet !== current.fleet)
+    throw new Error('orphan or historical fleet mismatch; manual reconciliation required');
+  if (verifyFleetOrderProjection(id, source, current, knownPlaces)) return {action:'noop'};
+  // Replace, never merge: obsolete route fields must not survive completion.
+  return {action:'replace', data:next};
+}
+function reconciliationSelfTest() {
+  const places = new Set(['soueida-centre','shahba']);
+  const source = {fleet:'old-fleet',pid:'driver',status:1,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',total:90,fee:12};
+  let checks=0;
+  const assert = ok => {if(!ok) throw new Error('fleet reconciliation fixture failed'); checks++};
+  const rejects = fn => {let failed=false;try{fn()}catch{failed=true}assert(failed)};
+  const plan = (s,c) => planFleetOrderProjection('o1',s,c,places);
+  const a=plan(source,null);
+  assert(a.action==='create' && !Object.hasOwn(a.data,'total') && !Object.hasOwn(a.data,'fee'));
+  assert(plan(source,a.data).action==='noop');
+  const done={...source,status:3,doneAt:20};
+  const b=plan(done,a.data);
+  assert(b.action==='replace' && b.data.doneAt===20 && !Object.hasOwn(b.data,'from') && !Object.hasOwn(b.data,'to'));
+  assert(plan(done,b.data).action==='noop');
+  assert(a.data.status===1 && source.total===90);
+  assert(plan(null,null).action==='noop');
+  assert(plan({...source,fleet:''},null).action==='noop');
+  rejects(()=>plan(null,a.data));
+  rejects(()=>plan({...source,fleet:''},a.data));
+  rejects(()=>plan({...source,fleet:'new-fleet'},a.data));
+  rejects(()=>plan(source,{...a.data,total:90}));
+  rejects(()=>plan(source,{...a.data,id:'other'}));
+  rejects(()=>plan(source,undefined));
+  rejects(()=>plan(undefined,null));
+  return checks;
+}
+
 function projectionSelfTest() {
   const places = new Set(['soueida-centre','shahba']);
   const source = {id:'wrong-id', fleet:'old-fleet', pid:'driver', status:1, service:'food', createdAt:10, km:2.5,
@@ -81,6 +129,7 @@ function projectionSelfTest() {
   rejects(()=>projectFleetOrder('o1',{...source,status:9},places));
   rejects(()=>projectFleetOrder('o1',{...source,fleet:'x/y'},places));
   assert(projectFleetOrder('o1',{...source,km:0,createdAt:0},places).km===0);
+  if (reconciliationSelfTest() !== 14) throw new Error('fleet reconciliation count mismatch');
   return checks;
 }
-export {projectFleetOrder, verifyFleetOrderProjection, projectionSelfTest};
+export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconciliationSelfTest, projectionSelfTest};
