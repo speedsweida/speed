@@ -66,6 +66,28 @@ function planFleetOrderProjection(id, source, current, knownPlaces) {
   // Replace, never merge: obsolete route fields must not survive completion.
   return {action:'replace', data:next};
 }
+// Candidate transaction adapter. Caller must supply a privileged transaction
+// and an independently verified historical fleet (not the current driver fleet).
+// No credentials, network initialization, production caller or migration runner.
+// Only the projection may be written; the source is always read-only.
+// Firestore retries the entire transaction when either read document changes.
+async function reconcileFleetOrderInTransaction(tx, {sourceRef, projectionRef, id, expectedFleet, knownPlaces}) {
+  if (!validId(id) || (expectedFleet !== null && !validId(expectedFleet)) ||
+      !(knownPlaces instanceof Set) || sourceRef?.path !== 'orders/'+id ||
+      projectionRef?.path !== 'fleetorderops/'+id || sourceRef.firestore !== projectionRef.firestore ||
+      !tx || typeof tx.get !== 'function' || typeof tx.set !== 'function')
+    throw new Error('invalid reconciliation transaction scope');
+  const source = await tx.get(sourceRef);
+  const projection = await tx.get(projectionRef);
+  const data = source.exists ? source.data() : null;
+  const rawFleet = data?.fleet;
+  const actualFleet = rawFleet === undefined || rawFleet === null || rawFleet === '' ? null : rawFleet;
+  if (actualFleet !== expectedFleet) throw new Error('unverified historical attribution');
+  const plan = planFleetOrderProjection(id, data, projection.exists ? projection.data() : null, knownPlaces);
+  if (plan.action === 'create' || plan.action === 'replace') tx.set(projectionRef, plan.data);
+  return plan.action;
+}
+
 function reconciliationSelfTest() {
   const places = new Set(['soueida-centre','shahba']);
   const source = {fleet:'old-fleet',pid:'driver',status:1,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',total:90,fee:12};
@@ -132,4 +154,4 @@ function projectionSelfTest() {
   if (reconciliationSelfTest() !== 14) throw new Error('fleet reconciliation count mismatch');
   return checks;
 }
-export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconciliationSelfTest, projectionSelfTest};
+export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest};
