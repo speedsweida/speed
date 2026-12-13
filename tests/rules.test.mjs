@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { selfTest as snapshotSelfTest, captureSnapshot, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
-import { projectionSelfTest, planFleetOrderProjection, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
+import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -29,17 +29,18 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
   await env.withSecurityRulesDisabled(async c=>{
     const db=c.firestore(), src=db.doc('orders/'+id), dst=db.doc('fleetorderops/'+id);
     const reconcile=(expectedFleet, interrupt=false)=>db.runTransaction(async tx=>{
-      const s=await tx.get(src), d=await tx.get(dst);
-      const data=s.exists?s.data():null;
-      if ((data?.fleet || null)!==expectedFleet) throw new Error('unverified historical attribution');
-      const plan=planFleetOrderProjection(id,data,d.exists?d.data():null,places);
-      if(plan.action==='create'||plan.action==='replace') tx.set(dst,plan.data);
+      const action=await reconcileFleetOrderInTransaction(tx,{sourceRef:src,projectionRef:dst,id,expectedFleet,knownPlaces:places});
       if(interrupt) throw new Error('simulated interruption before commit');
-      return plan.action;
+      return action;
     });
     const rejects=async fn=>{try{await fn();return false}catch{return true}};
     try{
       await src.set(source);
+      const scoped=(overrides)=>db.runTransaction(tx=>reconcileFleetOrderInTransaction(tx,{sourceRef:src,projectionRef:dst,id,expectedFleet:source.fleet,knownPlaces:places,...overrides}));
+      t2('fleet projection adapter: refuses source as destination',await rejects(()=>scoped({projectionRef:src})));
+      t2('fleet projection adapter: refuses different document id',await rejects(()=>scoped({projectionRef:db.doc('fleetorderops/other-fixture')})));
+      t2('fleet projection adapter: refuses omitted attribution',await rejects(()=>scoped({expectedFleet:undefined})));
+      t2('fleet projection adapter: scope failures leave source unchanged and no destination',isDeepStrictEqual((await src.get()).data(),source)&&!(await dst.get()).exists&&!(await db.doc('fleetorderops/other-fixture').get()).exists);
       t2('fleet projection transaction: interruption leaves no destination and source intact',
         await rejects(()=>reconcile(source.fleet,true)) && !(await dst.get()).exists && isDeepStrictEqual((await src.get()).data(),source));
       t2('fleet projection transaction: unverified attribution cannot create projection',
