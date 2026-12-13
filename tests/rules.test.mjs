@@ -451,12 +451,22 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     const inventory=async(readTime,mutate)=>inventoryHierarchy({root,scope:[collection],readTime,
       listCollectionIds:async q=>{
         stage='listCollectionIds';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime;
-        return rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
+        const result=await rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
+        Object.assign(trace[trace.length-1],{count:result.collectionIds?.length??0,next:!!result.nextPageToken,
+          repeatedToken:!!q.pageToken&&result.nextPageToken===q.pageToken});
+        return result;
       },
       listDocuments:async q=>{
         stage='listDocuments grpc';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
         status=0;
         const result=await grpcList(q);
+        const page=result.documents||[];
+        Object.assign(trace[trace.length-1],{
+          count:page.length,next:!!result.nextPageToken,
+          repeatedToken:!!q.pageToken&&result.nextPageToken===q.pageToken,
+          missingMetadata:page.filter(d=>!('createTime' in d)&&!('updateTime' in d)&&!('fields' in d)).length,
+          partialMetadata:page.filter(d=>('createTime' in d||'updateTime' in d||'fields' in d)&&!(d.createTime&&d.updateTime)).length
+        });
         if(mutate&&!changed){
           stage='concurrent fixture mutation';changed=true;
           await write([create(later),{delete:child}]);
@@ -477,8 +487,15 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       isDeepStrictEqual(current.documents,[parent,later,deep].sort())&&
       isDeepStrictEqual(current.missingParents,[missing,child].sort()));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
-  }catch{
-    t2('fleet hierarchy: recursive emulator integration failed',false,{stage,status,requests,diagnostic,trace});
+  }catch(error){
+    // Record only known local invariant labels, never arbitrary exception text.
+    const known=new Set(['invalid hierarchy inventory configuration','hierarchy inventory budget or pagination failure',
+      'invalid hierarchy response','invalid or duplicate collection id','hierarchy depth exceeded',
+      'invalid or duplicate hierarchy document','incomplete hierarchy document metadata',
+      'missing parent without descendants','invalid hierarchy pin','invalid hierarchy pin seconds',
+      'invalid hierarchy metadata time','missing fixture pin']);
+    const invariant=known.has(error?.message)?error.message:'unclassified';
+    t2('fleet hierarchy: recursive emulator integration failed',false,{stage,status,requests,diagnostic,invariant,trace});
   }finally{
     grpcClient?.close();
     await env.withSecurityRulesDisabled(async ctx=>{
