@@ -3,6 +3,7 @@ import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebas
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { createRequire } from 'node:module';
 import { selfTest as snapshotSelfTest, captureSnapshot, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
@@ -344,7 +345,7 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
   const later=missing+'/history/new';
   const deep=child+'/details/leaf';
   const names=[parent,child,deep,later];
-  let stage='seed',status=0,requests=0,diagnostic='none',trace=[];
+  let stage='seed',status=0,requests=0,diagnostic='none',trace=[],grpcClient;
   // Only fixed classifications, never REST error text, document paths or page tokens.
   const classify=message=>{
     const m=String(message||'');
@@ -381,7 +382,69 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     if(!r[0]?.readTime||r[0]?.found?.name!==parent)throw Error('missing fixture pin');
     return r[0].readTime;
   };
+  // The emulator's REST GET timestamp transcoding rejected the same pin
+  // accepted by batchGet/runQuery. Use a typed gRPC Timestamp for ListDocuments
+  // only; never retry the inventory at the current time or omit showMissing.
+  // Wire field numbers follow google/firestore/v1/firestore.proto and document.proto.
+  // This metadata-only test transport uses dependencies already used by the
+  // installed Firebase Node SDK; no production endpoint or credentials.
+  const makeGrpcList=()=>{
+    const require=createRequire(import.meta.url);
+    const sdkRequire=createRequire(require.resolve('@firebase/firestore'));
+    const grpc=sdkRequire('@grpc/grpc-js');
+    const loaderRequire=createRequire(sdkRequire.resolve('@grpc/proto-loader'));
+    const protobuf=loaderRequire('protobufjs');
+    const schema=protobuf.parse(`
+      syntax = "proto3";
+      message Timestamp { int64 seconds = 1; int32 nanos = 2; }
+      message ListRequest {
+        string parent = 1; string collection_id = 2; int32 page_size = 3;
+        string page_token = 4; Timestamp read_time = 10; bool show_missing = 12;
+      }
+      message Document {
+        string name = 1; map<string, bytes> fields = 2;
+        Timestamp create_time = 3; Timestamp update_time = 4;
+      }
+      message ListResponse { repeated Document documents = 1; string next_page_token = 2; }
+    `).root;
+    const request=schema.lookupType('ListRequest'),response=schema.lookupType('ListResponse');
+    const timestamp=iso=>{
+      const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(iso);
+      if(!match)throw Error('invalid hierarchy pin');
+      const seconds=Date.parse(match[1]+'Z')/1000;
+      if(!Number.isSafeInteger(seconds)||seconds<=0)throw Error('invalid hierarchy pin seconds');
+      return {seconds:String(seconds),nanos:Number((match[2]||'').padEnd(9,'0'))};
+    };
+    const iso=t=>{
+      const seconds=Number(t.seconds||0),nanos=t.nanos||0;
+      if(!Number.isSafeInteger(seconds)||!Number.isInteger(nanos)||nanos<0||nanos>=1e9)throw Error('invalid hierarchy metadata time');
+      return new Date(seconds*1000).toISOString().replace('.000Z','.'+String(nanos).padStart(9,'0')+'Z');
+    };
+    grpcClient=new grpc.Client('127.0.0.1:8080',grpc.credentials.createInsecure());
+    const metadata=new grpc.Metadata();
+    metadata.set('authorization','Bearer owner');
+    return q=>new Promise((resolve,reject)=>{
+      const body={parent:q.parent,collectionId:q.collectionId,pageSize:1,
+        ...(q.pageToken?{pageToken:q.pageToken}:{}),readTime:timestamp(q.readTime),showMissing:q.showMissing};
+      grpcClient.makeUnaryRequest('/google.firestore.v1.Firestore/ListDocuments',
+        v=>Buffer.from(request.encode(request.fromObject(v)).finish()),
+        b=>response.toObject(response.decode(b),{longs:String}),body,metadata,
+        {deadline:Date.now()+10000},(error,result)=>{
+          if(error){status=error.code;diagnostic=classify(error.details);reject(Error('emulator hierarchy gRPC '+status));return;}
+          try{
+            const documents=(result.documents||[]).map(d=>({
+              name:d.name,
+              ...(d.createTime?{createTime:iso(d.createTime)}:{}),
+              ...(d.updateTime?{updateTime:iso(d.updateTime)}:{}),
+              ...(Object.keys(d.fields||{}).length?{fields:{}}:{})
+            }));
+            resolve({documents,...(result.nextPageToken?{nextPageToken:result.nextPageToken}:{})});
+          }catch(e){reject(e);}
+        });
+    });
+  };
   try{
+    stage='initialise loopback grpc';const grpcList=makeGrpcList();
     await write([create(parent),create(child),create(deep)]);
     stage='pin';const readTime=await pin();
     let changed=false,allPinned=true;
@@ -391,10 +454,9 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
         return rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
       },
       listDocuments:async q=>{
-        stage='listDocuments';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
-        const params=new URLSearchParams({readTime:q.readTime,showMissing:'true',pageSize:'1'});
-        if(q.pageToken)params.set('pageToken',q.pageToken);
-        const result=await rest(q.parent+'/'+q.collectionId+'?'+params);
+        stage='listDocuments grpc';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
+        status=0;
+        const result=await grpcList(q);
         if(mutate&&!changed){
           stage='concurrent fixture mutation';changed=true;
           await write([create(later),{delete:child}]);
@@ -416,8 +478,9 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       isDeepStrictEqual(current.missingParents,[missing,child].sort()));
     t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
   }catch{
-    t2('fleet hierarchy: recursive REST integration failed',false,{stage,status,requests,diagnostic,trace});
+    t2('fleet hierarchy: recursive emulator integration failed',false,{stage,status,requests,diagnostic,trace});
   }finally{
+    grpcClient?.close();
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(),batch=db.batch();
       for(const name of names)batch.delete(db.doc(name.slice(root.length+1)));
