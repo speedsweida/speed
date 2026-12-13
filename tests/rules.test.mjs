@@ -86,7 +86,8 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   const base = 'http://127.0.0.1:8080/v1/' + root;
   const ids = ['plan-new-fixture', 'plan-existing-fixture', 'plan-stale-fixture', 'plan-conflict-fixture'];
   const name = (collection, id) => root + '/' + collection + '/' + id;
-  const names = ids.flatMap(id => ['fleets','fleetaccounts'].map(col => name(col,id)));
+  const restoreIds = ['restore-batch-a-fixture', 'restore-batch-b-fixture'];
+  const names = [...ids,...restoreIds].flatMap(id => ['fleets','fleetaccounts'].map(col => name(col,id)));
   const rest = async (suffix, body) => {
     const response = await fetch(base + suffix, {method:'POST',
       headers:{Authorization:'Bearer owner','Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -136,6 +137,47 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     let refusal = false;
     try { planFleetWrites(occupied); } catch { refusal = true; }
     t2('fleet REST plan: conflicting destination cannot be silently retried', refusal);
+    // Multi-document restoration of an already separated fleet snapshot.
+    // The test intentionally introduces an occupied destination and proves the
+    // whole create-only batch fails, including writes preceding the collision.
+    const operational = {status:{stringValue:'approved'}, vehicles:{arrayValue:{values:[]}}};
+    await write(restoreIds.flatMap(id=>[
+      newDoc('fleets',id,operational),
+      newDoc('fleetaccounts',id,{share,exp})
+    ]));
+    const saved = await snap(restoreIds);
+    const restoreKey = randomBytes(32);
+    let restorePlain, restoreDecoded;
+    try {
+      restorePlain = Buffer.from(JSON.stringify(saved));
+      const encrypted = sealSnapshot(restorePlain,restoreKey,'speed-test/restore-batch-fixture');
+      restoreDecoded = openSnapshot(encrypted,restoreKey,'speed-test/restore-batch-fixture');
+      const recovered = JSON.parse(restoreDecoded.toString('utf8'));
+      const restoreWrites = recovered.scope.flatMap(col=>recovered.collections[col].map(d=>({
+        update:{name:d.name,fields:d.fields || {}}, currentDocument:{exists:false}
+      })));
+      const restoreNames = restoreIds.flatMap(id=>['fleets','fleetaccounts'].map(col=>name(col,id)));
+      await write(restoreNames.map(n=>({delete:n})));
+      await write([newDoc('fleetaccounts',restoreIds[1],{share:{integerValue:'19'}})]);
+      const occupiedRestore = await snap(restoreIds);
+      let restoreRejected = false;
+      try { await write(restoreWrites); } catch { restoreRejected = true; }
+      t2('fleet restore batch: occupied destination rejects all writes without overwrite',
+        restoreRejected && verifyRestoredContent(occupiedRestore,await snap(restoreIds)));
+      await write([{delete:name('fleetaccounts',restoreIds[1])}]);
+      await write(restoreWrites);
+      const restored = await snap(restoreIds);
+      t2('fleet restore batch: encrypted multi-collection snapshot restored exactly',
+        restoreWrites.length===4 && verifyRestoredContent(saved,restored));
+      t2('fleet restore batch: operational documents remain free of private fields',
+        restored.collections.fleets.every(d=>!['exp','share','shares','hmax','contracts'].some(k=>Object.hasOwn(d.fields || {},k))));
+      restoreRejected=false;
+      try { await write(restoreWrites); } catch { restoreRejected=true; }
+      t2('fleet restore batch: retry refuses overwrite and preserves restored values',
+        restoreRejected && verifyRestoredContent(restored,await snap(restoreIds)));
+    } finally {
+      restoreKey.fill(0); restorePlain?.fill(0); restoreDecoded?.fill(0);
+    }
   } catch {
     t2('fleet REST plan: emulator integration failed',false);
   } finally {
