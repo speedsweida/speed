@@ -11,6 +11,24 @@ import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
+// Candidate adapter for future restricted Fleet order streams. This does not
+// erase IndexedDB, replace Firestore authorization, or change any existing caller.
+// A consumer must clear its data on unavailable and independently verify its
+// identity, fleet and permission before subscribing and rendering.
+export function verifiedQueryListener(subscribe, cb, unavailable) {
+  let active = true;
+  const stop = subscribe(snap => {
+    if (!active) return;
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) { unavailable(); return; }
+    cb(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+  }, () => {
+    if (!active) return;
+    active = false;
+    unavailable();
+  });
+  return () => { active = false; stop(); };
+}
+
 export async function createStore() {
   if (FIREBASE.apiKey) {
     try { return await firebaseStore(); }
@@ -73,6 +91,12 @@ async function firebaseStore() {
       if (filters && filters.length) q = F.query(q, ...filters.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
       else q = F.query(q, F.limit(lim || 300));
       return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
+    },
+    // Never present a cached or optimistic query as verified. An empty server
+    // result is distinct from an unavailable query. No existing stream uses this yet.
+    watchVerifiedQuery(c, filters, cb, lim, unavailable) {
+      const q = F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
+      return verifiedQueryListener((next, error) => F.onSnapshot(q, { includeMetadataChanges: true }, next, error), cb, unavailable);
     },
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
@@ -181,6 +205,7 @@ function demoStore() {
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     // Simulation only: the demo store has no Firestore server or security rules.
     watchVerifiedDoc(c, id, cb, unavailable) { return this.watchDoc(c, id, cb); },
+    watchVerifiedQuery(c, filters, cb, lim, unavailable) { return this.watch(c, filters, cb, lim); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
