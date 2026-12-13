@@ -154,10 +154,13 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
   const base='http://127.0.0.1:8080/v1/'+root;
   const ids=['page-a-fixture','page-b-fixture','page-c-fixture'];
   const names=ids.map(id=>root+'/fleetaccounts/'+id);
+  let stage='initialization', httpStatus=0, pages=0;
   const rest=async(suffix,body)=>{
+    httpStatus=0;
     const res=await fetch(base+suffix,{method:body===undefined?'GET':'POST',
       headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
       redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
+    httpStatus=res.status;
     if(!res.ok)throw new Error('emulator list HTTP '+res.status);
     return res.json();
   };
@@ -165,29 +168,35 @@ catch { t2('fleet snapshot: offline fixture checks failed', false); }
     update:{name,fields:{share:{integerValue:'0'}}},currentDocument:{exists:false}
   }))});
   try {
+    stage='seed fixtures';
     await write(names.slice(0,2));
+    stage='read server pin';
     const rows=await rest(':batchGet',{documents:[names[0]]});
     const readTime=rows[0]?.readTime;
     if(!readTime || rows[0]?.found?.name!==names[0])throw new Error('missing pin');
-    let pages=0, inserted=false;
+    let inserted=false;
     const readPage=async({root:requestedRoot,collection,pageToken,readTime:pin})=>{
       if(requestedRoot!==root || collection!=='fleetaccounts' || pin!==readTime)
         throw new Error('unexpected fixture scope');
       const params=new URLSearchParams({pageSize:'1',orderBy:'__name__ asc',readTime:pin});
       if(pageToken)params.set('pageToken',pageToken);
+      stage=pageToken?'read subsequent pinned page':'read first pinned page';
       const page=await rest('/'+collection+'?'+params);
       pages++;
-      if(!inserted){inserted=true;await write([names[2]]);}
+      if(!inserted){stage='insert concurrent fixture';inserted=true;await write([names[2]]);}
+      stage='validate returned page';
       return page;
     };
     const pinned=await captureSnapshot({root,scope:['fleetaccounts'],readTime,readPage});
     const actual=pinned.collections.fleetaccounts.map(d=>d.name);
     t2('fleet snapshot list: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
     t2('fleet snapshot list: pinned read excludes concurrent insertion',!actual.includes(names[2]));
+    stage='read current view';
     const later=await rest('/fleetaccounts?pageSize=100');
     t2('fleet snapshot list: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
   } catch {
-    t2('fleet snapshot list: pinned pagination integration failed',false);
+    // Only fixed fixture stages, status and page count; no response body or document data.
+    t2('fleet snapshot list: pinned pagination integration failed',false,{stage,httpStatus,pages});
   } finally {
     await env.withSecurityRulesDisabled(async ctx=>{
       const db=ctx.firestore(), batch=db.batch();
