@@ -34,7 +34,7 @@ export async function runDispatch(env, deps = {}) {
   for (const r of rids) { try { const d = await db.get('restos/' + r); if (d && d.data.pLate != null) late[r] = +d.data.pLate; } catch (e) {} }
   orders.forEach(o => { if (o.rid && late[o.rid] != null) o.pLate = late[o.rid]; });
   const pos = await query('pos', 'on', 'EQUAL', true, 300);
-  const drivers = pos.map(p => ({ id: p.id, lat: p.lat, lon: p.lon, hd: p.hd, at: p.at, veh: p.veh || 0, online: true, active: orders.filter(o => o.pid === p.id && (o.status === 1 || o.status === 2)).map(o => o.id) }));
+  const drivers = pos.map(p => ({ id: p.id, lat: p.lat, lon: p.lon, hd: p.hd, at: p.at, veh: p.veh || 0, svc: Array.isArray(p.svc) ? p.svc : null, online: true, active: orders.filter(o => o.pid === p.id && (o.status === 1 || o.status === 2)).map(o => o.id) }));
   const D = decide({ orders, drivers, pt: ptOf, cfg, now });
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, ''), day = new Date(now).toISOString().slice(0, 10);
   const writes = D.map(d => ({ update: { name: `${root}/dsim/${d.oid}`, fields: Object.fromEntries(Object.entries({ oid: d.oid, no: d.no, at: now, action: d.action, startAt: d.startAt, readyAt: d.readyAt, lead: d.lead, best: d.best, next: d.next, old: d.old, reasons: d.reasons, mode: 'sim' }).map(([k, v]) => [k, enc(v)])) },

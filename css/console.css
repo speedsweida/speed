@@ -547,3 +547,11 @@
   #v-admin.cx .anav button i{position:absolute;top:5px;inset-inline-start:calc(50% + 6px);margin:0;min-width:18px;height:18px;line-height:18px;font-size:10.5px;padding:0 5px}
   #v-admin.cx .amain{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
 }
+/* Speed Admin : dossier complet d'un compte */
+.ffile{margin:10px 0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.ffile h4{margin:0 0 8px;font-size:14px}
+.ffg{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 16px}
+.ffr{display:flex;flex-direction:column;min-width:0}.ffr span{font-size:12px;color:var(--mut)}.ffr b{font-size:14px;overflow-wrap:anywhere}.ffr a{color:var(--acc)}
+.ffile .gal{margin-top:10px}
+tr.ffrow td{background:var(--bg)}
+.fsvcadm{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:8px 0}.fsvcadm label{display:flex;flex-direction:column;gap:4px;min-width:220px}

@@ -1493,51 +1493,34 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .chome .gban{border-radius:22px!important}
 .chome .gchips{padding-top:6px;padding-bottom:6px}
 #ghead{margin-bottom:14px}#ghead[hidden]{display:none}
-/* ===== Speed Go V2 : Repas + Taxi (les autres services sont masqués, pas supprimés) ===== */
-#ghead .gtop{display:flex;align-items:center;gap:10px}
-.gav{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;font-size:18px;color:#04222b;background:linear-gradient(135deg,#00c2ff,#00f5d4)}
-.gto{display:flex;flex-direction:column;min-width:0}.gto small{font-size:12px;color:var(--mut);font-weight:700}
-.gto b{display:flex;align-items:center;gap:4px;font-size:16px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gto b svg{color:#00c2ff;flex:none}
-.chome{display:flex!important;flex-direction:column;gap:16px}
-.chome .gq{margin:2px 0 -4px;font-size:25px;line-height:1.3;font-weight:800}
-.chome .gsearch{display:flex;align-items:center;gap:10px;min-height:54px;padding:0 16px;border-radius:18px!important;border:1px solid var(--line);background:var(--card);color:var(--mut);font-size:15px;font-weight:600;text-align:start;box-shadow:0 4px 14px rgba(15,23,42,.06)}
-.chome .gsearch svg{color:var(--ink)}
-.gsvc{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.chome .gsv{display:flex;align-items:center;gap:10px;min-height:74px;padding:0 12px;border-radius:20px!important;border:0;text-align:start;color:#fff;background:#0f172a;box-shadow:0 8px 20px rgba(15,23,42,.18)}
-.chome .gsv.taxi{background:linear-gradient(135deg,#0091c7,#00c2ff)}
-.gsv .gil{width:46px;height:46px;border-radius:14px;overflow:hidden;flex:none;display:block}
-.gil svg,.gil img{width:100%;height:100%;display:block;object-fit:cover}
-.gst{display:flex;flex-direction:column;min-width:0}.gst b{font-size:17px;font-weight:800}.gst small{font-size:11.5px;opacity:.85;font-weight:600;line-height:1.35}
-.chome .gwhere{min-height:50px;border-radius:16px!important;font-size:15px;padding:0 14px;gap:10px;background:var(--card);color:var(--ink);border:1px solid var(--line);box-shadow:none}
-.chome .gwhere svg:first-child{color:#00c2ff}.chome .gwhere svg:last-child{margin-inline-start:auto;color:var(--mut)}
-[dir=rtl] .chome .gwhere svg:last-child,[dir=rtl] .glist .grc>svg{transform:none}[dir=ltr] .chome .gwhere svg:last-child,[dir=ltr] .glist .grc>svg{transform:scaleX(-1)}
-.chome .gcart{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 16px;border-radius:16px!important;border:0;background:#0f172a;color:#fff;font-size:15px}
-.chome .gcart svg{color:#00f5d4}
-.gcats{display:flex;gap:14px;overflow-x:auto;scrollbar-width:none;padding:2px 2px 4px;margin-inline:-2px}
-.gcats::-webkit-scrollbar{display:none}
-.chome .gcat{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;border:0;background:none;padding:0;min-height:0;color:var(--ink);font-size:12.5px;font-weight:700}
-.gcat .gil{width:64px;height:64px;border-radius:22px;overflow:hidden;display:block}
-.glist{display:flex;flex-direction:column;gap:10px}
-.chome .grc{display:flex;align-items:center;gap:12px;padding:10px;border-radius:18px!important;border:1px solid var(--line);background:var(--card);color:var(--ink);text-align:start}
-.grc .gil{width:72px;height:64px;border-radius:14px;overflow:hidden;flex:none;display:block}
-.grt{flex:1;min-width:0;display:flex;flex-direction:column}.grt b{font-size:16px;font-weight:800}.grt small{font-size:12.5px;color:var(--mut)}
-.grc>svg{color:var(--mut);flex:none}
-#ghead{margin-bottom:12px}
-/* portefeuille compact sur l'accueil : solde + 2 boutons sur une ligne ; le panneau s'ouvre en dessous */
-#cpick #cwal .wcard{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:18px;margin-bottom:14px}
-#cpick #cwal .wtop{flex:1;display:flex;align-items:center;gap:8px;margin:0;min-width:0}
-#cpick #cwal .wtop span{font-size:13px}#cpick #cwal .wtop b{font-size:17px}
-#cpick #cwal .wbtns{display:flex;gap:6px;margin:0}
-#cpick #cwal .wbtns button{min-height:38px;padding:0 10px;font-size:12.5px;border-radius:12px}
-#cpick #cwal .wcard>:not(.wtop):not(.wbtns){flex-basis:100%}
-/* barre d'onglets du client : flottante, sombre, avec icônes */
-#v-client>.tabs{bottom:12px;width:min(536px,calc(100% - 24px));border:0;border-radius:24px;background:rgba(15,23,42,.95);box-shadow:0 12px 30px rgba(15,23,42,.28);padding-bottom:0;overflow:hidden}
-#v-client>.tabs button{min-height:62px;color:#8e9bb8;font-weight:700;font-size:12px}
-#v-client>.tabs button[aria-selected=true]{color:#fff}
-#v-client>.tabs button b{width:auto;height:auto;background:none!important;display:grid;place-items:center}
-#v-client>.tabs button b svg{width:22px;height:22px}
-#v-client>.tabs button[aria-selected=true] b svg{color:#00c2ff}
-#v-client .body{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
-.chome .gsv.food{background:#fff;color:#0f172a;border:1px solid var(--line)}
-#cpick #cwal .wtop{flex:1 1 150px}#cpick #cwal .wtop b{white-space:nowrap}#cpick #cwal .wtop span{white-space:nowrap}
-#cpick #cwal .wbtns{flex:0 1 auto}
+/* accueil Go : Repas et Taxi côte à côte (même forme qu'avant) */
+.gduo{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.chome .gduo .gban{flex-direction:column;align-items:flex-start;justify-content:space-between;min-height:176px;padding:16px 14px;gap:6px}
+.chome .gduo .gban i{order:-1;font-size:52px;align-self:flex-end}
+.chome .gduo .gban b{font-size:19px}.chome .gduo .gban small{font-size:12px;line-height:1.4}
+.chome .gduo .gban em{margin-top:4px;font-size:12.5px;padding:6px 14px}
+.chome .gduo .gban .gbt{gap:3px}
+/* ===== Speed Driver : préférences Taxi / Repas (bouton près de « GO », comme Uber Driver) ===== */
+#v-pro #ppref{position:absolute;top:auto;right:16px;left:auto;bottom:calc(var(--sheeth,140px) + 32px);width:60px;height:60px;border-radius:50%;display:grid;place-items:center;padding:0;z-index:521;background:var(--card,#141e3d);color:var(--ink,#fff);border:1px solid var(--line,#24305a);box-shadow:0 8px 22px rgba(0,0,0,.35)}
+#v-pro #ppref[hidden]{display:none}
+#v-pro #ppref svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round}
+#v-pro #ppref .wsb{position:absolute;bottom:-8px;left:50%;transform:translateX(-50%);padding:1px 6px;border-radius:99px;background:#16a34a;color:#fff;font-size:11px;line-height:16px;white-space:nowrap;border:2px solid var(--bg,#0a1128)}
+#v-pro #ppref.off .wsb{background:#dc2626}
+.hasoffer #ppref{visibility:hidden}
+.wsheet{position:fixed;inset:0;z-index:2000;background:rgba(5,10,25,.55);display:flex;align-items:flex-end;justify-content:center}
+.wsheet[hidden]{display:none}
+.wsbox{width:min(560px,100%);background:var(--card,#141e3d);color:var(--ink,#f4f6fb);border-radius:24px 24px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -10px 30px rgba(0,0,0,.35)}
+.wsh{display:flex;align-items:center;justify-content:space-between}.wsh b{font-size:19px}
+.wsx{width:44px;height:44px;border-radius:50%;padding:0;font-size:18px;min-height:0}
+.wsrow{display:flex;align-items:center;gap:12px;width:100%;min-height:72px;padding:10px 14px;border-radius:18px;border:1px solid var(--line,#24305a);background:var(--bg,#0a1128);color:inherit;text-align:start}
+.wsrow .wsi{font-size:30px;line-height:1}.wsrow .wst{flex:1;display:flex;flex-direction:column;min-width:0}.wsrow .wst b{font-size:16px}.wsrow .wst small{font-size:12.5px;color:var(--mut,#9aa6c4);line-height:1.4}
+.wssw{flex:none;width:52px;height:30px;border-radius:99px;background:#5b6477;position:relative;transition:background .2s}
+.wssw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:inset-inline-start .2s}
+.wsrow.on .wssw{background:#16a34a}.wsrow.on .wssw::after{inset-inline-start:25px}
+.wsrow.lock{opacity:.75}.wsrow.lock .wssw{background:#3a4566}
+/* Speed Fleet : filtre Taxi / Repas / Tous et services par chauffeur */
+.fsvcbar{display:flex;gap:8px;margin:0 0 14px;flex-wrap:wrap}
+.fsvcbar button{min-height:40px;padding:0 16px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;font-size:14px}
+.fsvcbar button.on{background:var(--acc,#16a34a);border-color:var(--acc,#16a34a);color:#fff}
+.fsvcl{display:flex;flex-direction:column;gap:4px;margin-top:8px}.fsvcn{margin:4px 0 0}
+.fsvca{margin:0 0 12px}
