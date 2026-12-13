@@ -356,7 +356,82 @@ async function hierarchySelfTest(){
   return checks;
 }
 
+// Cross-check the independent hierarchy inventory against the top-level
+// snapshot and capture all descendant documents at the SAME pin. No transport
+// or storage here; the injected reader must be administrative and pinned.
+// A missing parent is not a document to restore. Never log the payload.
+async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
+  contentForVerification(snapshot);
+  const {root,readTime}=snapshot;
+  const scope=checkScope(snapshot.scope);
+  if(!inventory||inventory.readTime!==readTime||canonical(checkScope(inventory.scope))!==canonical(scope)||
+     typeof readDocument!=='function')throw Error('hierarchy snapshot pin or scope mismatch');
+  const validatePaths=(paths,parity)=>{
+    if(!Array.isArray(paths)||new Set(paths).size!==paths.length)throw Error('invalid hierarchy paths');
+    for(const name of paths){
+      if(typeof name!=='string'||!name.startsWith(root+'/'))throw Error('invalid hierarchy root');
+      const p=name.slice(root.length+1).split('/');
+      if(p.length%2!==parity||!scope.includes(p[0])||p.some(s=>!s||s==='.'||s==='..'))throw Error('invalid hierarchy path');
+    }
+    return new Set(paths);
+  };
+  const existing=validatePaths(inventory.documents,0),missing=validatePaths(inventory.missingParents,0),collections=validatePaths(inventory.collections,1);
+  const parentOf=name=>name.slice(0,name.lastIndexOf('/'));
+  for(const name of [...existing,...missing]){
+    if(existing.has(name)&&missing.has(name))throw Error('ambiguous hierarchy document');
+    if(!collections.has(parentOf(name)))throw Error('missing hierarchy collection');
+  }
+  for(const name of collections){
+    const parent=parentOf(name);
+    if(parent!==root&&!existing.has(parent)&&!missing.has(parent))throw Error('missing hierarchy parent');
+  }
+  for(const name of missing){
+    if(![...collections].some(c=>parentOf(c)===name))throw Error('missing parent without collection');
+  }
+  const top=new Map(scope.flatMap(c=>snapshot.collections[c].map(d=>[d.name,d])));
+  const topNames=[...existing].filter(n=>n.slice(root.length+1).split('/').length===2).sort();
+  if(canonical(topNames)!==canonical([...top.keys()].sort()))throw Error('top-level inventory mismatch');
+  const documents=[];
+  for(const name of [...existing].sort()){
+    if(top.has(name)){documents.push(JSON.parse(canonical(top.get(name))));continue;}
+    const doc=await readDocument({name,readTime});
+    if(!doc||doc.name!==name||typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'||
+       (Object.hasOwn(doc,'fields')&&(!doc.fields||typeof doc.fields!=='object'||Array.isArray(doc.fields))))
+      throw Error('invalid descendant snapshot response');
+    documents.push(JSON.parse(canonical(doc)));
+  }
+  return {version:1,root,readTime,scope,documents,missingParents:[...missing].sort()};
+}
+async function hierarchyCaptureSelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-13T12:00:00Z';
+  const a=root+'/fleets/a',b=root+'/fleets/b',child=b+'/history/c';
+  const row=name=>({name,createTime:readTime,updateTime:readTime,fields:{x:{integerValue:'0'}}});
+  const snapshot={version:1,root,readTime,scope:['fleets','fleetaccounts'],collections:{fleets:[row(a)],fleetaccounts:[]}};
+  const inventory={readTime,scope:snapshot.scope,documents:[a,child],missingParents:[b],collections:[root+'/fleets',b+'/history']};
+  const calls=[],args={snapshot,inventory,readDocument:async q=>{calls.push(q);return row(q.name);}};
+  let checks=0;const assert=x=>{if(!x)throw Error('hierarchy capture fixture failed');checks++;};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed);};
+  const before=canonical(args.snapshot),out=await captureHierarchyDocuments(args);
+  assert(canonical(out.documents)===canonical([row(a),row(child)]));
+  assert(canonical(out.missingParents)===canonical([b]));
+  assert(calls.length===1&&calls[0].name===child&&calls[0].readTime===readTime);
+  assert(canonical(snapshot)===before);
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,readTime:'different'}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,scope:['fleets']}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,documents:[child]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,documents:[a,a,child]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,documents:[a,b,child]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,collections:[root+'/fleets']}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,missingParents:[]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>row(a)}));
+  await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>null}));
+  await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({name:child,fields:{}})}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,documents:[a,root+'/pros/x']}}));
+  return checks;
+}
+
 async function selfTest() {
+  if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 22) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
@@ -395,4 +470,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
