@@ -194,7 +194,69 @@ function planSelfTest() {
   return checks;
 }
 
+// Reusable RunQuery pagination adapter. No network or credentials here: the
+// injected transport must reject HTTP errors, use a trusted endpoint and preserve
+// the server pin. The adapter only covers explicitly scoped top-level collections.
+function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
+  checkRoot(root);
+  const allowed=new Set(checkScope(scope));
+  if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(readTime)||typeof runQuery!=='function'||!Number.isInteger(pageSize)||pageSize<1||pageSize>500) throw new Error('invalid pinned reader configuration');
+  return async ({root:requestedRoot,collection,pageToken,readTime:pin})=>{
+    if(requestedRoot!==root||!allowed.has(collection)||pin!==readTime||typeof pageToken!=='string')throw new Error('unexpected snapshot scope or pin');
+    const prefix=root+'/'+collection+'/';
+    const validName=name=>typeof name==='string'&&name.startsWith(prefix)&&name.length>prefix.length&&!name.slice(prefix.length).includes('/');
+    if(pageToken&&!validName(pageToken))throw new Error('invalid snapshot cursor');
+    const structuredQuery={from:[{collectionId:collection}],orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:pageSize};
+    if(pageToken)structuredQuery.startAt={values:[{referenceValue:pageToken}],before:false};
+    const rows=await runQuery({structuredQuery,readTime:pin});
+    if(!Array.isArray(rows)||!rows.length||rows.some(row=>!row||typeof row!=='object'||Array.isArray(row)||row.error||typeof row.readTime!=='string'||!row.readTime))throw new Error('invalid pinned query response');
+    const documents=[];let last=pageToken;
+    // Firestore document IDs sort by UTF-8 bytes, not JS UTF-16 code units.
+    const cmp=(a,b)=>Buffer.compare(Buffer.from(a,'utf8'),Buffer.from(b,'utf8'));
+    for(const row of rows){
+      if(!Object.hasOwn(row,'document'))continue;
+      const doc=row.document;
+      if(!doc||!validName(doc.name)||(last&&cmp(doc.name,last)<=0))throw new Error('invalid snapshot document order');
+      documents.push(doc);last=doc.name;
+    }
+    if(documents.length>pageSize)throw new Error('snapshot page limit exceeded');
+    // Keep reading until an authoritative empty page; never infer completion
+    // from a short nonempty response.
+    return {documents,...(documents.length?{nextPageToken:last}:{})};
+  };
+}
+async function pinnedReaderSelfTest(){
+  const root='projects/speed-test/databases/(default)/documents',readTime='2026-12-13T12:00:00.123456Z',scope=['fleets','fleetaccounts'];
+  const name=id=>root+'/fleets/'+id;
+  const row=id=>({readTime,document:{name:name(id),fields:{}}});
+  const args={root,collection:'fleets',pageToken:'',readTime};
+  const calls=[];let rows=[row('a'),row('b')],checks=0;
+  const read=makePinnedQueryReader({root,scope,readTime,pageSize:2,runQuery:async body=>{calls.push(body);return rows;}});
+  const assert=x=>{if(!x)throw new Error('pinned query fixture failed');checks++;};
+  const rejects=async fn=>{let failed=false;try{await fn();}catch{failed=true;}assert(failed);};
+  const p=await read(args);
+  assert(p.documents.length===2&&p.nextPageToken===name('b')&&calls[0].readTime===readTime);
+  assert(calls[0].structuredQuery.orderBy[0].field.fieldPath==='__name__'&&!calls[0].structuredQuery.startAt);
+  rows=[row('c')];const next=await read({...args,pageToken:p.nextPageToken});
+  assert(next.nextPageToken===name('c')&&calls[1].structuredQuery.startAt.before===false&&calls[1].structuredQuery.startAt.values[0].referenceValue===name('b'));
+  rows=[{readTime}];assert((await read({...args,pageToken:next.nextPageToken})).nextPageToken===undefined);
+  await rejects(()=>read({...args,readTime:'different'}));
+  await rejects(()=>read({...args,collection:'orders'}));
+  await rejects(()=>read({...args,pageToken:root+'/fleetaccounts/b'}));
+  rows=[row('b'),row('a')];await rejects(()=>read(args));
+  rows=[row('a'),row('a')];await rejects(()=>read(args));
+  rows=[row('a'),row('b'),row('c')];await rejects(()=>read(args));
+  rows=[{readTime,error:{code:403}}];await rejects(()=>read(args));
+  rows=[{document:{name:name('a')}}];await rejects(()=>read(args));
+  rows=[];await rejects(()=>read(args));
+  rows=[{readTime,document:{name:root+'/fleetaccounts/a'}}];await rejects(()=>read(args));
+  rows=[row('b')];await rejects(()=>read({...args,pageToken:name('b')}));
+  rows=[row('\uE000'),row('\u{10000}')];assert((await read(args)).documents.length===2);
+  return checks;
+}
+
 async function selfTest() {
+  if (await pinnedReaderSelfTest() !== 16) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
@@ -231,4 +293,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
