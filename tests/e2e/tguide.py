@@ -27,12 +27,14 @@ with sync_playwright() as p:
     C.reload(); C.wait_for_timeout(2500); assert not C.query_selector('#gtour'), 'guide montré une seule fois'
     # 2) conseils + restaurants sans compte
     assert 'اختار شو بدك' in C.inner_text('#gcoach'), 'conseil étape 1'
-    fab=C.query_selector('.gfab'); assert fab and fab.is_visible() and 'كيف أستخدم سبيد؟' in fab.inner_text(), 'bouton permanent sur l’accueil'
+    # Speed Go : bouton d'aide dans la barre du haut (ne cache aucun contenu), plus de bouton flottant
+    fab=C.query_selector('#v-client .top [data-g="help"]'); assert fab and fab.is_visible(), 'bouton d’aide permanent dans la barre du haut'
+    assert not (C.query_selector('.gfab') and C.query_selector('.gfab').is_visible()), 'plus de bouton flottant qui cache le contenu'
     C.click('[data-s="food"]'); C.wait_for_timeout(1500)
     assert 'Shawarma Nour' in C.inner_text('#v-client') and C.is_hidden('#reg-client'), 'restaurants visibles sans compte'
     t=C.inner_text('#gcoach'); print('coach', t); assert 'اختار مطعم' in t and 'الخطوة 2 من 5' in t, t
     # 3) aide permanente + assistant
-    fab=C.query_selector('.gfab'); assert fab and fab.is_visible(), 'bouton d’aide toujours présent pendant la commande'
+    fab=C.query_selector('#v-client .top [data-g="help"]'); assert fab and fab.is_visible(), 'bouton d’aide toujours présent pendant la commande'
     fab.click(); C.wait_for_timeout(300)
     C.fill('#gq','كيف بدي ادفع؟'); C.click('#ghelp [data-g="ask"]'); C.wait_for_timeout(300)
     m=C.inner_text('#gmsgs'); print(m[-200:]); assert 'كاش' in m and 'شام كاش' in m, 'assistant : paiement'
@@ -42,7 +44,7 @@ with sync_playwright() as p:
     assert 'ما فهمت عليك' in C.inner_text('#gmsgs'), 'question incomprise : réponse honnête'
     C.screenshot(path='/tmp/guide-help.png')
     C.click('#ghelp [data-g="tour"]'); C.wait_for_timeout(300); assert C.query_selector('#gtour'), 'guide rejouable'; C.click('#gtour [data-g="skip"]')
-    C.click('.gfab'); C.wait_for_timeout(200); C.fill('#gq','الطلب وصل ناقص'); C.click('#ghelp .ghum [data-g="write"]'); C.wait_for_timeout(1200)
+    C.click('#v-client .top [data-g="help"]'); C.wait_for_timeout(200); C.fill('#gq','الطلب وصل ناقص'); C.click('#ghelp .ghum [data-g="write"]'); C.wait_for_timeout(1200)
     # « احكي مع موظف » : ouvre la messagerie interne Speed Support (plus de redirection) avec l'échange de l'assistant
     assert C.query_selector('#lchat') and 'الطلب وصل ناقص' in C.inner_text('#lchat'), 'messagerie interne ouverte'
     d=json.loads(W.evaluate("localStorage.getItem('osgo-demo-db')")); sv=list(d.get('sup',{}).items()); print('sup', sv)
@@ -66,6 +68,6 @@ with sync_playwright() as p:
     A.click('#as-help [data-hpa="save"]'); A.wait_for_timeout(800)
     h=json.loads(W.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['help']; assert 'نص جديد للتجربة' in h['faq'][1]['a']['ar'], 'contenu enregistré'
     A.screenshot(path='/tmp/guide-admin.png', full_page=True)
-    C.bring_to_front(); C.wait_for_timeout(1000); C.click('.gfab'); C.fill('#gq','كيف بدفع'); C.click('#ghelp [data-g="ask"]'); C.wait_for_timeout(300)
+    C.bring_to_front(); C.wait_for_timeout(1000); C.click('#v-client .top [data-g="help"]'); C.fill('#gq','كيف بدفع'); C.click('#ghelp [data-g="ask"]'); C.wait_for_timeout(300)
     assert 'نص جديد للتجربة' in C.inner_text('#gmsgs'), 'assistant utilise le nouveau texte'
     assert not errs, errs; b.close(); print('OK tguide')

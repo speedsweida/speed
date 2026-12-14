@@ -14,8 +14,7 @@ with sync_playwright() as p:
     assert A.query_selector('#as-dash .dsum'), 'résumé du jour'
     A.click('#as-dash .dgrid [data-asec="finance"]'); A.wait_for_timeout(600); assert A.is_visible('#as-finance'), 'raccourci Finance'
     C=page("sessionStorage.setItem('osgo-demo-uid','cliX');sessionStorage.setItem('osgo-demo-user','cliX@t')",'http://localhost:8766/?app=go')
-    assert C.query_selector('.hrow .hrc'), 'rangée des restaurants'
-    assert len(C.query_selector_all('.gchips .gch'))>=6 and C.query_selector('#ghead .gchi'), 'accueil Go version A'
-    C.click('.gchips [data-gall]'); C.wait_for_timeout(400)
-    C.click('.hrow .hrc'); C.wait_for_timeout(900); assert C.query_selector('[data-q^="resX:"]'), 'menu du restaurant ouvert'
+    assert C.query_selector('.glist .grc'), 'restaurants ouverts sur l’accueil'
+    assert len(C.query_selector_all('.gsvs .gsv'))>=6 and C.query_selector('#ghead .gchi'), 'accueil Go : tous les services'
+    C.click('.glist .grc'); C.wait_for_timeout(900); assert C.query_selector('[data-q^="resX:"]'), 'menu du restaurant ouvert'
     print('erreurs', errs); assert not errs, errs; b.close()
