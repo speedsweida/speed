@@ -768,8 +768,11 @@ await t('driver cannot join a fleet with a wrong code', drv.doc('pros/drv').upda
 await t('driver joins with the code', drv.doc('pros/drv').update({ fleet: 'fl', fleetName: 'Taxi Abou', fleetCode: 'ABC123' }), true);
 await t('fleet assigns a vehicle', fl.doc('pros/drv').update({ fleetVeh: 'v1' }), true);
 await t('fleet cannot rename driver', fl.doc('pros/drv').update({ name: 'X' }), false);
-await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/o5').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi' }));
-await t('driver tags his trip with his fleet', drv.doc('orders/o5').update({ fleet: 'fl' }), true);
+await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await db.doc('orders/o5').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi', fleet: 'fl' }); await db.doc('orders/old-unassigned').set({ cid: 'cli', pid: 'drv', status: 3, total: 5, service: 'taxi' }); await db.doc('orders/old-assigned').set({ cid: 'cli', pid: 'drv', status: 3, total: 5, service: 'taxi', fleet: 'previous' }); });
+await t('driver cannot retroactively attach completed unassigned trip', drv.doc('orders/old-unassigned').update({ fleet: 'fl' }), false);
+await t('driver cannot move completed trip from previous fleet', drv.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
+await t('admin cannot move completed trip to a different fleet', boss.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
+await t('new fleet cannot read prior fleet trip', fl.doc('orders/old-assigned').get(), false);
 await t('driver cannot tag with another fleet', drv.doc('orders/o5').update({ fleet: 'other' }), false);
 await t('fleet reads its drivers trips', fl.doc('orders/o5').get(), true);
 await t('fleet cannot read other trips', fl.doc('orders/o1').get(), false);
@@ -1077,6 +1080,12 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('owner reads the activity log', fo.collection('fleetlog').where('fleet', '==', 'fo').get(), true);
   await t('employee cannot read the activity log', fs.collection('fleetlog').where('fleet', '==', 'fo').get(), false);
   await t('outsider cannot write in the fleet log', fx.doc('fleetlog/000000000000003_abcd').set({ fleet: 'fo', by: 'fx', a: 'x', d: '', at: Date.now() }), false);
+  await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await db.doc('orders/fo-deleted-test').set({ cid:'cli', pid:'fd', fleet:'fo', status:3, total:5, service:'taxi' }); await db.doc('fleets/fo').delete(); });
+  await t('deleted fleet staff cannot read old orders', fs.doc('orders/fo-deleted-test').get(), false);
+  await t('deleted fleet staff cannot read driver position', fs.doc('pos/fd').get(), false);
+  await t('deleted fleet staff cannot assign vehicle', fs.doc('pros/fd').update({ fleetVeh:'v2' }), false);
+  await t('deleted fleet staff cannot create log', fs.doc('fleetlog/fo-deleted-test').set({fleet:'fo', by:'fs', bn:'Sami', a:'veh-set', d:'test', at:Date.now()}), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/fo').set({name:'F', status:'approved', vehicles:[]}));
 }
 
 // --- confidentialité du document financier Fleet : données entièrement fictives ---
