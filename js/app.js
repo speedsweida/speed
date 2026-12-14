@@ -452,7 +452,7 @@ function brFor(r) {
 }
 function restoList() {
   const okR = restos.filter(r => r.status === 'approved');
-  if (okR.length) return okR.filter(r => r.open && inHours(r) && P[r.at] && (r.menu || []).some(m => m.av !== false)).map(r => ({ id: r.id, name: r.name, ...brFor(r), cui: r.cui || 'other', open: true, sample: false, menu: (r.menu || []).filter(m => m.av !== false), minOrd: +r.minOrd || 0, busy: busyAdd(r), promo: promoOf(r), rav: +r.rav || 0, rcnt: +r.rcnt || 0 }));
+  if (okR.length) return okR.filter(r => r.open && inHours(r) && P[r.at] && (r.menu || []).some(m => m.av !== false)).map(r => ({ id: r.id, name: r.name, ...brFor(r), cui: r.cui || 'other', open: true, sample: false, menu: (r.menu || []).filter(m => m.av !== false), minOrd: +r.minOrd || 0, busy: busyAdd(r), promo: promoOf(r), rav: +r.rav || 0, rcnt: +r.rcnt || 0, cov: okH(r.cov) ? r.cov : '' }));
   // restaurants d'exemple : seulement en mode démo (jamais dans la version réelle)
   if (!store || store.mode !== 'demo') return [];
   return SAMPLES.map(r => ({ id: r.id, name: L_(r.n), at: r.at, cui: r.cui || 'other', open: true, sample: true, menu: r.m.map(([n, p], i) => ({ id: 'm' + i, n: L_(n), p })) }));
@@ -461,7 +461,7 @@ function restoList() {
 function restoCards() {
   const okR = restos.filter(r => r.status === 'approved' && P[r.at]);
   if (!okR.length) return restoList();
-  return [...restoList(), ...okR.filter(r => !restoList().some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, at: r.at, cui: r.cui || 'other', open: false, menu: r.menu || [], rav: +r.rav || 0, rcnt: +r.rcnt || 0 }))];
+  return [...restoList(), ...okR.filter(r => !restoList().some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, at: r.at, cui: r.cui || 'other', open: false, menu: r.menu || [], rav: +r.rav || 0, rcnt: +r.rcnt || 0, cov: okH(r.cov) ? r.cov : '' }))];
 }
 const curResto = () => { const l = restoList(); return l.find(r => r.id === $('#resto').value) || l[0] || null; };
 const short = id => nm(id).replace(/^(Soueïda|السويداء) – /, '');
@@ -607,10 +607,10 @@ function renderClientForm() {
       $('#ptname').textContent = t('taxiName'); if (q.rt.km) $('#pdist').textContent = t('taxiSub', kmf(q.rt.km), q.rt.min); } }
   { const rc = $('#crecap'), fd = svc === 'food' && fstep === 'cart' && q.sub > 0; $('#cform .card.price').hidden = svc === 'food';
     if (rc) { rc.hidden = !fd; if (fd) { const fee = q.total - q.sub + (q.cdisc || 0) - (q.tip || 0), r = curResto(), row = (l, v, c) => `<div class="sumrow${c ? ' ' + c : ''}"><span>${l}</span><b>${v}</b></div>`;
-      rc.innerHTML = `<b class="rct">${esc(t('rcT'))}</b>` + row(esc(t('rcItems')), esc(eur2(q.sub + (q.cut || 0))))
-        + (q.cut ? row('🏷️ ' + esc(t('promoL', r && r.promo ? r.promo.pct : '')), '−' + esc(eur2(q.cut)), 'promo') : '') + row(esc(t('fFee')), esc(eur2(fee)))
-        + (q.cdisc ? row('🏷️ ' + esc(cpn ? cpn.code : ''), '−' + esc(eur2(q.cdisc)), 'promo') : '') + (q.tip ? row(esc(t('rcTip')), esc(eur2(q.tip))) : '')
-        + row(esc(t('rcTot')), esc(eur2(q.total)), 'tot'); } } }
+      rc.innerHTML = `<b class="rct">${esc(t('rcT'))}</b>` + row(esc(t('rcItems')), eurH(q.sub + (q.cut || 0)))
+        + (q.cut ? row('🏷️ ' + esc(t('promoL', r && r.promo ? r.promo.pct : '')), '−' + eurH(q.cut), 'promo') : '') + row(esc(t('fFee')), eurH(fee))
+        + (q.cdisc ? row('🏷️ ' + esc(cpn ? cpn.code : ''), '−' + eurH(q.cdisc), 'promo') : '') + (q.tip ? row(esc(t('rcTip')), eurH(q.tip)) : '')
+        + row(esc(t('rcTot')), eurH(q.total), 'tot'); } } }
   $('#csend').textContent = job ? t('publish') : svc === 'taxi' ? t('sendTaxi') : svc === 'food' ? t('rcSend') : t('send');
   { const need = Math.round((+q.total || 0) * 100), b = WAL.bal(), low = b < need || !(need > 0); if (payM === 'wallet' && low) payM = 'cash';
     $('#cpay').hidden = job && !q.sub;
@@ -699,7 +699,7 @@ function renderFood(q) {
       return `<div class="mitem">${mImg(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))}</span></div>${c ? `<div class="qty"><button type="button" data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${c}</b><button type="button" data-q="${esc(k)}" data-d="1" aria-label="+">+</button></div>` : `<button type="button" class="madd" data-q="${esc(k)}" data-d="1" aria-label="+">+</button>`}</div>`; };
     if (fstep === 'menu') {
       if (!n && fstep === 'cart') fstep = 'menu';
-      h = `${GH.heroCover(r)}<div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${favR().includes(r.id) ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${favR().includes(r.id)}" aria-label="${esc(t('favL'))}">${favR().includes(r.id) ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))} · 🕒 ${esc(eta(r))} · 🛵 ${esc(eur(fee(r)))}</div></div>
+      h = `${GH.heroCover(r)}<div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${favR().includes(r.id) ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${favR().includes(r.id)}" aria-label="${esc(t('favL'))}">${favR().includes(r.id) ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))} · 🕒 <bdi dir="ltr">${esc(eta(r))}</bdi> · 🛵 ${esc(eur(fee(r)))}</div></div>
       <div class="mlist">${byCat(r.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)}</h3>` : '') + L.map(row).join('')).join('')}</div>${n ? `<button type="button" class="cartbar" data-fc>${esc(t('fCart', t('fItems', n), eur2(q.sub)))}</button>` : ''}`;
     } else {
       if (!n) { fstep = 'menu'; return renderFood(q); }
@@ -782,6 +782,7 @@ function renderClient() {
   { const c = $('#canon'); if (c) c.hidden = !(store && store.anon && !store.isAdmin); }
   fillRestoSel(); renderMenu(); renderClientForm();
   walBox('#cwal', WAL.card(), WAL.key('c' + lang));
+  { const w = $('#cwal .wtop b'); if (w && !w.querySelector('.usd')) { const [x, y] = w.textContent.split(' · '); if (y) w.innerHTML = `${esc(x)}<small class="usd">${esc(y)}</small>`; } } // livres d'abord, dollars en plus petit
   const mine = orders.filter(o => o.cid === UID), OT = ordTools('go', mine, CATS.go, lang);
   // « Mes commandes » : onglets par état (avec leur nombre), recherche par numéro, filtre par service ; actives d'abord
   { const el = $('#cmtools'); if (el) setKeep(el, mine.length ? OT.html : ''); }
@@ -1460,6 +1461,7 @@ function renderStaff() {
     <button type="button" class="pri" data-a="st-inv">${esc(t('stInvB'))}</button><p class="note" id="stmsg" aria-live="polite"></p></div>`);
 }
 function renderResto() {
+  renderCov();
   renderRdlv(); renderRset(); renderPrn(); renderRevs(); renderRSett();
   if (isReg('resto') && sp('stats')) walBox('#rstm', STM.listHtml(rid0(), 'resto'), 's' + lang + STM.key() + orders.filter(o => o.rid === rid0() && o.status === 3).length);
   if (isReg('resto') && !STF) { const W = WAL.wds ? WAL.wds() : [];
@@ -1537,6 +1539,7 @@ const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => r
   openCart: () => { const k = Object.keys(cart).find(x => cart[x] > 0), rid = k && k.split(':')[0]; goTab('c-new'); svc = 'food'; cstep = 'form'; pinFrozen = false; if (rid) $('#resto').value = rid; fstep = 'cart'; renderMenu(); renderClientForm(); window.scrollTo(0, 0); },
   again: id => { const o = orders.find(x => x.id === id); if (o) againOrder(o); },
   toast: m => GUIDE && GUIDE.toast(m) });
+const eurH = n => { const [a, b] = eur2(n).split(' · '); return esc(a) + (b ? `<small class="usd">${esc(b)}</small>` : ''); };
 const SH = initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), view: () => view(), loc: () => LOC[lang],
   resto: () => ({ ...(restos.find(r => r.id === rid0()) || {}), ...rme }), rmenu: () => rme.menu, status: () => restoSt, announce: () => ANNC, mImg: m => mImg(m),
   owner: () => (acct && acct.resto && acct.resto.fn) || '', toLocal: p => (+p || 0) * R(), go: id => goRTab(id),
@@ -1545,7 +1548,7 @@ const SH = initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eu
 function saveResto(create) { if (STF && !sp('menu')) return; rme.updatedAt = Date.now(); ls.set('osgo-resto', JSON.stringify(rme));
   // photos encore dans la fiche : envoyées à part (mimg), puis la fiche est réenregistrée avec leurs seules empreintes
   if (!create && store && isReg('resto') && (rme.menu || []).some(m => okImg(m.ph))) menuImgsOut().then(ch => { if (ch) saveResto(); }).catch(() => {});
-  if (rme.name && store && isReg('resto')) put('restos', rid0(), { ...(create ? { status: 'pending' } : {}), ...(!STF && acct && acct.resto ? { owner: acct.resto.fn + ' ' + acct.resto.ln, name: rme.name, phone: rme.phone } : {}), at: rme.at, cui: rme.cui || 'other', ...(restoSt === 'approved' ? { open: rme.open } : create || restoSt ? { open: false } : {}), menu: rme.menu, hours: rme.hours || {}, minOrd: +rme.minOrd || 0, busy: rme.busy || null, promo: rme.promo || null, branches: rme.branches || [], updatedAt: rme.updatedAt }, !create); }
+  if (rme.name && store && isReg('resto')) put('restos', rid0(), { ...(create ? { status: 'pending' } : {}), ...(!STF && acct && acct.resto ? { owner: acct.resto.fn + ' ' + acct.resto.ln, name: rme.name, phone: rme.phone } : {}), at: rme.at, cui: rme.cui || 'other', ...(restoSt === 'approved' ? { open: rme.open } : create || restoSt ? { open: false } : {}), menu: rme.menu, hours: rme.hours || {}, minOrd: +rme.minOrd || 0, busy: rme.busy || null, promo: rme.promo || null, branches: rme.branches || [], cov: okH(rme.cov) ? rme.cov : '', updatedAt: rme.updatedAt }, !create); }
 // L'administration n'a pas de lien : seulement l'adresse secrète ADMIN_ROUTE (voir config.js)
 // 3 plateformes : Speed Go (clients), Speed Driver (chauffeurs), Speed Store (restaurants, commerces).
 // /driver/ et /store/ (ou ?app=… dans les applis Android) ouvrent directement la bonne appli, sans passer par l'accueil.
@@ -2081,6 +2084,17 @@ $('#iph').addEventListener('change', async e => { mPhoto = await readImg(e.targe
 document.addEventListener('change', async e => { const i = e.target.closest('input[data-mph]'); if (!i) return; const ph = await readImg(i.files[0]); const m = rme.menu.find(x => x.id === i.dataset.mph); if (m && okImg(ph)) { m.ph = ph; delete m.phk; saveResto(); renderResto(); } });
 $('#rsave').addEventListener('click', () => { const L = isReg('resto') ? lockedId('resto') : null; rme = { ...rme, name: L ? L.name : $('#rnm').value.trim().slice(0, 60), phone: L ? L.phone : $('#rph').value.trim().slice(0, 30), at: $('#rat').value, cui: $('#rcui').value }; $('#rsaved').textContent = rme.name ? t('saved') : t('needName'); saveResto(); renderResto(); });
 $('#rq').addEventListener('input', () => { if (view() === 'resto') renderResto(); });
+const coverImg = f => new Promise(res => { if (!f) return res(''); const fr = new FileReader(); fr.onerror = () => res('');
+  fr.onload = () => { const i = new Image(); i.onerror = () => res(''); i.onload = () => { const W = 800, H = 400, c = document.createElement('canvas'); c.width = W; c.height = H; const k = Math.max(W / i.width, H / i.height), w = i.width * k, h = i.height * k;
+    c.getContext('2d').drawImage(i, (W - w) / 2, (H - h) / 2, w, h); let q = .72, d = ''; do { d = c.toDataURL(WEBP ? 'image/webp' : 'image/jpeg', q); q -= .08; } while (d.length > 190000 && q > .3); res(d.length <= 195000 ? d : ''); }; i.src = fr.result; }; fr.readAsDataURL(f); });
+function renderCov() { const v = $('#rcovv'); if (!v) return; const h = okH(rme.cov) ? rme.cov : ''; $('#rcovdel').hidden = !h;
+  if (v.dataset.h === h) return; v.dataset.h = h; v.innerHTML = h ? `<img class="rcovi" data-phk="${h}" alt="">` : `<span>🖼️</span>`; }
+$('#rcovin').addEventListener('change', async e => { const m = $('#rcovmsg'), f = e.target.files[0]; e.target.value = ''; if (!f) return; m.className = 'note'; m.textContent = t('rCovUp');
+  const d = await coverImg(f), h = d ? await imgPut(d) : ''; if (!h) { m.className = 'note err'; m.textContent = t('rCovErr'); return; } rme.cov = h; saveResto(); renderCov(); m.textContent = '✓ ' + t('rCovOk'); });
+$('#rcovdel').addEventListener('click', () => { rme.cov = ''; saveResto(); renderCov(); $('#rcovmsg').textContent = ''; });
+Object.assign(T.fr, { rCovT: 'Photo de couverture', rCovS: 'Une belle photo de votre restaurant ou de vos plats : elle apparaît en haut de votre page dans Speed Go. Format large conseillé (elle est réduite automatiquement pour les connexions lentes).', rCovB: '📷 Choisir une photo', rCovDel: 'Retirer', rCovUp: 'Envoi de la photo…', rCovOk: 'Photo de couverture enregistrée', rCovErr: 'Photo impossible à envoyer. Essayez une autre photo.' });
+Object.assign(T.ar, { rCovT: 'صورة الغلاف', rCovS: 'صورة حلوة لمطعمك أو أطباقك: بتطلع بأول صفحتك بتطبيق Speed Go. الأفضل صورة عريضة.', rCovB: '📷 اختر صورة', rCovDel: 'إزالة', rCovUp: 'عم نرفع الصورة…', rCovOk: 'انحفظت صورة الغلاف', rCovErr: 'ما قدرنا نرفع الصورة. جرّب صورة ثانية.' });
+Object.assign(T.en, { rCovT: 'Cover photo', rCovS: 'A nice photo of your restaurant or dishes: it appears at the top of your page in Speed Go. Wide format recommended.', rCovB: '📷 Choose a photo', rCovDel: 'Remove', rCovUp: 'Uploading photo…', rCovOk: 'Cover photo saved', rCovErr: 'Could not upload the photo. Try another one.' });
 $('#rseg').addEventListener('click', e => { const b = e.target.closest('[data-rf]'); if (!b) return; rfTouched = true; $('#rboard').dataset.f = b.dataset.rf; $$('#rseg [data-rf]').forEach(x => x.classList.toggle('on', x === b)); });
 $('#rsper').addEventListener('click', e => { const b = e.target.closest('[data-rp]'); if (!b) return; rPer = +b.dataset.rp; renderRStats(); });
 $('#ropen').addEventListener('click', () => { if (restoSt !== 'approved') return; if (!rme.name || !rme.menu.length) { $(`#v-resto .tabs [data-t="${rme.name ? 'r-menu' : 'r-me'}"]`).click(); return; } rme.open = !rme.open; saveResto(); renderResto(); });
@@ -2607,7 +2621,7 @@ route_();
     if (d && !STF && rme.name && (+rme.updatedAt || 0) > (+d.updatedAt || 0) + 1000) setTimeout(() => saveResto(), 0); // modifié hors ligne : on envoie
     // nouveau téléphone / appli réinstallée : on reprend la fiche du serveur (menu, réglages), sinon un enregistrement effacerait le menu
     if (d && ((!rme.menu || !rme.menu.length) && (d.menu || []).length || (+d.updatedAt || 0) > (+rme.updatedAt || 0))) {
-      rme = { ...rme, name: d.name || rme.name, phone: d.phone || rme.phone, at: d.at || rme.at, cui: d.cui || rme.cui, menu: d.menu || [], hours: d.hours || {}, minOrd: +d.minOrd || 0, busy: d.busy || null, promo: d.promo || null, branches: d.branches || [], open: !!d.open, updatedAt: +d.updatedAt || 0 };
+      rme = { ...rme, name: d.name || rme.name, phone: d.phone || rme.phone, at: d.at || rme.at, cui: d.cui || rme.cui, menu: d.menu || [], hours: d.hours || {}, minOrd: +d.minOrd || 0, busy: d.busy || null, promo: d.promo || null, branches: d.branches || [], cov: okH(d.cov) ? d.cov : '', open: !!d.open, updatedAt: +d.updatedAt || 0 };
       ls.set('osgo-resto', JSON.stringify(rme)); const rs = $('#rset'); if (rs) delete rs.dataset.done; }
     // ancienne fiche avec les photos dedans : allégée une fois (les photos partent dans mimg)
     if (d && restoSt === 'approved' && !imgMigT && (!STF || sp('menu')) && (d.menu || []).some(m => okImg(m.ph))) imgMigT = setTimeout(() => saveResto(), 3000);

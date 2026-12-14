@@ -67,7 +67,7 @@
 .gcov{position:relative;display:grid;place-items:center;aspect-ratio:16/9;width:100%;overflow:hidden}
 .gcov i{font-size:44px;font-style:normal}
 .gcimg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.gcimg:not([src]){display:none}
+.gcimg:not([src]){opacity:0}
 .grc.big .gcov{aspect-ratio:2.2/1}
 .grb{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px 0}
 .grb b{font-size:16px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -159,3 +159,35 @@
 #v-client .rlist.glist{display:flex;flex-direction:column;gap:12px}
 .ghx>i{font-size:40px;bottom:auto;top:60px}
 #v-client .fhero{background:linear-gradient(135deg,#00c2ff,#00f5d4)!important;color:#04222b!important}#v-client .fhero>b{color:#04222b!important}
+
+/* ---- v3 : autres services en une rangée sous Taxi / Restaurants ---- */
+.gsvs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:none;grid-template-columns:none}.gsvs::-webkit-scrollbar{display:none}
+.gsv{flex:0 0 74px}
+.gsi{width:52px;height:52px}
+/* photos : apparition douce une fois chargées (chargement progressif), image de remplacement dessous */
+@keyframes gfade{from{opacity:0}to{opacity:1}}
+.gcimg[src],#v-client .mimg[src],.rcovi[src]{animation:gfade .35s ease-out}
+.gcov.hasimg i{opacity:.35}
+/* menu : grandes photos des plats, bouton « + » posé sur la photo */
+#v-client .mitem{position:relative;align-items:center;padding:12px;min-height:84px;border:1px solid var(--line)}
+#v-client .mitem>div:not(.qty){order:1}
+#v-client .mitem>.mimg{order:3;width:104px;height:104px;border-radius:14px;box-shadow:var(--gsh)}
+#v-client .mitem>.mimg~button{position:absolute;bottom:16px;inset-inline-end:16px;width:38px;height:38px;min-height:0;border-radius:50%;padding:0;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#v-client .mitem>.mimg~.qty{order:2;position:absolute;bottom:14px;inset-inline-end:14px;gap:6px;padding:3px;border-radius:999px;background:var(--card);box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#v-client .mitem>.mimg~.qty button{width:32px;height:32px;font-size:17px}
+#v-client .mitem b{font-size:16px;line-height:1.45}
+#v-client .mitem .mp{font-size:15px}
+/* prix : livres syriennes d'abord, dollars en plus petit */
+small.usd{display:block;font-size:12px;font-weight:600;color:var(--mut);margin-top:1px}
+.crecap .sumrow b{text-align:end}.crecap .sumrow.tot small.usd{font-size:13px}
+#v-client #cwal .wtop small.usd{display:inline;margin-inline-start:6px;color:inherit;opacity:.8}
+/* lecture de l'arabe : petits caractères un peu plus grands */
+[dir=rtl] #v-client .gsm,[dir=rtl] #v-client small,[dir=rtl] #v-client .note,[dir=rtl] .gxsheet small{font-size:14px;line-height:1.6}
+[dir=rtl] #v-client .gnav button,[dir=rtl] .gstp li,[dir=rtl] .gsv b,[dir=rtl] .gcats button b,[dir=rtl] .gmeta{font-size:13.5px}
+[dir=rtl] #v-client small.usd{font-size:12.5px}
+/* Speed Store : photo de couverture */
+.rcovbox{display:flex;flex-direction:column;gap:8px}
+.rcovv{position:relative;aspect-ratio:2/1;border-radius:14px;overflow:hidden;background:var(--bg);display:grid;place-items:center;font-size:40px;border:1px dashed var(--line)}
+.rcovi{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.rcovb{cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+#v-client .mitem>div:not(.qty){display:flex;flex-direction:column;gap:3px}

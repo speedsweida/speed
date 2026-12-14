@@ -40,7 +40,9 @@ export function initGoHome(ctx) {
   const stars = r => r.rcnt > 0 && r.rav > 0 ? `<span class="grat">${svgI('star', 'fill')}${esc(String(r.rav.toFixed(1)).replace('.', L() === 'fr' ? ',' : '.'))} <small>${esc(U('reviews', r.rcnt))}</small></span>` : '';
   const pop = r => (r.rcnt || 0) * (r.rav || 3.5);
   // photo réelle du restaurant : la photo du premier plat qui en a une (envoyée par le restaurant dans Speed Store) ; sinon image de remplacement
-  const cover = (r, cls) => { const m = (r.menu || []).find(x => ctx.hasImg(x)); return `<span class="gcov ${cls || ''}" style="background:${ctx.grad(r.name)}"><i aria-hidden="true">${ctx.CUIS[r.cui] || '🥘'}</i>${m ? ctx.img(m).replace('class="mimg"', 'class="gcimg"').replace(' loading="lazy"', cls === 'hero' ? '' : ' loading="lazy"') : ''}</span>`; };
+  const cover = (r, cls) => { const m = r.cov ? null : (r.menu || []).find(x => ctx.hasImg(x));
+    const im = r.cov ? `<img class="gcimg" data-phk="${esc(r.cov)}" alt="" decoding="async">` : m ? ctx.img(m).replace('class="mimg"', 'class="gcimg" decoding="async"') : '';
+    return `<span class="gcov ${cls || ''}${im ? ' hasimg' : ''}" style="background:${ctx.grad(r.name)}"><i aria-hidden="true">${ctx.CUIS[r.cui] || '🥘'}</i>${im}</span>`; };
   const meta = (r, x) => `<span class="gmeta"><span>${svgI('clock')}<bdi dir="ltr">${esc(x ? x.eta(r) : ctx.etaOf(r))}</bdi></span><span>${svgI('bike')}${esc(ctx.eur(x ? x.fee(r) : ctx.feeOf(r)))}</span>${x && r.busy ? `<span class="gbusy">⏳ ${esc(x.busy)}</span>` : ''}</span>`;
   const promoB = r => r.promo ? `<em class="gpromo">${svgI('tag')}${esc(U('off', r.promo.pct))}</em>` : '';
   // x : carte de la page des restaurants (même parcours qu'avant : data-fr), avec badges « débordé », « exemple » et minimum de la promotion
@@ -60,12 +62,13 @@ export function initGoHome(ctx) {
     document.getElementById('cgrid').innerHTML = `<button type="button" class="gsearch" data-gx="search">${svgI('search')}<span>${esc(U('search'))}</span></button>
     <div class="gduo2"><button type="button" class="ghero food" data-s="food"><span class="ght"><b>${esc(U('food'))}</b><small>${esc(U('foodS'))}</small></span><i aria-hidden="true">🍔</i></button>
       <div class="ghero taxi"><button type="button" class="ghx" data-s="taxi"><span class="ght"><b>${esc(U('taxi'))}</b><small>${esc(U('taxiS'))}</small></span><i aria-hidden="true">🚕</i></button><button type="button" class="gwhere" data-where>${svgI('search')}${esc(U('where'))}</button></div></div>
+    <h3 class="gsec gsvh" id="gmore">${esc(U('services'))}</h3>
+    <div class="gsvs">${ctx.svcKeys().filter(k => k !== 'taxi' && k !== 'food').map(tile).join('')}</div>
     ${cats.length ? sec(U('cats')) + `<div class="gcats">${cats.map(k => `<button type="button" data-gx="cat" data-k="${k}"><span>${ctx.CUIS[k]}</span><b>${esc(ctx.cuiN(k))}</b></button>`).join('')}</div>` : ''}
     ${ban || OF.length ? sec(U('offers'), OF.length ? `<button type="button" class="hall" data-gx="goff">${esc(U('all'))}</button>` : '') + ban + (OF.length ? `<div class="grow2">${OF.slice(0, 6).map(r => rcard(r)).join('')}</div>` : '') : ''}
     ${AG.length ? sec(U('again')) + `<div class="grow2">${AG.map(o => `<div class="gag"><b>${esc(o.rname || '')}</b><span class="gsm">${esc(o.items.slice(0, 3).map(i => (i.q || 1) + '× ' + (i.n || '')).join('، '))}</span><span class="gagf"><b>${esc(o.total ? ctx.eur(o.total) : '')}</b><button type="button" class="gagb" data-gx="again" data-id="${esc(o.id)}">${svgI('again')}${esc(U('againB'))}</button></span></div>`).join('')}</div>` : ''}
     ${open.length ? sec(U('open'), `<button type="button" class="hall" data-s="food">${esc(U('all'))}</button>`) + `<div class="glist">${open.slice(0, 4).map(r => rcard(r, true)).join('')}</div>` : ''}
-    <h3 class="gsec gsvh" id="gmore">${esc(U('services'))}</h3>
-    <div class="gsvs">${ctx.svcKeys().filter(k => k !== 'taxi' && k !== 'food').map(tile).join('')}</div>`;
+`;
   }
 
   // ----- onglet Offres -----
