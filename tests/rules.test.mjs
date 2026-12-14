@@ -1144,15 +1144,24 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet log: owner cannot misclassify a financial event', ld(owner, 'fp-forged').set(event('fp-owner', 'contract', 'ops')), false);
   await t('fleet log: owner can add a financial event', ld(owner, 'fp-fin').set(event('fp-owner', 'contract', 'finance')), true);
   await t('fleet log: old client can add a private unclassified event', ld(owner, 'fp-old').set(event('fp-owner', 'share')), true);
-  await t('fleet log: drivers admin can read operational event', ld(adm, 'fp-ops').get(), true);
+  await t('fleet log: drivers admin cannot read raw operational event', ld(adm, 'fp-ops').get(), false);
   await t('fleet log: drivers admin cannot read financial event', ld(adm, 'fp-fin').get(), false);
   await t('fleet log: drivers admin cannot read unclassified historical event', ld(adm, 'fp-old').get(), false);
-  await t('fleet log: drivers admin may query only operational scope', adm.collection('fleetlog').where('scope','==','ops').get(), true);
+  await t('fleet log: drivers admin cannot query raw operational scope', adm.collection('fleetlog').where('scope','==','ops').get(), false);
   await t('fleet log: drivers admin unrestricted query denied', adm.collection('fleetlog').get(), false);
   await t('fleet log: owner retains full history', owner.collection('fleetlog').where('fleet','==','fp-owner').get(), true);
   await t('fleet log: other fleet cannot read financial event', ld(out, 'fp-fin').get(), false);
   await t('fleet log: other fleet cannot read operational event', ld(out, 'fp-ops').get(), false);
   await t('fleet log: immutable classification', ld(owner, 'fp-fin').update({ scope: 'ops' }), false);
+  // An operational label cannot make free text safe to disclose.
+  await t('fleet log: preserve raw historical-style operational text', ld(owner, 'fp-raw-text').set({...event('fp-owner','veh-add','ops'), d:'synthetic amount 123', bn:'synthetic private label'}), true);
+  await t('fleet log: drivers admin cannot get raw operational free text', ld(adm, 'fp-raw-text').get(), false);
+  await t('fleet log: drivers admin cannot query raw text by fleet and scope', adm.collection('fleetlog').where('fleet','==','fp-owner').where('scope','==','ops').get(), false);
+  await t('fleet log: owner retains raw operational text', ld(owner, 'fp-raw-text').get(), true);
+  await t('fleet log: authorized auditor retains backup read', ld(auditor, 'fp-raw-text').get(), true);
+  await t('fleet log: authorized auditor retains backup list', auditor.collection('fleetlog').get(), true);
+  await t('fleet log: finance-only admin cannot read raw operational text', ld(finOnly, 'fp-raw-text').get(), false);
+  await t('fleet log: map staff cannot read raw operational text', ld(map, 'fp-raw-text').get(), false);
   // Log creation must follow the actual operation's current permission.
   await t('fleet log: vehicles staff records vehicle addition', ld(veh, 'fp-veh-add').set(event('fp-veh', 'veh-add', 'ops')), true);
   await t('fleet log: vehicles staff records vehicle removal in old client', ld(veh, 'fp-veh-del-old').set(event('fp-veh', 'veh-del')), true);
