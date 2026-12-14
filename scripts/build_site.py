@@ -24,12 +24,49 @@ for app, (name, view, color, desc) in APPS.items():
     h = re.sub(r'<title>[^<]*</title>', f'<title>{name} – Soueïda</title>', h, count=1)
     h = h.replace('href="manifest.webmanifest"', f'href="manifest-{app}.webmanifest"').replace('href="icons/icon-192.png"', f'href="icons/{app}-192.png"')
     os.makedirs(f'{out}/{app}'); open(f'{out}/{app}/index.html', 'w').write(h)
+# --- 1) Fichiers plus légers : JavaScript et CSS minifiés (esbuild ; sans lui, le site reste tel quel) ---
+#     Les bibliothèques (vendor) le sont déjà. Le code source du dépôt ne change pas.
+import subprocess, hashlib
+def minify():
+    if os.environ.get('SPEED_MINIFY', '1') == '0': return 'désactivé'
+    cmd = os.environ.get('ESBUILD') or shutil.which('esbuild')
+    if not cmd:
+        for c in [os.path.join(R, 'node_modules', '.bin', 'esbuild'), os.path.join(R, 'tests', 'node_modules', '.bin', 'esbuild')]:
+            if os.path.exists(c): cmd = c; break
+    if not cmd: return 'esbuild absent : fichiers non minifiés'
+    n = 0
+    for root, _, files in os.walk(out):
+        if '/vendor' in root.replace(os.sep, '/') or '/apk' in root: continue
+        for f in files:
+            if not f.endswith(('.js', '.css')) or f == 'sw.js': continue
+            p = os.path.join(root, f); src = open(p, 'rb').read()
+            r = subprocess.run([cmd, p, '--minify', '--charset=utf8', '--log-level=error'] + (['--format=esm'] if f.endswith('.js') and '/js' in root.replace(os.sep, '/') else []), capture_output=True)
+            if r.returncode == 0 and r.stdout and len(r.stdout) < len(src): open(p, 'wb').write(r.stdout); n += 1
+            elif r.returncode != 0: print('minification ignorée', f, r.stderr.decode()[:200])
+    return f'{n} fichiers minifiés'
+print('minification :', minify())
+# --- 2) Version de chaque fichier = empreinte de son contenu (et de ce qu'il importe) ---
+#     Après une mise à jour, le téléphone ne retélécharge que les fichiers qui ont vraiment changé (au lieu de tout).
+REF = re.compile(r"(['\"(])((?:\.{1,2}/)?[\w./-]+\.(?:js|css))\?v=__V__")
+def base_dir(p):  # pages des sous-dossiers (/driver/, /store/…) : <base href="../"> → adresses relatives à la racine
+    d = os.path.dirname(p)
+    return out if p.endswith('.html') else d
+FV = {}
+def fver(p, stack=()):
+    if p in FV: return FV[p]
+    if p in stack or not os.path.isfile(p): return V
+    t = open(p, encoding='utf-8').read()
+    t2 = REF.sub(lambda m: m.group(1) + m.group(2) + '?v=' + fver(os.path.normpath(os.path.join(base_dir(p), m.group(2))), stack + (p,)), t)
+    FV[p] = hashlib.sha1(t2.encode()).hexdigest()[:10]; return FV[p]
 for root, _, files in os.walk(out):
     for f in files:
         p = os.path.join(root, f)
         if f.endswith(('.html', '.js', '.css', '.webmanifest')):
             t = open(p, encoding='utf-8').read()
-            if '__V__' in t: open(p, 'w', encoding='utf-8').write(t.replace('__V__', V))
-json.dump({'v': V}, open(f'{out}/v.json', 'w'))  # version publiée : l'appli compare et se met à jour si elle tourne sur une ancienne copie
+            if '__V__' in t:
+                t = REF.sub(lambda m: m.group(1) + m.group(2) + '?v=' + fver(os.path.normpath(os.path.join(base_dir(p), m.group(2)))), t)
+                open(p, 'w', encoding='utf-8').write(t.replace('__V__', V))
+# version publiée : l'appli compare (« a » = version de app.js) et se met à jour si elle tourne sur une ancienne copie
+json.dump({'v': V, 'a': FV.get(os.path.normpath(os.path.join(out, 'js', 'app.js')), V)}, open(f'{out}/v.json', 'w'))
 open(f'{out}/.nojekyll', 'w').close()
 print('site ->', out)

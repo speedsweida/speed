@@ -13,8 +13,6 @@ try { document.documentElement.classList.toggle('lite', liteMode()); } catch (e)
 import { TXT, regForm, readForm, requiredPhotos, MOTOR, PHOTO_FACING } from './account.js?v=__V__';
 import { takePhoto, rearStream, cameras } from './camera.js?v=__V__';
 import { HOME } from './home-i18n.js?v=__V__';
-import { ADM } from './admin-i18n.js?v=__V__';
-import { initAdmin } from './admin.js?v=__V__';
 import { secGate, secForgot } from './security.js?v=__V__';
 import { initWallet } from './wallet.js?v=__V__';
 import { initStatements } from './statements.js?v=__V__';
@@ -25,16 +23,18 @@ const WSI = { taxi: '🚕', food: '🍔' };
 // avant le chargement des autorisations : comportement d'avant (les règles Firebase vérifient de toute façon à l'acceptation)
 const wk = s => !isWS(s) || !WST || canWork(WST, s);
 import { partnerHtml } from './partner.js?v=__V__';
-import { initFleet, driverFleetHtml, driverFleetAction } from './fleet.js?v=__V__';
-import { initSpro, TRADES } from './spro.js?v=__V__';
 import { initChat } from './chat.js?v=__V__';
 import { initConnect } from './connect.js?v=__V__';
 import { ordTools, CATS, setOrdChange } from './ordtabs.js?v=__V__';
 import { prnCfg, prnSave, prnSupport, printTicket, pairPrinter } from './print.js?v=__V__';
-import { initStoreHome } from './storehome.js?v=__V__';
 import { initGoHome } from './gohome.js?v=__V__';
-import { initInvoices } from './invoices.js?v=__V__';
 try { window.__bm && __bm('modules'); } catch (e) {}
+// ---------- modules chargés à la demande : chaque appli ne télécharge que ce dont elle se sert ----------
+// (Administration et ses textes, Speed Fleet, Speed Pro, accueil et factures de Speed Store). En attendant : objets « vides »
+// sans effet, puis l'écran se redessine dès que le module est là. Rien d'autre ne change dans le fonctionnement.
+const LZ = {}; let SESSION = false, fleetStartId = null;
+const lazyMod = (k, imp, init) => LZ[k] || (LZ[k] = imp().then(m => { init(m); try { render(); } catch (e) {} return m; }).catch(e => { console.error('module ' + k, e); LZ[k] = null; throw e; }));
+let driverFleetHtml = () => '', driverFleetAction = async () => null;
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -46,7 +46,7 @@ let lang = ls.get('osgo-lang') || 'ar'; // langue officielle des plateformes : l
 Object.assign(T.fr, { myPos: 'Ma position', myPosNear: p => `Ma position (près de ${p})`, gpsDenied: 'Position indisponible : autorisez la localisation.', track: 'Suivi du chauffeur', eta: (k, m) => `${k} km · ~${m} min`, gpsOn: 'GPS actif', gpsOff: 'GPS inactif : position de votre zone', recenter: 'Recentrer', yourUid: 'Votre identifiant (à ajouter dans « admins » pour gérer)', notAdmin: "Accès réservé à l'administrateur.", syncFb: 'En ligne' });
 Object.assign(T.ar, { myPos: 'موقعي', myPosNear: p => `موقعي (قرب ${p})`, gpsDenied: 'تعذّر تحديد الموقع: اسمح بالوصول إلى الموقع.', track: 'تتبّع السائق', eta: (k, m) => `${k} كم · ~${m} دقيقة`, gpsOn: 'GPS مفعّل', gpsOff: 'GPS غير مفعّل: موقع منطقتك', recenter: 'توسيط', yourUid: 'معرّفك (أضفه في « admins » للإدارة)', notAdmin: 'الدخول مخصص للمشرف.', syncFb: 'متصل' });
 Object.assign(T.en, { myPos: 'My position', myPosNear: p => `My position (near ${p})`, gpsDenied: 'Position unavailable: allow location access.', track: 'Driver tracking', eta: (k, m) => `${k} km · ~${m} min`, gpsOn: 'GPS on', gpsOff: 'GPS off: position of your area', recenter: 'Recenter', yourUid: 'Your ID (add it in "admins" to manage)', notAdmin: 'Access reserved for the administrator.', syncFb: 'Online' });
-Object.assign(T.fr, TXT.fr, HOME.fr, ADM.fr); Object.assign(T.ar, TXT.ar, HOME.ar, ADM.ar); Object.assign(T.en, TXT.en, HOME.en, ADM.en);
+Object.assign(T.fr, TXT.fr, HOME.fr); Object.assign(T.ar, TXT.ar, HOME.ar); Object.assign(T.en, TXT.en, HOME.en); // textes de l'administration : chargés avec elle
 Object.assign(T.fr, { aLogin: 'Administration', aPw: 'Mot de passe', aSignIn: 'Se connecter', aSignOut: 'Se déconnecter', aBad: 'E-mail ou mot de passe incorrect.', aNotAdmin: "Ce compte n'a pas les droits d'administration.", aWho: e => `Connecté : ${e}`, homeNote: 'Chaque appli a son propre lien : #client, #pro et #resto.' });
 Object.assign(T.ar, { aLogin: 'الإدارة', aPw: 'كلمة المرور', aSignIn: 'تسجيل الدخول', aSignOut: 'تسجيل الخروج', aBad: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.', aNotAdmin: 'هذا الحساب لا يملك صلاحيات الإدارة.', aWho: e => `متصل: ${e}`, homeNote: 'لكل تطبيق رابطه الخاص: ‎#client و ‎#pro و ‎#resto.' });
 // Refus d'une course : avertissement, puis le chauffeur passe après les autres pendant REF_MS
@@ -1540,11 +1540,12 @@ const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => r
   again: id => { const o = orders.find(x => x.id === id); if (o) againOrder(o); },
   toast: m => GUIDE && GUIDE.toast(m) });
 const eurH = n => { const [a, b] = eur2(n).split(' · '); return esc(a) + (b ? `<small class="usd">${esc(b)}</small>` : ''); };
-const SH = initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), view: () => view(), loc: () => LOC[lang],
+let SH = { render: () => {} };
+const loadSH = () => lazyMod('sh', () => import('./storehome.js?v=__V__'), m => { SH = m.initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), view: () => view(), loc: () => LOC[lang],
   resto: () => ({ ...(restos.find(r => r.id === rid0()) || {}), ...rme }), rmenu: () => rme.menu, status: () => restoSt, announce: () => ANNC, mImg: m => mImg(m),
   owner: () => (acct && acct.resto && acct.resto.fn) || '', toLocal: p => (+p || 0) * R(), go: id => goRTab(id),
   setPrice: (id, v) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m || !(v > 0)) return; m.p = +(v / R()).toFixed(4); saveResto(); renderResto(); },
-  dupItem: (id, suf) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m || rme.menu.length >= 50) return; rme.menu.push({ ...JSON.parse(JSON.stringify(m)), id: newId('m'), n: (m.n + suf).slice(0, 60) }); saveResto(); renderResto(); } });
+  dupItem: (id, suf) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m || rme.menu.length >= 50) return; rme.menu.push({ ...JSON.parse(JSON.stringify(m)), id: newId('m'), n: (m.n + suf).slice(0, 60) }); saveResto(); renderResto(); } }); });
 function saveResto(create) { if (STF && !sp('menu')) return; rme.updatedAt = Date.now(); ls.set('osgo-resto', JSON.stringify(rme));
   // photos encore dans la fiche : envoyées à part (mimg), puis la fiche est réenregistrée avec leurs seules empreintes
   if (!create && store && isReg('resto') && (rme.menu || []).some(m => okImg(m.ph))) menuImgsOut().then(ch => { if (ch) saveResto(); }).catch(() => {});
@@ -1730,7 +1731,8 @@ function renderPartner() {
   document.title = (ptnKind === 'store' ? 'Speed Store' : 'Speed Driver') + ' – ' + (lang === 'ar' ? 'السويداء' : 'Soueïda');
 }
 // ---------- portail d'administration ----------
-const ADMIN = initAdmin({ inv: () => INVC, connect: () => ({ on: () => CXON(), call: (id, name) => CX && CX.call({ sup: id, name }), cfg: () => CXC }), cfg: () => cfg, uid: () => UID, $, $$, esc, t, eur, nm, T, P, SV, SKS, lang: () => lang, store: () => store, comm: () => comm, rcomm, stm: () => STM, orders: () => orders, pros: () => pros, restos: () => restos, put, rerender: () => { if (view() === 'admin') renderAdmin(); } });
+let ADMIN = { can: () => false, canR: () => false, people: () => [], render: () => {}, watch: () => {} };
+const loadAdmin = () => lazyMod('admin', () => Promise.all([import('./admin.js?v=__V__'), import('./admin-i18n.js?v=__V__'), loadInvc()]).then(([m, A]) => { Object.assign(T.fr, A.ADM.fr); Object.assign(T.ar, A.ADM.ar); Object.assign(T.en, A.ADM.en); $$('#v-admin [data-i]').forEach(e => e.textContent = t(e.dataset.i)); $$('#v-admin [data-ip]').forEach(e => e.placeholder = t(e.dataset.ip)); return m; }), m => { ADMIN = m.initAdmin({ inv: () => INVC, connect: () => ({ on: () => CXON(), call: (id, name) => CX && CX.call({ sup: id, name }), cfg: () => CXC }), cfg: () => cfg, uid: () => UID, $, $$, esc, t, eur, nm, T, P, SV, SKS, lang: () => lang, store: () => store, comm: () => comm, rcomm, stm: () => STM, orders: () => orders, pros: () => pros, restos: () => restos, put, rerender: () => { if (view() === 'admin') renderAdmin(); } }); if (SESSION) ADMIN.watch(store); });
 const WAL = initWallet({ $, esc, eur2: n => eur2(n), lang: () => lang, store: () => store, comm: () => comm, rcomm, isSample: r => isSample(r), orders: () => orders, SUP: () => SUP, view: () => view(),
   clientName: () => { const c = (acct && acct.client) || {}; return ((c.fn || '') + ' ' + (c.ln || '')).trim() || (lockedId('pro') || lockedId('resto') || {}).name || ''; },
   clientPhone: () => ((acct && acct.client) || {}).ph || (lockedId('pro') || lockedId('resto') || {}).phone || (store && store.email && store.email.endsWith(TELDOM) ? '0' + store.email.slice(0, -TELDOM.length) : (store && store.email) || ''),
@@ -1741,7 +1743,8 @@ const STM = initStatements({ restoComm: uid => { const r = restos.find(x => x.id
   info: (uid, role, fz) => fz && fz.name ? { name: fz.name, phone: fz.phone } : uid === UID && lockedId(role) ? lockedId(role) : (ADMIN.people().find(p => p.id === uid) || {}),
   rerender: () => { if (['pro', 'resto'].includes(view())) render(); else if (view() === 'admin') renderAdmin(); } });
 // Speed Pro : professionnels (même compte « pro », mêmes commandes, devis = offres, mêmes règles)
-const SPRO = initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: () => me, uid: () => UID, orders: () => orders, offers: () => offers, money: n => eur2(n), rate: () => R(), sym, put,
+let SPRO = { render: () => {} };
+const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => { SPRO = m.initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: () => me, uid: () => UID, orders: () => orders, offers: () => offers, money: n => eur2(n), rate: () => R(), sym, put,
   isJob: o => (SV[o.service] || {}).k === 'job', svcSkills: s => (SV[s] || {}).s || [], svcName: k => (T[lang].svc || {})[k] || k, skName: k => (T[lang].sk || {})[k] || (T[lang].svc || {})[k] || k, emo: k => EMO[k] || '✨',
   dist: o => { const a = P[me.at] || P['soueida-centre'], b = pt(o, 'from'); return a && b ? haversine(a, b) : 0; }, km: d => kmf(d) + ' km', where: o => placeLabel(o, 'from'),
   net: o => net(o), commOf: o => ofBase(o) * comm / 100 * stackF(o), chatBtn: (oid, pid, l) => chatBtn(oid, pid, false, l),
@@ -1759,21 +1762,23 @@ const SPRO = initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: (
     acct = priv; proSt = 'pending'; ls.set('osgo-pro', JSON.stringify(me)); render(); },
   quote: (o, price, msg, when) => put('offers', newId('f'), { oid: o.id, cid: o.cid, pid: UID, pname: me.name, pav: myAv || '', prate: proRate(), price, msg, ...(when ? { when } : {}), pro: true, createdAt: Date.now() }),
   saveProf: async p => { me = { ...me, ...p, atSet: true, radSet: true }; ls.set('osgo-pro', JSON.stringify(me)); await put('pros', UID, { skills: p.skills, at: p.at, rad: p.rad, bio: p.bio, updatedAt: Date.now() }, true); },
-  afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } });
+  afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } }); });
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
-const FLEET = initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
+let FLEET = { render: () => {}, start: () => {} };
+const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
   weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
-  wrongHtml: () => `<div class="pend"><div class="pendico">🔒</div><h2>${esc(t('wrongT'))}</h2><p class="note">${esc(store && store.isAdmin ? t('wrongA') : t('wrongS', (T[lang].roleN || T.fr.roleN)[acctRole()], (T[lang].roleN || T.fr.roleN).fleet))}</p>${store && store.isAdmin ? '' : `<div class="note">${esc(idShow(store && store.email))}</div>`}<button class="pri" data-acc-out style="min-height:54px">${esc(t('wrongOut'))}</button></div>` });
+  wrongHtml: () => `<div class="pend"><div class="pendico">🔒</div><h2>${esc(t('wrongT'))}</h2><p class="note">${esc(store && store.isAdmin ? t('wrongA') : t('wrongS', (T[lang].roleN || T.fr.roleN)[acctRole()], (T[lang].roleN || T.fr.roleN).fleet))}</p>${store && store.isAdmin ? '' : `<div class="note">${esc(idShow(store && store.email))}</div>`}<button class="pri" data-acc-out style="min-height:54px">${esc(t('wrongOut'))}</button></div>` }); if (fleetStartId) FLEET.start(fleetStartId); });
 // Facturation hebdomadaire (Speed Store › Finances et Speed Admin › Facturation hebdomadaire) : un seul module, un seul calcul
-const INVC = initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), balC: () => WAL.bal(),
+let INVC = { events: () => [], key: () => '', storeHtml: () => '', t: () => '' };
+const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m => { INVC = m.initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), balC: () => WAL.bal(),
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, uid: () => UID, name: () => (store && store.admin && (store.admin.name || store.admin.em)) || '',
   can: p => !!(store && store.isAdmin && ADMIN.can(p)), restos: () => restos, priv: id => ADMIN.priv ? ADMIN.priv(id) : {}, place: id => id ? nm(id) : '', tarifs: () => cfg || {},
   resp: () => ADMIN.resp ? ADMIN.resp() : [], wals: () => ADMIN.wals ? ADMIN.wals() : [], wds: () => ADMIN.wdsAll ? ADMIN.wdsAll() : [], cash: () => ADMIN.cashAll ? ADMIN.cashAll() : [],
   billing: () => ADMIN.billing ? ADMIN.billing() : null, ordersFrom: () => ADMIN.ordersFrom ? ADMIN.ordersFrom() : 0, walC: rid => ADMIN.walC ? ADMIN.walC(rid) : 0,
   walFresh: async rid => { const w = await store.get('wallets', rid).catch(() => null); return (w && +w.bal) || 0; }, push: (type, id) => pushEv(type, id), pdfStub: !!window.__pdfStub,
-  rerender: () => { if (view() === 'resto') { renderResto(); try { SH.render(); } catch (e) {} } else if (view() === 'admin') renderAdmin(); } });
+  rerender: () => { if (view() === 'resto') { renderResto(); try { SH.render(); } catch (e) {} } else if (view() === 'admin') renderAdmin(); } }); });
 const WALk_ = 0; const WALk = () => (WAL.wds ? WAL.wds() : []).map(x => x.status);
 function walBox(id, html, key) {
   const el = $(id); if (!el || el.dataset.k === key) return;
@@ -1890,7 +1895,13 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.authbox input')) { const b = e.target.closest('.reg').querySelector('[data-au="go"]'); if (b) b.click(); } });
 document.addEventListener('click', e => { if (e.target.closest('[data-r="cancel"]')) { clientRegOpen = false; render(); return; } const b = e.target.closest('[data-r="go"]'); if (b) { const box = b.closest('.reg'); submitReg(box.id.slice(4), box, b); } });
 const stBanner = st => st === 'approved' || st == null || st === '' ? '' : `<div class="banner ${st === 'rejected' ? 'no' : ''}">${esc(t(st === 'rejected' ? 'rejected' : 'pending'))}</div>`;
-function render() { const v = view(); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
+function needMods(v) {
+  if (v === 'admin' || (store && store.isAdmin)) loadAdmin().catch(() => {});
+  if (v === 'resto') { loadSH().catch(() => {}); loadInvc().catch(() => {}); }
+  if (v === 'fleet' || v === 'pro') loadFleet().catch(() => {});
+  if (v === 'spro') loadSpro().catch(() => {});
+}
+function render() { const v = view(); needMods(v); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
 function route_() { const v = view(); $$('body>[id^=v-]').forEach(e => e.hidden = e.id !== 'v-' + v); window.scrollTo(0, 0); render(); }
 window.addEventListener('hashchange', route_);
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.values(maps).forEach(m => m.m.invalidateSize()); render(); }, 150); });
@@ -2522,6 +2533,8 @@ route_();
       rme = { name: '', phone: '', at: 'soueida-centre', open: false, menu: [] }; me = { name: '', phone: '', skills: [], at: 'soueida-centre', rad: 10, veh: 0, online: false }; STF = null; FST = null; proSt = null; restoSt = null; $('#cname').value = ''; $('#cphone').value = ''; }
     if (!store.anon) ls.set('osgo-owner', UID); }
   try { __bm('store-' + store.mode); } catch (e) {}
+  // compte de l'équipe : l'administration est chargée avant de lancer les écoutes qui dépendent de ses droits
+  if (store.isAdmin) { try { await loadAdmin(); } catch (e) { console.warn('admin', e); } }
   // compte créé avec un e-mail et pas encore confirmé : écran de confirmation avant tout (les comptes existants ne sont pas concernés)
   if (!store.anon && !store.isAdmin) secGate(store, () => lang).catch(e => console.warn(e));
   // accompagnement et assistance dans toutes les applications : guide (Speed Go), conseils de première commande, messages d'état,
@@ -2589,11 +2602,14 @@ route_();
   // en direct que chaque commande réveillait chez TOUS les chauffeurs en ligne (1 lecture × chauffeurs × commandes)
   if (APP === 'driver' || view() === 'pro') { let demAt = 0; const dem = () => { if (document.hidden || Date.now() - demAt < 3600e3) return; demAt = Date.now(); store.query('demand', [], 24).then(d => { DEM = {}; (d || []).forEach(x => { DEM[x.id] = +x.n || 0; }); if (view() === 'pro') renderPro(); }).catch(() => { demAt = 0; }); };
     dem(); setInterval(dem, 5 * 60e3); document.addEventListener('visibilitychange', dem); store.watchDoc('rush', 'now', d => { RUSH = d; if (view() === 'pro') renderPro(); }); }
-  FLEET.start(FST ? FST.fleet : UID);
+  // Écoutes propres à une appli : seulement dans l'appli qui s'en sert (chaque appli est une adresse / un APK à part).
+  // Sans « app » (page d'accueil, administration, liens #…) : tout comme avant. Économise ~15 lectures à chaque ouverture de Speed Go.
+  const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go' };
+  if (NEED.fleet) { fleetStartId = FST ? FST.fleet : UID; FLEET.start(fleetStartId); }
   if (FST || acctRole() === 'fstaff') store.watchDoc('fstaff', UID, d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
     const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
-  STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
-  store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
+  if (NEED.stm) STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
+  if (NEED.pro || NEED.resto) store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
   store.watchDoc('pros', UID, d => {
     { const was = proSt; proSt = d ? d.status || 'pending' : null; if (was !== proSt) setTimeout(nearTick, 0); } ls.set('osgo-prost', proSt || ''); myCashMax = d && d.cashMax != null && d.cashMax !== '' ? +d.cashMax : null;
     if (!pSync && me.name && view() === 'pro' && isReg('pro')) { pSync = true; if (d && (+me.updatedAt || 0) > (+d.updatedAt || 0) || d && !!d.online !== !!me.online) saveMe(); } if (window.__speedOpenWatch) window.__speedOpenWatch(); myAv = (d && d.av) || ''; me.fleet = (d && d.fleet) || ''; me.fleetName = (d && d.fleetName) || ''; PROD = d || null; try { wsWatch(me.fleet); wsRecalc(); } catch (e) { console.warn(e); }
@@ -2604,7 +2620,7 @@ route_();
     if (d && !d.av && !avTry) { avTry = true; store.get('ids/' + UID + '/photos', 'selfie').then(x => x && thumb(x.img)).then(a => { if (a) put('pros', UID, { av: a }, true); }).catch(() => {}); }
     render();
   });
-  startRestoWatch(rid0());
+  if (NEED.resto || STF) startRestoWatch(rid0());
   if (STF || acctRole() === 'staff') store.watchDoc('staff', UID, d => {
     if (!d) { if (STF) { STF = null; ls.set('osgo-staff', ''); try { localStorage.removeItem('osgo-staff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
     const n = { rid: d.rid, perms: d.perms || [], name: d.name || '' }, ch = !STF || STF.rid !== n.rid; STF = n; ls.set('osgo-staff', JSON.stringify(n)); if (ch) startRestoWatch(n.rid); render(); });
@@ -2627,12 +2643,12 @@ route_();
     if (d && restoSt === 'approved' && !imgMigT && (!STF || sp('menu')) && (d.menu || []).some(m => okImg(m.ph))) imgMigT = setTimeout(() => saveResto(), 3000);
     render(); }));
   }
-  ADMIN.watch(store);
+  SESSION = true; ADMIN.watch(store);
   sync(true, store.mode === 'demo' ? 'demo' : 'syncFb');
   store.watch('orders', [['cid', '==', UID]], d => { W.mine = d; mergeOrders(); });
   // missions libres : lisibles seulement par un chauffeur validé (règle Firestore) → écoute lancée à la validation
   window.__speedOpenWatch = () => { if (!offStop && proSt === 'approved') { offStop = store.watch('orders', [['disp.pid', '==', UID]], d => { W.offd = d; mergeOrders(); }); store.watch('cashset', [['who', '==', UID]], d => { CASHS = d || []; renderPro(); }); store.watch('refresp', [['who', '==', UID]], d => { RESP = d || []; renderPro(); }); } nearTick(); }; window.__speedOpenWatch();
-  store.watch('orders', [['pid', '==', UID]], d => { W.pro = d; mergeOrders(); });
+  if (NEED.pro) store.watch('orders', [['pid', '==', UID]], d => { W.pro = d; mergeOrders(); });
   // équipe : commandes des 90 derniers jours (plus ancien : exports et relevés), au lieu de « tout » limité à 300
   if (store.isAdmin && (ADMIN.canR('orders') || ADMIN.canR('finance'))) { store.watch('orders', [['createdAt', '>=', Date.now() - 90 * 864e5]], d => { W.all = d; window.__admOrdAt = Date.now(); mergeOrders(); }, 20000);
     // commandes en cours, quelle que soit la date de leur téléphone (horloge fausse, créées hors de la période) : toujours visibles
@@ -2899,7 +2915,7 @@ Object.assign(T.en, { dgT: 'Why am I not receiving orders?', dgBtn: '🔎 Diagno
 
 // ---------- dernière version publiée ? (ancien cache du téléphone : mise à jour forcée) ----------
 const APPV_NOW = ((document.querySelector('script[src*="app.js"]') || {}).src || '').split('v=')[1] || '';
-async function forceUpdate() { try { const r = await navigator.serviceWorker?.getRegistrations?.(); for (const x of r || []) await x.unregister(); } catch (e) {} try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {} location.reload(); }
+async function forceUpdate() { try { const r = await navigator.serviceWorker?.getRegistrations?.(); for (const x of r || []) await x.unregister(); } catch (e) {} try { for (const k of await caches.keys()) if (/^osgo-/.test(k) && k !== 'osgo-assets') await caches.delete(k); } catch (e) {} /* garde les photos (speed-mimg) et les fichiers versionnés par leur contenu (osgo-assets) : pas de nouveau téléchargement inutile */ location.reload(); }
 window.speedForceUpdate = forceUpdate;
 // vérifiée au démarrage, puis à chaque retour dans l'appli (au plus toutes les 10 min) et toutes les 30 min :
 // une appli restée ouverte des jours (chauffeur en ligne) reçoit aussi la nouvelle version, sans désinstaller.
@@ -2907,12 +2923,12 @@ window.speedForceUpdate = forceUpdate;
 let updAt = 0;
 const updBusy = () => { const a = document.activeElement; return !!document.getElementById('lchat') || !!document.querySelector('.chatm:not([hidden])') || !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
 function checkUpd(force) {
-  if (!APPV_NOW || APPV_NOW === '__V__' || /localhost|127\.0\.0\.1/.test(location.hostname)) return;
+  if (!APPV_NOW || APPV_NOW === '__' + 'V__' || /localhost|127\.0\.0\.1/.test(location.hostname)) return;
   const now = Date.now(); if (!force && now - updAt < 10 * 60e3) return; updAt = now;
   fetch('v.json?d=' + now, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
-    if (!j || !j.v || j.v === APPV_NOW) return; if (sessionStorage.getItem('osgo-upd') === j.v) return;
+    if (!j || !j.v) return; const jv = j.a || j.v; if (jv === APPV_NOW) return; if (sessionStorage.getItem('osgo-upd') === jv) return; // « a » : version de app.js (empreinte de son contenu)
     if (updBusy()) { updAt = 0; return; } // réessayé au prochain retour / contrôle
-    sessionStorage.setItem('osgo-upd', j.v); forceUpdate(); // une seule fois par version
+    sessionStorage.setItem('osgo-upd', jv); forceUpdate(); // une seule fois par version
   }).catch(() => {});
 }
 setTimeout(() => checkUpd(true), 3000);

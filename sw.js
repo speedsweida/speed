@@ -1,18 +1,29 @@
 // Service worker : garde l'appli disponible hors connexion (pas les cartes ni les données).
-const V = 'osgo-__V__';
+// Deux réserves : « osgo-<version> » pour les pages, « osgo-assets » pour les fichiers, gardée d'une mise à jour à l'autre :
+// chaque fichier versionné porte l'empreinte de son contenu (?v=…), donc seul ce qui a changé est retéléchargé.
+// Les photos des plats (speed-mimg-…) ne sont plus effacées à chaque mise à jour (moins de lectures Firebase).
+const V = 'osgo-__V__', A = 'osgo-assets';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => /^osgo-/.test(x) && x !== V && x !== A).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+// une seule version par fichier dans la réserve : la nouvelle remplace l'ancienne
+const putAsset = (req, res) => caches.open(A).then(c => c.keys().then(ks => { const u = new URL(req.url); return Promise.all(ks.filter(k => { const x = new URL(k.url); return x.pathname === u.pathname && x.search !== u.search; }).map(k => c.delete(k))); }).then(() => c.put(req, res)));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // cartes, Firebase, itinéraires : toujours en ligne
-  const keep = r => { if (r && r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; };
-  // fichiers versionnés (?v=…), bibliothèques, polices, sons, icônes : depuis le téléphone tout de suite (réseau lent en Syrie)
-  if (u.searchParams.has('v') || /\/(vendor|fonts|sounds|icons|img)\//.test(u.pathname)) {
-    e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(keep)));
+  // fichiers versionnés (?v=empreinte) : depuis le téléphone tout de suite (réseau lent en Syrie), jamais modifiés
+  if (u.searchParams.has('v')) {
+    e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) putAsset(e.request, r.clone()); return r; })));
+    return;
+  }
+  // bibliothèques, polices, sons, icônes, images (sans version) : copie du téléphone tout de suite, mise à jour en arrière-plan
+  if (/\/(vendor|fonts|sounds|icons|img)\//.test(u.pathname)) {
+    const net = fetch(e.request).then(r => { if (r && r.ok) { const c2 = r.clone(); caches.open(A).then(c => c.put(e.request, c2)); } return r; });
+    e.respondWith(caches.match(e.request).then(c => { if (c) { e.waitUntil(net.catch(() => {})); return c; } return net; }));
     return;
   }
   // page : la dernière version si le réseau répond en moins de 4 s, sinon la copie gardée (mise à jour en arrière-plan)
+  const keep = r => { if (r && r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; };
   const net = fetch(e.request, { cache: 'no-cache' }).then(keep);
   e.respondWith(Promise.race([net, new Promise(r => setTimeout(r, 4000))]).then(r => r || caches.match(e.request).then(c => c || net)).catch(() => caches.match(e.request)));
 });
