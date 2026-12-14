@@ -29,7 +29,7 @@ with sync_playwright() as p:
     #D.evaluate("document.querySelector('#ptog').click()"); D.wait_for_timeout(800)
     C=page('cliX','0990000002@t',"d.private=d.private||{};d.private.cliX={role:'client',client:{fn:'Lina',ln:'L',ph:'0990000002',em:'l@l.l',vil:'soueida-centre'}}","http://localhost:8766/?app=go")
     C.click('[data-s="taxi"]'); C.wait_for_timeout(800)
-    C.click('#xsch summary'); import datetime; C.fill('#schat', (datetime.datetime.now()+datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M'))
+    C.evaluate("(()=>{const b=document.querySelector('#txmore');if(b&&!b.hidden&&!document.querySelector('#cform').classList.contains('more'))b.click()})()"); C.click('#xsch summary'); import datetime; C.fill('#schat', (datetime.datetime.now()+datetime.timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M'))
     C.click('#xfor summary'); C.fill('#forn','Hiba'); C.fill('#forp','0944555666'); C.wait_for_timeout(300)
     C.click('#csend'); C.wait_for_timeout(1500)
     o=[(k,v) for k,v in db(C)['orders'].items() if v.get('cid')=='cliX'][0]; print('order', o[1].get('sched') is not None, o[1].get('cname'), o[1].get('forN'), db(C)['contacts'][o[0]]['cphone'])

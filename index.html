@@ -106,7 +106,8 @@
       <div class="pickbtns"><button type="button" class="pickb" data-pick="from"></button><button type="button" class="pickb" data-pick="to"></button></div>
       <div class="map"><div id="cmap" class="lmap"></div><button class="mypos" id="mypos" data-i="myPos"></button></div>
       <p class="note" data-i="pinHint"></p>
-      <label><span data-i="pnote"></span><input id="pnote" maxlength="120" data-ip="pnotePh"></label>
+      <button type="button" class="txmore" id="txmore" aria-expanded="false" hidden><span data-i="txMore"></span><i id="txmoren"></i></button>
+      <label id="lpnote"><span data-i="pnote"></span><input id="pnote" maxlength="120" data-ip="pnotePh"></label>
       <details class="xcpn" id="xcpn"><summary data-i="cpnT"></summary><div class="row"><input id="cpnin" maxlength="20" autocapitalize="characters" autocomplete="off" data-ip="cpnPh"><button type="button" data-a="cpnApply" data-i="cpnApply"></button></div><p class="note" id="cpnmsg" aria-live="polite"></p></details>
       <div class="xopts" id="xopts"><div class="xtip" id="xtip"><span><b data-i="tipT"></b> <small data-i="tipS"></small></span><div class="tipc"><button type="button" class="on" data-tip="0" data-i="tipN"></button><button type="button" data-tip="5">5 %</button><button type="button" data-tip="10">10 %</button><button type="button" data-tip="15">15 %</button></div></div><details id="xsch"><summary data-i="schT"></summary><label><span data-i="schL"></span><input id="schat" type="datetime-local"></label><p class="note" data-i="schS"></p></details>
       <details id="xfor"><summary data-i="forT"></summary><div class="row"><label><span data-i="forN"></span><input id="forn" maxlength="40"></label><label><span data-i="forP"></span><input id="forp" type="tel" maxlength="20"></label></div><p class="note" data-i="forS"></p></details></div>
@@ -118,7 +119,7 @@
       </div></div>
     </div>
     <div class="pane" id="c-offers"></div>
-    <div class="pane" id="c-list"><h2 style="font-size:28px" data-i="myReq"></h2><div id="ctrackw" hidden><div class="oh"><span data-i="track"></span><span class="note" id="ctrackinfo"></span><b class="txeta" id="ctrketa"></b></div><div class="map"><div id="ctrack" class="lmap"></div></div></div><div id="cmtools"></div><div id="cmine" style="display:flex;flex-direction:column;gap:12px"></div></div>
+    <div class="pane" id="c-list"><h2 style="font-size:28px" data-i="myReq"></h2><div id="ctrackw" hidden><div class="oh"><span data-i="track"></span><span class="note" id="ctrackinfo"></span><b class="txeta" id="ctrketa"></b><div class="txdrv" id="ctrkdrv"></div></div><div class="map"><div id="ctrack" class="lmap"></div></div></div><div id="cmtools"></div><div id="cmine" style="display:flex;flex-direction:column;gap:12px"></div></div>
     <div class="pane" id="c-me">
       <div id="canon" class="card" hidden><b data-i="anonT"></b><p class="note" data-i="anonS"></p><button type="button" class="pri gbig" data-a="login" data-i="anonB"></button></div>
       <h2 style="font-size:28px" data-i="myProfile"></h2>
@@ -352,7 +353,7 @@
   </div>
 </div>
 
-<script>/* cadre de l'appli affiché tout de suite (sens de lecture, langue, thème), pendant que le code se charge : réseau lent */try{var L=localStorage,lg=L.getItem("osgo-lang")||"ar",th=L.getItem("osgo-theme"),D=document.documentElement;D.lang=lg;D.dir=lg==="ar"?"rtl":"ltr";if(th)D.dataset.theme=th;var td=L.getItem("osgo-txd");if(/^[abc]$/.test(td||""))D.dataset.txd=td;var q=new URLSearchParams(location.search).get("app"),v={go:"client",driver:"pro",store:"resto",fleet:"fleet",pro:"spro"}[window.SPEED_APP||q];if(v&&!location.hash.slice(1)&&!window.SPEED_PAGE){var e=document.getElementById("v-"+v);if(e)e.hidden=false}}catch(x){}</script>
+<script>/* cadre de l'appli affiché tout de suite (sens de lecture, langue, thème), pendant que le code se charge : réseau lent */try{var L=localStorage,lg=L.getItem("osgo-lang")||"ar",th=L.getItem("osgo-theme"),D=document.documentElement;D.lang=lg;D.dir=lg==="ar"?"rtl":"ltr";if(th)D.dataset.theme=th;var q=new URLSearchParams(location.search).get("app"),v={go:"client",driver:"pro",store:"resto",fleet:"fleet",pro:"spro"}[window.SPEED_APP||q];if(v&&!location.hash.slice(1)&&!window.SPEED_PAGE){var e=document.getElementById("v-"+v);if(e)e.hidden=false}}catch(x){}</script>
 <script src="js/vendor/leaflet/leaflet.js"></script>
 <script>__bm("leaflet")</script>
 <script type="module" src="js/app.js?v=__V__"></script>
