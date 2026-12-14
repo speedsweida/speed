@@ -14,7 +14,8 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  group: pages
+  # une publication de main n'est plus annulée par le déclenchement (ignoré) venant des tests d'une PR
+  group: pages-${{ github.event.workflow_run.head_branch || github.ref_name }}
   cancel-in-progress: true
 jobs:
   deploy:

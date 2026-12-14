@@ -6,6 +6,8 @@
 //   store.take(orderId, patch)  -> true si la mission était encore libre (transaction)
 //   store.batch([[collection, id, data], ...]) -> écritures groupées (tout ou rien), fusion
 //   store.nextNo()              -> numéro de commande (4 chiffres, 100 compteurs répartis)
+//   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
+//                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
@@ -126,6 +128,16 @@ async function firebaseStore() {
         cb(snap.exists() ? { ...snap.data(), id: snap.id } : null);
       }, () => unavailable());
     },
+    // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur
+    // Firebase avec la commande elle-même ; les règles vérifient « ancien + 1 » et le lien compteur ↔ commande : jamais deux fois le même.
+    async seqBatch(key, field, ops, i) {
+      return F.runTransaction(db, async tx => {
+        const cr = F.doc(db, 'counters', key), s = await tx.get(cr), n = (s.exists() ? +s.data().n || 0 : 0) + 1, [c, id, d] = ops[i];
+        tx.set(cr, { n, oid: id });
+        ops.forEach(([c2, id2, d2], j) => tx.set(F.doc(db, c2, id2), j === i ? { ...d, [field]: n, no: String(n).padStart(4, '0') } : d2, { merge: true }));
+        return n;
+      }, { maxAttempts: 30 });
+    },
     async take(id, patch) {
       return F.runTransaction(db, async tx => {
         const r = F.doc(db, 'orders', id), s = await tx.get(r);
@@ -223,6 +235,8 @@ function demoStore() {
     async query(c, filters, lim) { fresh(); const L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).slice(0, lim || 50); mr(c, Math.max(1, L.length)); L.forEach(d => { M.b += JSON.stringify(d).length; }); return L; },
     async get(c, id) { mr(c, 1); { const x = data[c] && data[c][id]; if (x) M.b += JSON.stringify(x).length; } fresh(); const d = data[c] && data[c][id]; return d ? { id, ...d } : null; },
     async nextNo() { fresh(); const c = (data.counters = data.counters || {}), k = Math.floor(Math.random() * 100), id = 'o' + String(k).padStart(2, '0'); const n = c[id] ? ((+c[id].n || 0) + 1) % 100 : 0; c[id] = { n }; save(); return k * 100 + n; },
+    async seqBatch(key, field, ops, i) { fresh(); mr('counters', 1); const c = (data.counters = data.counters || {}), n = ((c[key] && +c[key].n) || 0) + 1; c[key] = { n, oid: ops[i][1] }; M.w += ops.length + 1;
+      ops.forEach(([c2, id2, d2], j) => { data[c2] = data[c2] || {}; data[c2][id2] = { ...(data[c2][id2] || {}), ...(j === i ? { ...d2, [field]: n, no: String(n).padStart(4, '0') } : d2) }; }); save(); return n; },
     async take(id, patch) { fresh(); const o = data.orders && data.orders[id]; if (!o || o.status !== 0) return false; data.orders[id] = { ...o, ...patch }; save(); return true; }
   };
 }
