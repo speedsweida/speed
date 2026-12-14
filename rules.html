@@ -18,9 +18,11 @@ ol{padding-inline-start:22px}textarea{width:100%;height:220px;background:#141e3d
 <script>
 fetch('firestore.rules?d=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(x => { document.getElementById('r').value = x;
   // les règles publiées sont-elles celles de cette page ? (le document « rulesv/<version> » n'est lisible qu'avec les dernières règles)
-  const m = /match \/rulesv\/\{v\}[\s\S]*?v == '([^']+)'/.exec(x), v = m ? m[1] : '', st = document.getElementById('st'); document.getElementById('vv').textContent = v;
+  // marqueur : « v == 'x' » ou « v in ['x', 'y'] » (plusieurs versions acceptées) → le plus récent = le dernier de la liste
+  const m = /match \/rulesv\/\{v\}\s*\{\s*allow get: if v (?:==|in) ([^;]+);/.exec(x), L = m ? (m[1].match(/'[^']+'/g) || []) : [], v = L.length ? L[L.length - 1].slice(1, -1) : '', st = document.getElementById('st'); document.getElementById('vv').textContent = v;
   fetch('https://firestore.googleapis.com/v1/projects/osgo-soueida/databases/(default)/documents/rulesv/' + encodeURIComponent(v) + '?key=AIzaSyBj2JmKFIIzfe_ZdPNMHOGEJTPRWRQ5WJI', { cache: 'no-store' })
     .then(r => { const ok = r.status === 404 || r.status === 200; st.style.background = ok ? '#0f5132' : '#6b1d1d';
+      if (!v) { st.style.background = '#6b1d1d'; st.textContent = 'Vérification impossible : marqueur de version introuvable dans les règles.'; return; }
       st.textContent = ok ? '✅ Les règles publiées sont à jour (version ' + v + ').' : '❌ Les règles publiées sont ANCIENNES : copiez-les et publiez-les (version attendue ' + v + ').'; })
     .catch(() => { st.textContent = 'Vérification impossible (réseau). Réessayez.'; }); });
 document.getElementById('cp').onclick = async () => { const t = document.getElementById('r'); try { await navigator.clipboard.writeText(t.value); } catch (e) { t.select(); document.execCommand('copy'); } document.getElementById('ok').textContent = '✓ Copié (' + t.value.split('\n').length + ' lignes). Ouvrez maintenant la console.'; };
