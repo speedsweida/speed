@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
-import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
+import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit, demoFleetMigrationStep, planFleetHierarchyResume, verifyFleetHierarchySplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
 import { projectionSelfTest, reconcileFleetOrderInTransaction, applyFleetProjectionPatchInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
@@ -263,6 +263,82 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     if (created) await env.withSecurityRulesDisabled(c => c.firestore().doc(relative).delete());
   }
 }
+// Exercise the reusable demo migration step against the real loopback emulator.
+// The isolated demo project and explicit fixture paths are NOT a production
+// inventory. No deployment, marker, credentials or production endpoint.
+{
+  const root='projects/demo-speed-fleet-step/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/'+root;
+  const paths=['fleets/a','fleets/b','fleetaccounts/a','fleetaccounts/b','orders/o','fleets/a/history/x'];
+  const names=paths.map(p=>root+'/'+p);
+  const scope=['fleets','fleetaccounts','orders'];
+  const rest=async(suffix,body)=>{
+    const response=await fetch(base+suffix,{method:'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!response.ok)throw Error('demo step emulator HTTP '+response.status);
+    return response.json();
+  };
+  const write=writes=>rest(':commit',{writes});
+  const create=(p,fields)=>({update:{name:root+'/'+p,fields},currentDocument:{exists:false}});
+  const norm=t=>{
+    const m=typeof t==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(t);
+    if(!m)throw Error('invalid fixture timestamp');
+    return m[1]+'.'+(m[2]||'').padEnd(9,'0');
+  };
+  const capture=async()=>{
+    const first=await rest(':batchGet',{documents:[root+'/orders/o']});
+    if(!Array.isArray(first)||first.length!==1||first[0].found?.name!==root+'/orders/o')throw Error('missing fixture pin');
+    const readTime=first[0].readTime,pin=norm(readTime);
+    const rows=await rest(':batchGet',{documents:names,readTime});
+    if(!Array.isArray(rows)||rows.length!==names.length||
+      new Set(rows.map(r=>r.found?.name||r.missing)).size!==names.length||
+      rows.some(r=>!names.includes(r.found?.name||r.missing)||norm(r.readTime)!==pin||
+        Boolean(r.found)===Boolean(r.missing)))throw Error('invalid fixture capture');
+    return {version:1,root,scope,readTime,documents:rows.filter(r=>r.found).map(r=>r.found),missingParents:[]};
+  };
+  const share={integerValue:'0'}, exp={arrayValue:{values:[{integerValue:'9223372036854775807'}]}};
+  const rejects=async fn=>{try{await fn();return false}catch{return true}};
+  let commits=0,reads=0,stage='seed';
+  try{
+    await write([create('fleets/a',{share,status:{stringValue:'approved'}}),
+      create('fleets/b',{exp}),create('fleetaccounts/b',{exp}),
+      create('orders/o',{total:{integerValue:'99'}}),create('fleets/a/history/x',{note:{stringValue:'fixture'}})]);
+    stage='backup';const original=await capture();
+    const run=(current,over={})=>demoFleetMigrationStep({original,current,
+      commitAtomic:async q=>{if(q.root!==root||q.writes.length!==2)throw Error('invalid demo write');commits++;return write(q.writes);},
+      captureCurrent:async()=>{reads++;return capture();},...over});
+    stage='ambiguous receipt';
+    const ambiguous=await rejects(()=>run(original,{commitAtomic:async q=>{commits++;await write(q.writes);throw Error('simulated lost response');}}));
+    const mid=await capture();
+    t2('fleet demo step REST: committed lost response requires reconciliation, no retry',ambiguous&&commits===1&&reads===0&&
+      planFleetHierarchyResume(original,mid).completed===1);
+    stage='stale source';
+    const stale=mid;
+    // Same typed value, new version: stale optimistic precondition must reject.
+    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
+    // A no-op commit may keep the updateTime; force a change and restore it.
+    await write([{update:{name:root+'/fleets/b',fields:{exp:{nullValue:null}}},updateMask:{fieldPaths:['exp']}}]);
+    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
+    const fresh=await capture();
+    const oldReads=reads;
+    t2('fleet demo step REST: stale source version rejects entire pair',await rejects(()=>run(stale))&&reads===oldReads&&
+      planFleetHierarchyResume(original,await capture()).completed===1);
+    stage='resume';const outcome=await run(fresh);
+    const final=await capture();
+    t2('fleet demo step REST: fresh resume completes exactly one pending pair',
+      isDeepStrictEqual(outcome,{completed:2,total:2,pending:0})&&verifyFleetHierarchySplit(original,final));
+    t2('fleet demo step REST: exact typed descendant and order values retained',final.documents.some(d=>d.name===root+'/fleets/a/history/x'&&d.fields.note.stringValue==='fixture')&&
+      final.documents.some(d=>d.name===root+'/orders/o'&&d.fields.total.integerValue==='99'));
+    const prevCommits=commits,prevReads=reads;
+    t2('fleet demo step REST: completed rerun performs no writes or reads',
+      (await run(final)).pending===0&&commits===prevCommits&&reads===prevReads);
+    t2('fleet demo step REST: no financial fields remain in operational fleet documents',
+      final.documents.filter(d=>d.name===root+'/fleets/a'||d.name===root+'/fleets/b').every(d=>
+        !['exp','share','shares','hmax','contracts'].some(k=>Object.hasOwn(d.fields||{},k))));
+  }catch{t2('fleet demo step REST: isolated emulator integration failed',false,{stage});}
+  finally{await write(names.map(name=>({delete:name})));}
+}
+
 // Exercise the exact REST write plans against Firestore, not only SDK transactions.
 {
   const root = 'projects/speed-test/databases/(default)/documents';
