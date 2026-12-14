@@ -31,6 +31,8 @@ jobs:
       - name: Préparer le site
         if: steps.cfg.outputs.ok == '1'
         run: |
+          # fichiers JavaScript / CSS minifiés à la publication (même version d'esbuild partout : GitHub = Cloudflare)
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null 2>&1 || echo "::warning::esbuild indisponible : site publié sans minification"
           S=$(git rev-parse --short=8 HEAD)
           python3 scripts/build_site.py _site $S
       - name: Ajouter les applis Android (APK) et leur numéro de version

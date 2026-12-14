@@ -191,3 +191,10 @@ small.usd{display:block;font-size:12px;font-weight:600;color:var(--mut);margin-t
 .rcovi{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .rcovb{cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 #v-client .mitem>div:not(.qty){display:flex;flex-direction:column;gap:3px}
+
+/* pendant le chargement (réseau lent) : silhouettes de l'accueil à la place d'un écran vide ; disparaissent dès que l'accueil est prêt */
+@keyframes gsk{0%{background-position:100% 0}100%{background-position:-100% 0}}
+#v-client #cgrid:empty{display:grid;gap:12px}
+#v-client #cgrid:empty::before,#v-client #cgrid:empty::after{content:"";display:block;border-radius:18px;background:linear-gradient(90deg,var(--card) 30%,var(--gsoft) 50%,var(--card) 70%);background-size:200% 100%;animation:gsk 1.4s linear infinite}
+#v-client #cgrid:empty::before{height:52px}
+#v-client #cgrid:empty::after{height:150px}
