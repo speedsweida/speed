@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v28-2026-12-14 — proposition de confidentialité Fleet, non publiée ; conserve les numéros séquentiels et le marqueur de compatibilité de v27.
+// VERSION DES RÈGLES : v29-2026-12-14 — candidat confidentialité Fleet (non publié), conserve v28 fiche véhicule vérifiée et v27 numéros séquentiels.
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -1073,9 +1073,38 @@ service cloud.firestore {
                     && request.resource.data.n is string && request.resource.data.n.size() <= 80 && request.resource.data.by == me();
       allow update, delete: if false;
     }
+    // ---------- Fiche véhicule vérifiée (v28) ----------
+    // vcard/{chauffeur} : écrite UNIQUEMENT par l'équipe Speed (droit « drivers ») après vérification ; le chauffeur la lit, ne peut jamais la changer.
+    // c = { uid, name, plate, veh, fv (véhicule de flotte attribué au moment de la validation), model?, color?, av? (photo validée) }
+    function vcOk(c, uid) { return c is map && c.keys().hasOnly(['uid', 'name', 'plate', 'veh', 'fv', 'model', 'color', 'av']) && c.keys().hasAll(['uid', 'name', 'plate', 'veh', 'fv'])
+        && c.uid == uid && c.name is string && c.name.size() <= 60 && c.plate is string && c.plate.size() >= 2 && c.plate.size() <= 20
+        && c.veh is int && c.fv is string && c.fv.size() <= 40
+        && (!('model' in c) || (c.model is string && c.model.size() <= 40)) && (!('color' in c) || (c.color is string && c.color.size() <= 30))
+        && (!('av' in c) || (c.av is string && c.av.size() <= 300000 && c.av.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))); }
+    match /vcard/{uid} {
+      allow get: if authed() && (uid == me() || canR('drivers'));
+      allow list: if canR('drivers');
+      allow create, update: if can('drivers') && request.resource.data.keys().hasOnly(['c', 'by', 'byn', 'at']) && vcOk(request.resource.data.c, uid)
+                    && request.resource.data.by == me() && request.resource.data.get('byn', '') is string && request.resource.data.get('byn', '').size() <= 40 && request.resource.data.at is int;
+      allow delete: if can('drivers');
+    }
+    // ocard/{commande} : copie EXACTE de la fiche vérifiée du chauffeur qui a accepté la course, faite par ce chauffeur pendant la course.
+    // Lisible seulement par le client de la course, le chauffeur lui-même et l'équipe Speed (commandes ou chauffeurs) — jamais par une flotte, un restaurant ou un autre client.
+    // Véhicule de flotte changé depuis la validation (pros.fleetVeh ≠ fiche.fv) : copie refusée, donc rien d'affiché. Jamais le dossier privé (private/…).
+    match /ocard/{oid} {
+      function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      function vme() { return get(/databases/$(db)/documents/vcard/$(me())).data; }
+      allow get: if authed() && (ord().get('cid', '') == me() || resource.data.c.uid == me() || canR('orders') || canR('drivers'));
+      allow list: if false;
+      allow create, update: if proOk() && ord().get('pid', '') == me() && ord().get('status', -9) in [1, 2] && ord().get('service', '') == 'taxi'
+                    && exists(/databases/$(db)/documents/vcard/$(me())) && request.resource.data.keys().hasOnly(['c']) && request.resource.data.c == vme().c
+                    && vme().c.uid == me() && vme().c.fv == get(/databases/$(db)/documents/pros/$(me())).data.get('fleetVeh', '');
+      allow delete: if can('orders') || can('drivers');
+    }
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
+    // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
     match /rulesv/{v} {
-      allow get: if v == 'v27-2026-12-14';
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-14'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {

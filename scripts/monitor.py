@@ -14,7 +14,7 @@ from robot_sync import http, val, enc, KEY, FS, EMAIL, PW, GH, REPO, ROOT
 HOSTS = os.environ.get('MON_HOSTS', 'https://speedsweida.com,https://speedsweida.pages.dev,https://pro.speedsweida.com').split(',')
 APPS = [('Speed Go', '/?app=go', '#v-client, #v-home'), ('Speed Driver', '/?app=driver', '#v-pro, #v-preg'),
         ('Speed Store', '/?app=store', '#v-resto, #v-rreg'), ('Speed Fleet', '/?app=fleet', '#v-fleet'), ('Speed Pro', '/?app=pro', '#v-spro, #v-preg')]
-RULESV = re.search(r'rulesv/\{v\}\s*\{\s*allow get: if v == \'([^\']+)\'', open(f'{ROOT}/firestore.rules').read()).group(1)
+RULESV = re.findall(r"'([^']+)'", re.search(r'rulesv/\{v\}\s*\{\s*allow get: if v (?:==|in) ([^;]+);', open(f'{ROOT}/firestore.rules').read()).group(1))[-1]  # marqueur le plus récent (le dernier de la liste)
 NTFY = os.environ.get('NTFY_TOPIC', '').strip()
 ROLLBACK_H = 6          # une mise à jour peut être annulée automatiquement pendant 6 h après sa publication
 SPIKE_DEVICES = 5       # pic : au moins 5 téléphones différents qui plantent sur la nouvelle version en 30 min

@@ -368,6 +368,23 @@ export function initAdmin(ctx) {
     if (lgTel) add('login', lgTel, 'tel:' + lgTel.replace(/[^0-9+]/g, '')); add('plate', d.plate); add('vil', d.vil ? nm(d.vil) : ''); add('ra', d.ra ? nm(d.ra) : ''); add('nv', d.nv); add('at', d.at ? fdt(d.at) : ''); add('id', spid(uid));
     return `<div class="ffile"><h4>📁 ${esc(t('ff_title'))}</h4><div class="ffg">${L.join('')}</div>${(extra && extra.pics) || ''}</div>`;
   }
+  // Fiche véhicule vérifiée (vcard/{chauffeur}) : seule source de la plaque, du modèle, de la couleur, du nom et de la photo montrés au client de la course.
+  // Le chauffeur ne peut ni l'écrire ni la changer (règles Firebase). Véhicule de flotte : liée au véhicule attribué (fleetVeh) ; s'il change, elle ne s'affiche plus.
+  const VT = { fr: { t: 'Fiche véhicule vérifiée (montrée au client de la course)', pl: 'Plaque', mo: 'Modèle', co: 'Couleur', av: 'Photo de profil vérifiée', sv: 'Valider la fiche', rm: 'Retirer la fiche', no: 'Aucune fiche validée : le client ne voit ni plaque ni modèle.', ok: (d, b) => `Validée le ${d}${b ? ' par ' + b : ''}`, fv: 'Véhicule de flotte changé depuis la validation : la fiche ne s\'affiche plus, à revalider.', err: 'Plaque obligatoire (2 à 20 caractères).', src: 'Pré-rempli depuis', srcF: 'le véhicule de flotte attribué', srcP: 'le dossier d\'inscription' },
+    ar: { t: 'بطاقة المركبة الموثّقة (تظهر لزبون الرحلة)', pl: 'اللوحة', mo: 'الطراز', co: 'اللون', av: 'صورة الملف الشخصي موثّقة', sv: 'توثيق البطاقة', rm: 'إزالة البطاقة', no: 'لا توجد بطاقة موثّقة: الزبون لا يرى اللوحة ولا الطراز.', ok: (d, b) => `وُثّقت في ${d}${b ? ' بواسطة ' + b : ''}`, fv: 'تغيّرت مركبة الأسطول منذ التوثيق: البطاقة لا تظهر، يجب توثيقها من جديد.', err: 'اللوحة مطلوبة (من 2 إلى 20 حرفاً).', src: 'معبّأ مسبقاً من', srcF: 'مركبة الأسطول المخصّصة', srcP: 'ملف التسجيل' },
+    en: { t: 'Verified vehicle card (shown to the ride\'s client)', pl: 'Plate', mo: 'Model', co: 'Colour', av: 'Verified profile photo', sv: 'Validate card', rm: 'Remove card', no: 'No validated card: the client sees no plate or model.', ok: (d, b) => `Validated on ${d}${b ? ' by ' + b : ''}`, fv: 'Fleet vehicle changed since validation: the card is no longer shown, validate again.', err: 'Plate required (2 to 20 characters).', src: 'Pre-filled from', srcF: 'the assigned fleet vehicle', srcP: 'the registration file' } };
+  const vt = k => (VT[lang()] || VT.fr)[k];
+  function vcardBox(x, o) {
+    if (!canR('drivers')) return '';
+    const vc = o.vc && o.vc.c, fl = x.fleet ? (S.fleets || []).find(f => f.id === x.fleet) : null, fv = x.fleetVeh ? ((fl && fl.vehicles) || []).find(v => v.id === x.fleetVeh) : null;
+    const pre = vc || { plate: fv ? fv.plate : ((o.priv && o.priv.pro && o.priv.pro.plate) || ''), model: fv ? fv.model || '' : '', color: '' }, stale = vc && (vc.fv || '') !== (x.fleetVeh || '');
+    const st = vc ? `<p class="note">✓ ${esc(vt('ok')(fdt(o.vc.at || 0), o.vc.byn || ''))}</p>` : `<p class="note">${esc(vt('no'))}</p>`;
+    const ed = can('drivers'), dis = ed ? '' : ' disabled';
+    return `<div class="ffile vcbox"><h4>🪪 ${esc(vt('t'))}</h4>${st}${stale ? `<p class="note err">⚠️ ${esc(vt('fv'))}</p>` : ''}${!vc ? `<p class="note">${esc(vt('src'))} ${esc(fv ? vt('srcF') : vt('srcP'))}</p>` : ''}
+      <div class="row"><label><span>${esc(vt('pl'))}</span><input data-vc="plate" maxlength="20" dir="ltr" value="${esc(pre.plate || '')}"${dis}></label><label><span>${esc(vt('mo'))}</span><input data-vc="model" maxlength="40" value="${esc(pre.model || '')}"${dis}></label><label><span>${esc(vt('co'))}</span><input data-vc="color" maxlength="30" value="${esc(pre.color || '')}"${dis}></label></div>
+      ${okPic(x.av) ? `<label class="chk"><input type="checkbox" data-vc="av"${!vc || vc.av ? ' checked' : ''}${dis}> ${esc(vt('av'))}</label>` : ''}
+      ${ed ? `<div class="acts"><button class="pri" data-aa="vc-save" data-id="${esc(x.id)}">${esc(vt('sv'))}</button>${vc ? `<button data-aa="vc-del" data-id="${esc(x.id)}">${esc(vt('rm'))}</button>` : ''}</div><p class="note err" id="vcerr"></p>` : ''}</div>`;
+  }
   function dossier(kind, x) {
     const o = S.open && S.open.id === x.id ? S.open : null;
     if (!o) return '';
@@ -378,6 +395,7 @@ export function initAdmin(ctx) {
     let h = p ? (o.ed ? `<div class="edbox">${F.map(f => `<label><span>${esc(t('ed_' + f))}</span><input data-ed="${f}" value="${esc(p[f] || '')}" maxlength="60"></label>`).join('')}<div class="acts"><button class="pri" data-aa="x-save" data-k="${kind}" data-id="${esc(x.id)}">${esc(t('ed_save'))}</button><button data-aa="x-edit" data-id="${esc(x.id)}">${esc(t('cancel'))}</button></div><p class="note" id="ederr"></p></div>`
       : `${fullFile(x.id, kind === 'd' ? 'pro' : 'resto', { ...pub, ...p, pics })}<div class="acts"><button data-aa="x-edit" data-id="${esc(x.id)}">✏️ ${esc(t('ed_btn'))}</button></div>`) : fullFile(x.id, kind === 'd' ? 'pro' : 'resto', { ...pub, pics });
     if (kind === 'd') h += `<div class="gal">${o.photos.map(([k, im]) => `<figure>${im && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(im) ? `<img src="${esc(im)}" alt="">` : `<div class="empty">${esc(t('noId'))}</div>`}<figcaption>${esc(t('ph_' + k))}${k === 'check' && o.chkAt ? '<br>' + esc(new Date(o.chkAt).toLocaleString()) : ''}</figcaption></figure>`).join('')}</div>`;
+    if (kind === 'd') h += vcardBox(x, o);
     if (kind === 'r') h += `<div class="note">${(x.menu || []).map(m => esc(m.n) + ' · ' + eur(m.p)).join('<br>')}</div>`;
     return h;
   }
@@ -816,6 +834,23 @@ export function initAdmin(ctx) {
     if (a === 'f-no') await ctx.put('fleets', id, { status: 'suspended' }, true);
     if (a === 'al-seen') await ctx.put('alerts', id, { seen: true, seenAt: Date.now() }, true);
     if (a === 'q-done') await ctx.put('chreq', id, { done: true, doneAt: Date.now() }, true);
+    if (a === 'vc-save' || a === 'vc-del') {
+      if (!can('drivers') || !S.open || S.open.id !== id) return; const x = S.allPros.find(y => y.id === id) || {};
+      b.disabled = true;
+      try {
+        if (a === 'vc-del') { await st.del('vcard', id); S.open.vc = null; ctx.log && ctx.log('vcard-del', id); }
+        else {
+          const box = b.closest('.vcbox'), g = k => { const i = box.querySelector(`[data-vc="${k}"]`); return i ? (i.type === 'checkbox' ? i.checked : i.value.trim()) : ''; };
+          const plate = g('plate').replace(/\s+/g, ' ').toUpperCase(), model = g('model'), color = g('color');
+          if (plate.length < 2 || plate.length > 20) { $('#vcerr').textContent = vt('err'); b.disabled = false; return; }
+          const c = { uid: id, name: String(x.name || '').slice(0, 60), plate, veh: +x.veh || 0, fv: String(x.fleetVeh || '') };
+          if (model) c.model = model.slice(0, 40); if (color) c.color = color.slice(0, 30); if (g('av') && okPic(x.av) && x.av.length <= 300000) c.av = x.av;
+          const d = { c, by: ctx.uid(), byn: pubName(adm()) || '', at: Date.now() };
+          await st.put('vcard', id, d); S.open.vc = d;
+        }
+      } catch (e) { console.warn(e); b.disabled = false; const er = $('#vcerr'); if (er) er.textContent = t('refused') + (e && e.code ? ' (' + e.code + ')' : ''); return; }
+      render(); return;
+    }
     if (a === 'x-edit') { if (S.open && S.open.id === id) { S.open.ed = !S.open.ed; render(); } return; }
     if (a === 'x-save') {
       const role = b.dataset.k === 'd' ? 'pro' : 'resto', box = b.closest('.edbox'), v = {}; box.querySelectorAll('[data-ed]').forEach(i => v[i.dataset.ed] = i.value.trim());
@@ -836,8 +871,8 @@ export function initAdmin(ctx) {
       if (b.dataset.rq != null) { const k = a === 'd-file' ? 'drivers' : 'restos'; S.f[k] = 'all'; S.q[k] = b.dataset.rq; }
       const x = (a === 'd-file' ? S.allPros : ctx.restos()).find(y => y.id === id) || {};
       const kinds = a === 'd-file' ? [...(x.docs && x.docs.length ? x.docs : ['id']), ...(x.chkAt ? ['check'] : [])] : [];
-      const [pv, ...ph] = await Promise.all([st.get('private', id).catch(() => null), ...kinds.map(k => st.get('ids/' + id + '/photos', k).catch(() => null))]);
-      S.open = { id, priv: pv, chkAt: x.chkAt, photos: kinds.map((k, i) => [k, ph[i] && ph[i].img]) }; render(); return;
+      const [pv, vc, ...ph] = await Promise.all([st.get('private', id).catch(() => null), a === 'd-file' ? st.get('vcard', id).catch(() => null) : null, ...kinds.map(k => st.get('ids/' + id + '/photos', k).catch(() => null))]);
+      S.open = { id, priv: pv, vc, chkAt: x.chkAt, photos: kinds.map((k, i) => [k, ph[i] && ph[i].img]) }; render(); return;
     }
     if (a === 'd-del' || a === 'r-del' || a === 'c-del' || a === 'f-del') { S.confirm = null; await delAccount(id); render(); }
 
@@ -906,7 +941,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v27-2026-12-14').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v28-2026-12-14').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });
