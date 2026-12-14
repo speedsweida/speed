@@ -682,6 +682,14 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   if(!original||!current||!/^projects\/demo-[a-z0-9-]+\/databases\/\(default\)\/documents$/.test(original.root)||
      current.root!==original.root||typeof commitAtomic!=='function'||typeof captureCurrent!=='function')
     throw Error('demo migration step only');
+  // Compare fractional seconds without losing Firestore microsecond precision.
+  const stamp=t=>{
+    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
+      throw Error('invalid migration read time');
+    const [whole,fraction='']=t.slice(0,-1).split('.');
+    return whole+'.'+fraction.padEnd(9,'0');
+  };
+  if(stamp(current.readTime)<stamp(original.readTime))throw Error('migration snapshot precedes backup');
   const before=planFleetHierarchyResume(original,current);
   if(!before.pending.length){
     if(!verifyFleetHierarchySplit(original,current))throw Error('final migration verification failed');
@@ -699,13 +707,6 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
      typeof receipt.commitTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(receipt.commitTime))
     throw Error('ambiguous atomic commit receipt; recapture required');
   const after=await captureCurrent();
-  // Compare fractional seconds without losing Firestore microsecond precision.
-  const stamp=t=>{
-    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
-      throw Error('invalid migration read time');
-    const [whole,fraction='']=t.slice(0,-1).split('.');
-    return whole+'.'+fraction.padEnd(9,'0');
-  };
   if(!after||stamp(after.readTime)<stamp(receipt.commitTime)||stamp(after.readTime)<stamp(current.readTime))
     throw Error('stale post-commit snapshot');
   const checked=planFleetHierarchyResume(original,after);
@@ -745,6 +746,10 @@ async function demoMigrationStepSelfTest(){
   assert((await run({current:done})).completed===2&&calls===oldCalls&&reads===oldReads);
   await rejects(()=>run({original:{...a,root:'projects/real/databases/(default)/documents'}}));
   await rejects(()=>run({current:{...a,root:'projects/demo-other/databases/(default)/documents'}}));
+  const beforeBad=calls;
+  await rejects(()=>run({current:{...a,readTime:'invalid'}}));
+  await rejects(()=>run({current:{...a,readTime:'2026-12-13T23:59:59Z'}}));
+  assert(calls===beforeBad);
   await rejects(()=>run({commitAtomic:async()=>{throw Error('timeout');}}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{}],commitTime:later})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:'invalid'})}));
@@ -762,7 +767,7 @@ async function demoMigrationStepSelfTest(){
 }
 
 async function selfTest() {
-  if(await demoMigrationStepSelfTest()!==18)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==21)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
