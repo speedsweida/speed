@@ -62,7 +62,7 @@ export function initGoHome(ctx) {
       <div class="ghero taxi"><button type="button" class="ghx" data-s="taxi"><span class="ght"><b>${esc(U('taxi'))}</b><small>${esc(U('taxiS'))}</small></span><i aria-hidden="true">🚕</i></button><button type="button" class="gwhere" data-where>${svgI('search')}${esc(U('where'))}</button></div></div>
     ${cats.length ? sec(U('cats')) + `<div class="gcats">${cats.map(k => `<button type="button" data-gx="cat" data-k="${k}"><span>${ctx.CUIS[k]}</span><b>${esc(ctx.cuiN(k))}</b></button>`).join('')}</div>` : ''}
     ${ban || OF.length ? sec(U('offers'), OF.length ? `<button type="button" class="hall" data-gx="goff">${esc(U('all'))}</button>` : '') + ban + (OF.length ? `<div class="grow2">${OF.slice(0, 6).map(r => rcard(r)).join('')}</div>` : '') : ''}
-    ${AG.length ? sec(U('again')) + `<div class="grow2">${AG.map(o => `<div class="gag"><b>${esc(o.rname || '')}</b><span class="gsm">${esc(o.items.slice(0, 3).map(i => (i.q || 1) + '× ' + (i.n || '')).join('، '))}</span><span class="gagf"><b>${esc(o.total ? ctx.eur(o.total) : '')}</b><button type="button" class="gagb" data-a="again" data-id="${esc(o.id)}">${svgI('again')}${esc(U('againB'))}</button></span></div>`).join('')}</div>` : ''}
+    ${AG.length ? sec(U('again')) + `<div class="grow2">${AG.map(o => `<div class="gag"><b>${esc(o.rname || '')}</b><span class="gsm">${esc(o.items.slice(0, 3).map(i => (i.q || 1) + '× ' + (i.n || '')).join('، '))}</span><span class="gagf"><b>${esc(o.total ? ctx.eur(o.total) : '')}</b><button type="button" class="gagb" data-gx="again" data-id="${esc(o.id)}">${svgI('again')}${esc(U('againB'))}</button></span></div>`).join('')}</div>` : ''}
     ${open.length ? sec(U('open'), `<button type="button" class="hall" data-s="food">${esc(U('all'))}</button>`) + `<div class="glist">${open.slice(0, 4).map(r => rcard(r, true)).join('')}</div>` : ''}
     <h3 class="gsec gsvh" id="gmore">${esc(U('services'))}</h3>
     <div class="gsvs">${ctx.svcKeys().filter(k => k !== 'taxi' && k !== 'food').map(tile).join('')}</div>`;
@@ -151,6 +151,7 @@ export function initGoHome(ctx) {
     if (g === 'sclear') { ls.set(RK(), '[]'); results(''); return; }
     if (g === 'cat') { const i = document.getElementById('gsq'); if (i) remember(i.value); closeS('gxsearch'); ctx.openCat(b.dataset.k); return; }
     if (g === 'resto') { const i = document.getElementById('gsq'); if (i) remember(i.value); closeS('gxsearch'); ctx.openResto(b.dataset.id); return; }
+    if (g === 'again') { ctx.again(b.dataset.id); return; }
     if (g === 'goff') { ctx.goTab('c-offers'); return; }
     if (g === 'bell') { notifs(); return; }
     if (g === 'nclose') { closeS('gxnot'); return; }

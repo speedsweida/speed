@@ -81,8 +81,8 @@ with sync_playwright() as p:
     C.click('[data-gx="nopen"] >> nth=0'); C.wait_for_timeout(500); assert C.query_selector('#c-list.on'), 'notification → mes commandes'
     C.click('#v-client [data-gx="bell"]'); C.click('[data-gx="ndel"]'); C.wait_for_timeout(200); assert C.query_selector('#gxnot .gempty'); C.click('[data-gx="nclose"]')
     # 5) commander à nouveau depuis l'accueil
-    C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(500); assert C.query_selector('#cgrid .gag [data-a="again"]'), 'commander à nouveau'
-    C.click('#cgrid .gag [data-a="again"]'); C.wait_for_timeout(800); assert C.query_selector('#crecap:not([hidden])') and C.inner_text('#v-client .gnav .gcn') == '3', 'panier refait'
+    C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(500); assert C.query_selector('#cgrid .gag [data-gx="again"]'), 'commander à nouveau'
+    C.click('#cgrid .gag [data-gx="again"]'); C.wait_for_timeout(800); assert C.query_selector('#crecap:not([hidden])') and C.inner_text('#v-client .gnav .gcn') == '3', 'panier refait'
     # 6) offres : seulement les vraies promotions ; aucune → message
     C.click('#v-client .gnav [data-t="c-offers"]'); C.wait_for_timeout(500); assert C.query_selector('#c-offers [data-id="rA"] .gpromo') and not C.query_selector('#c-offers [data-id="rB"]'), 'offres réelles'
     setdb(C, "delete d.restos.rA.promo"); C.reload(); C.wait_for_timeout(2300); C.click('#v-client .gnav [data-t="c-offers"]'); C.wait_for_timeout(400)
