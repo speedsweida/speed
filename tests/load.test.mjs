@@ -9,7 +9,8 @@ import { readFileSync } from 'node:fs';
 const LEVELS = (process.env.LOAD_LEVELS || '100,500,1000,2000,5000').split(',').map(Number), PAR = +(process.env.LOAD_PAR || 250);
 const env = await initializeTestEnvironment({ projectId: 'speed-load', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 const W = f => env.withSecurityRulesDisabled(c => f(c.firestore()));
-const as = u => env.authenticatedContext(u).firestore();
+const AS = {}; const as = u => env.authenticatedContext(u).firestore();
+const asC = u => AS[u] || (AS[u] = as(u)); // chauffeurs et équipe : une connexion chacun, réutilisée
 // exécute des tâches avec au plus PAR en même temps (comme beaucoup de téléphones à la fois)
 async function pool(n, f) { let i = 0, ok = 0, ko = 0; const errs = {}; await Promise.all(Array.from({ length: Math.min(PAR, n) }, async () => { while (i < n) { const k = i++; try { if (await f(k) !== false) ok++; else ko++; } catch (e) { ko++; const m = String(e.code || e.message).slice(0, 60); errs[m] = (errs[m] || 0) + 1; } } })); return { ok, ko, errs }; }
 const D = 50; // chauffeurs validés en ligne
@@ -33,7 +34,8 @@ for (const N of LEVELS) {
       try { return await db.runTransaction(async tx => { const r = db.doc('counters/' + id), s = await tx.get(r); const n = s.exists ? ((+s.data().n || 0) + 1) % 100 : 0; if (s.exists) tx.update(r, { n }); else tx.set(r, { n }); return +id.slice(1) * 100 + n; }, { maxAttempts: 1 }); } catch (e) {} } throw new Error('compteur'); };
     try { no = await Promise.race([tryNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('lent')), 3000))]); } catch (e) { no = Math.floor(Math.random() * 10000); fb++; }
     nos[k] = no; const at = (T += 25);
-    const b = db.batch(); b.set(db.doc(`orders/${pre}${k}`), { cid: `${pre}c${k}`, status: 0, service: 'taxi', total: 2.1, km: 3, no, createdAt: at }); b.set(db.doc(`private/${pre}c${k}`), { lastOrd: at }, { merge: true }); await b.commit();
+    const b = db.batch(); b.set(db.doc(`orders/${pre}${k}`), { cid: `${pre}c${k}`, status: 0, service: 'taxi', total: 2.1, km: 3, no, createdAt: at }); b.set(db.doc(`private/${pre}c${k}`), { lastOrd: at }, { merge: true });
+    try { await b.commit(); } finally { db.terminate().catch(() => {}); } // un client = une connexion, fermée ensuite (mémoire du test)
   });
   const tOrders = (Date.now() - t0) / 1000;
   // 2) dispatch : chaque course proposée à un chauffeur
@@ -41,7 +43,7 @@ for (const N of LEVELS) {
   // 3) deux chauffeurs acceptent la même course au même moment
   const t2 = Date.now(); let both = 0, none = 0, wrong = 0;
   const r3 = await pool(N, async k => {
-    const a = 'd' + (k % D), b = 'd' + ((k + 1) % D), take = u => as(u).doc(`orders/${pre}${k}`).update({ status: 1, pid: u, pname: u });
+    const a = 'd' + (k % D), b = 'd' + ((k + 1) % D), take = u => asC(u).doc(`orders/${pre}${k}`).update({ status: 1, pid: u, pname: u });
     const r = await Promise.allSettled([take(a), take(b)]); const won = r.filter(x => x.status === 'fulfilled').length;
     if (won > 1) both++; if (won === 0) none++; if (won === 1 && r[0].status !== 'fulfilled') wrong++;
   });
@@ -51,7 +53,7 @@ for (const N of LEVELS) {
   await W(async d => { const s = await d.collection('orders').where('cid', '>=', pre).where('cid', '<', pre + '~').get(); const got = new Map(s.docs.map(x => [x.id, x.data()]));
     for (let k = 0; k < N; k++) { const o = got.get(`${pre}${k}`); if (!o) { lost++; continue; } if (o.status !== 1 || o.pid !== 'd' + (k % D)) bad++; if (seen.has(o.no)) dupNo++; seen.add(o.no); } });
   // 5) soldes : pour N/10 clients, deux remboursements simultanés calculés sur le même solde → un seul appliqué, solde exact
-  const K = Math.max(10, Math.floor(N / 10)), fin = as('fin');
+  const K = Math.max(10, Math.floor(N / 10)), fin = asC('fin');
   await W(async d => { await Promise.all(Array.from({ length: K }, (_, k) => Promise.all([d.doc(`wallets/${pre}c${k}`).set({ bal: 5000, op: 'x', ref: 'x', at: 1 }), d.doc(`orders/${pre}p${k}a`).set({ cid: `${pre}c${k}`, pid: 'd0', status: 3, total: 5, service: 'taxi', paid: 'wallet' }), d.doc(`orders/${pre}p${k}b`).set({ cid: `${pre}c${k}`, pid: 'd0', status: 3, total: 5, service: 'taxi', paid: 'wallet' })]))); });
   let dbl = 0, zero = 0, balBad = 0;
   await pool(K, async k => { const u = `${pre}c${k}`, rf = (oid, c) => { const b = fin.batch(); b.set(fin.doc('ledger/rf_' + oid), { kind: 'refund', oid, uid: u, amt: c / 100, amtc: c, by: 'fin', at: 1 }); b.set(fin.doc('wallets/' + u), { bal: 5000 + c, op: 'refund', ref: 'rf_' + oid, at: 1 }); return b.commit(); };
