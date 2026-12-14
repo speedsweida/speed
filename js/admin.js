@@ -97,7 +97,7 @@ export function initAdmin(ctx) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
     // Fleet retirement is atomic; on failure leave the remaining account intact.
     const retired = await st.retireFleet(uid, ctx.uid());
-    if (!retired) await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() });
+    if (!retired) await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }, 'set');
     await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('ids', uid),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
