@@ -277,9 +277,12 @@ async function pinnedReaderSelfTest(){
 // transport must reject HTTP errors and preserve the same readTime on every page.
 // REST contracts: listCollectionIds and listDocuments(showMissing=true).
 // Never log the inventory, which contains document paths. No production caller.
-async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollectionIds,maxRequests=10000}) {
+// The required scope is deliberately a floor, not an exhaustive allowlist.
+const fleetMigrationScope = Object.freeze(['fleets','fleetaccounts','fleetPrivacy','fleetorderops','fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes','fstaff','pros','orders','wallets','ledger','tx','private','restos','staff','cashset','buyreq','vouchers','coupons','config','inv','invlog','invprev','refresp','commlog','invgen','stmts','topuplog','cpnuse','treso','tresoproof','wd']);
+async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollectionIds,maxRequests=10000,fullDatabase=false}) {
   checkRoot(root);
-  const selected=checkScope(scope);
+  if(typeof fullDatabase!=='boolean'||(fullDatabase&&scope!==undefined))throw Error('ambiguous full inventory scope');
+  let selected=fullDatabase?null:checkScope(scope);
   if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(readTime)||
     typeof listDocuments!=='function'||typeof listCollectionIds!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1)throw Error('invalid hierarchy inventory configuration');
   let requests=0;
@@ -306,6 +309,9 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
     return [...ids].sort();
   }
   const top=await children(root);
+  // Unknown collections must never silently disappear from the migration
+  // backup. Known empty collections remain explicit in the capture scope.
+  if(fullDatabase)selected=checkScope([...new Set([...fleetMigrationScope,...top])]);
   async function visit(parent,collectionId,depth){
     if(depth>100)throw Error('hierarchy depth exceeded');
     const prefix=parent+'/'+collectionId+'/';
@@ -401,6 +407,33 @@ async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
     documents.push(JSON.parse(canonical(doc)));
   }
   return {version:1,root,readTime,scope,documents,missingParents:[...missing].sort()};
+}
+// Independent synthetic full-scope fixtures: unknown collections, pagination,
+// and mandatory empty collections. No production transport or backup is run.
+async function fullInventorySelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-13T12:00:00Z';
+  const unexpected=root+'/unexpected_legacy/x',child=unexpected+'/history/y';
+  const row=name=>({name,createTime:readTime,updateTime:readTime});
+  let checks=0; const assert=x=>{if(!x)throw Error('full hierarchy fixture failed');checks++};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed)};
+  const calls=[];
+  const base={root,readTime,fullDatabase:true,
+    listCollectionIds:async q=>{calls.push(q);if(q.parent===root)return q.pageToken?{collectionIds:['unexpected_legacy']}:{collectionIds:['fleets'],nextPageToken:'next'};if(q.parent===unexpected)return {collectionIds:['history']};return {};},
+    listDocuments:async q=>{calls.push(q);if(q.collectionId==='fleets')return {};if(q.collectionId==='unexpected_legacy')return {documents:[row(unexpected)]};if(q.collectionId==='history')return {documents:[row(child)]};throw Error('unexpected fixture collection');}};
+  const i=await inventoryHierarchy(base);
+  assert(i.scope.includes('unexpected_legacy'));
+  assert(['fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes'].every(c=>i.scope.includes(c)));
+  assert(['fleets','fleetaccounts','orders','pros','wallets','ledger','tx','fleetPrivacy','fleetorderops'].every(c=>i.scope.includes(c)));
+  assert(i.documents.length===2&&i.documents.includes(unexpected)&&i.documents.includes(child));
+  assert(i.collections.includes(unexpected+'/history'));
+  assert(calls.every(q=>q.readTime===readTime));
+  assert(calls.filter(q=>q.collectionId).every(q=>q.showMissing===true));
+  assert(i.topLevelCollections.join(',')==='fleets,unexpected_legacy');
+  await rejects(()=>inventoryHierarchy({...base,scope:['fleets']}));
+  await rejects(()=>inventoryHierarchy({...base,fullDatabase:'yes'}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async q=>q.collectionId==='unexpected_legacy'?{error:{code:403}}:{}}));
+  await rejects(()=>inventoryHierarchy({...base,maxRequests:1}));
+  return checks;
 }
 async function hierarchyCaptureSelfTest(){
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-13T12:00:00Z';
@@ -562,6 +595,7 @@ function hierarchySplitSelfTest(){
 }
 
 async function selfTest() {
+  if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
