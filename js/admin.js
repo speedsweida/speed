@@ -322,7 +322,7 @@ export function initAdmin(ctx) {
   function orderTable(list, actions) {
     if (!list.length) return `<div class="empty">${esc(t('none'))}</div>`;
     return `<div class="olist">${list.map(o => `<div class="orow os${o.status}">
-      <div class="oc1"><span class="ono">${o.no ? 'n° ' + esc(o.no) : ''}</span><span class="note">${esc(fdt(o.createdAt))}</span></div>
+      <div class="oc1"><span class="ono">${o.no ? 'n° ' + esc(o.no) : ''}</span><span class="note">${esc(fdt(o.createdAt))}</span><span class="note oid" title="${esc(o.rno ? 'n° du restaurant' : o.tno ? 'n° des taxis' : 'n° global')}">ID ${esc(o.id)}</span></div>
       <div class="oc2"><b>${esc((T[lang()].svc || {})[o.service] || '')}${o.rname ? ' · ' + esc(o.rname) : ''}${o.biz && o.biz.n ? ' · ' + esc(o.biz.n) : ''}</b><span class="note">${esc(nm(o.from))}${o.to && o.to !== o.from ? ' → ' + esc(nm(o.to)) : ''}</span></div>
       <div class="oc3"><span>${esc(o.cname || '')}${cph(o) ? ` <span class="note">${esc(cph(o))}</span>` : ''}</span><span class="note">${esc(t('provider'))} : ${esc(o.pname || '—')}</span></div>
       <div class="oc4"><b class="n">${o.total ? eur(o.total) : '—'}</b><span class="st ${oCls(o)}">${esc(ordSt(o))}</span></div>
@@ -353,7 +353,7 @@ export function initAdmin(ctx) {
     const f = S.f.orders, sv = S.f.svc;
     // onglets par état avec leur nombre (après filtre service / recherche) ; actives d'abord, puis les plus récentes
     const FS = { all: () => true, pending: o => o.status === 0, live: o => o.status === 1 || o.status === 2, done: o => o.status === 3, cancel: o => o.status === -1 };
-    const base = ctx.orders().filter(o => (sv === 'all' || o.service === sv) && qmatch('orders', o.no, o.cname, cph(o), o.pname, o.rname, o.biz && o.biz.n));
+    const base = ctx.orders().filter(o => (sv === 'all' || o.service === sv) && qmatch('orders', o.no, o.id, o.cname, cph(o), o.pname, o.rname, o.biz && o.biz.n));
     const list = sortOrders(base.filter(FS[f] || FS.all)), nb = k => base.filter(FS[k]).length;
     return archiveHtml() + `<div class="fbar">${chips('orders', [['all', t('all') + ' · ' + nb('all')], ['pending', t('f_pending') + ' · ' + nb('pending')], ['live', t('f_live') + ' · ' + nb('live')], ['done', t('f_done') + ' · ' + nb('done')], ['cancel', t('f_cancel') + ' · ' + nb('cancel')]])}<div class="frow"><select data-afs="svc"><option value="all">${esc(t('allSvc'))}</option>${Object.keys(SV).map(k => `<option value="${k}" ${sv === k ? 'selected' : ''}>${esc(T[lang()].svc[k])}</option>`).join('')}</select>${searchBox('orders')}</div></div>` + `<p class="note cntl">${(window.__werr || {}).orders ? `<b class="err">⚠️ ${esc(t('o_werr', window.__werr.orders))}</b><br>` : ''}${esc(t('s_orders'))} : ${list.length} <span class="note">(${esc(t('o_tot', ctx.orders().length))}${window.__admOrdAt ? ' · ' + esc(new Date(window.__admOrdAt).toLocaleTimeString()) : ''})</span>${sv !== 'all' || f !== 'all' || S.q.orders ? ` · <b>${esc(t('o_fil', ctx.orders().length))}</b> <button data-aa="o-clr">✕ ${esc(t('o_clr'))}</button>` : ''}</p>` + orderTable(list, true);
   }
@@ -904,7 +904,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v26-2026-12-13').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v27-2026-12-14').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });

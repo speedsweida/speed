@@ -38,7 +38,7 @@ jobs:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi"
+          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,3 +61,19 @@ jobs:
           path: /tmp/*.png
           retention-days: 7
           if-no-files-found: ignore
+
+  # numéros de commande séquentiels (un compteur par restaurant, un pour les taxis) : jusqu'à 5 000 commandes simultanées
+  # sur l'émulateur avec les vraies règles (aucune production touchée) — aucun doublon, aucun trou, aucune commande perdue
+  numeros:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - working-directory: tests
+        run: npm install --no-audit --no-fund
+      - working-directory: tests
+        run: npx firebase emulators:exec --only firestore --project speed-seq "node --max-old-space-size=6144 seq_load.test.mjs"

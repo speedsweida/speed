@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v26-2026-12-13 — 26e version, publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v27-2026-12-14 — 27e version (numéros de commande par restaurant et pour les taxis) ; précédente : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -65,6 +65,12 @@ service cloud.firestore {
             && (o.get('service', '') != 'food' || (o.fee is number && o.sub is number && o.fee >= (ctf(o, 'fb', 0.5) + ctf(o, 'fk', 0.15) * km) * 0.9 - 0.05
                                          && tot >= o.sub + o.fee - 0.05 && tot <= o.sub + o.fee + 0.05)); }
       function myFleet() { return get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', ''); }
+      // numéro séquentiel (facultatif : les anciennes versions de l'appli envoient seulement le numéro global) : celui du compteur, écrit avec cette commande
+      function seqOk(o) { return !('rno' in o && 'tno' in o)
+          && (!('rno' in o) || (o.get('service', '') == 'food' && o.get('rid', '') is string && o.rno is int
+              && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.n == o.rno && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.oid == id))
+          && (!('tno' in o) || (o.get('service', '') == 'taxi' && o.tno is int
+              && getAfter(/databases/$(db)/documents/counters/taxi).data.n == o.tno && getAfter(/databases/$(db)/documents/counters/taxi).data.oid == id)); }
       // Lisible : missions libres (chauffeurs), ses commandes, ses missions, son restaurant, ou l'équipe autorisée
       allow read: if authed() && ((resource.data.status == 0 && proOk()) || resource.data.cid == me() || resource.data.pid == me() || resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')
                   || resource.data.get('fleet', '') == me() || canR('orders') || canR('finance') || fsm(resource.data.get('fleet', '')));
@@ -73,7 +79,7 @@ service cloud.firestore {
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
                     && (!('rid' in request.resource.data) || request.resource.data.get('rstatus', '') == 'new' || request.resource.data.rid.matches('sample.*'))
                     && request.resource.data.total is number && request.resource.data.total >= 0
-                    && priceOk(request.resource.data)
+                    && priceOk(request.resource.data) && seqOk(request.resource.data)
                     // anti-abus : la commande inscrit son heure dans le compte du client (une commande toutes les 20 s au plus)
                     && request.resource.data.createdAt is int && getAfter(/databases/$(db)/documents/private/$(me())).data.get('lastOrd', -1) == request.resource.data.createdAt
                     && (!('stops' in request.resource.data) || (request.resource.data.stops is list && request.resource.data.stops.size() <= 3 && request.resource.data.get('service', '') == 'taxi'))
@@ -85,7 +91,7 @@ service cloud.firestore {
                     && (request.resource.data.get('rid', '') == me() || stf(request.resource.data.get('rid', ''), 'orders')) && request.resource.data.status == 0 && request.resource.data.get('service', '') == 'food'
                     && request.resource.data.get('rstatus', '') in ['accepted', 'ready']
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
-                    && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data)
+                    && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data) && seqOk(request.resource.data)
                     && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid)) && get(/databases/$(db)/documents/restos/$(request.resource.data.rid)).data.get('status', '') == 'approved';
       allow update: if can('orders')
         // le client : annuler, choisir une offre, noter, relancer la recherche
@@ -451,6 +457,18 @@ service cloud.firestore {
       allow read: if authed() && cid.matches('o[0-9][0-9]');
       allow create: if authed() && cid.matches('o[0-9][0-9]') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 0;
       allow update: if authed() && cid.matches('o[0-9][0-9]') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == (resource.data.n + 1) % 100;
+      // Compteurs séquentiels : « r_<restaurant> » (repas, un par restaurant) et « taxi » (courses de taxi).
+      // +1 à chaque commande, jamais en arrière, et seulement avec la commande créée dans la même transaction (oid),
+      // qui porte exactement ce numéro : aucun doublon, aucun numéro réutilisé (une commande annulée garde le sien).
+      function sq() { return request.resource.data; }
+      function sqOrd() { return getAfter(/databases/$(db)/documents/orders/$(sq().oid)).data; }
+      function sqOk() { return authed() && (cid == 'taxi' || cid.matches('r_.+')) && sq().keys().hasOnly(['n', 'oid']) && sq().n is int && sq().oid is string
+          && !exists(/databases/$(db)/documents/orders/$(sq().oid)) && existsAfter(/databases/$(db)/documents/orders/$(sq().oid))
+          && (cid == 'taxi' ? (sqOrd().get('tno', -1) == sq().n && sqOrd().get('service', '') == 'taxi')
+                            : (sqOrd().get('rno', -1) == sq().n && 'r_' + sqOrd().get('rid', '') == cid)); }
+      allow read: if authed() && (cid == 'taxi' || cid.matches('r_.+'));
+      allow create: if sqOk() && sq().n == 1;
+      allow update: if sqOk() && sq().n == resource.data.n + 1;
     }
     match /counters/orders {
       allow read: if authed();
@@ -1005,7 +1023,7 @@ service cloud.firestore {
     }
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     match /rulesv/{v} {
-      allow get: if v == 'v26-2026-12-13';
+      allow get: if v == 'v27-2026-12-14';
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {

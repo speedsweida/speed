@@ -456,7 +456,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('restaurant cannot dispatch an order it has not accepted', res.doc('orders/rd2').update({ disp: { pid: 'drv', until: Date.now() + 60000 }, tried: [] }), false);
   await t('restaurant cannot assign the driver itself', res.doc('orders/rd1').update({ status: 1, pid: 'drv' }), false);
   await t('another restaurant cannot dispatch the order', thief.doc('orders/rd1').update({ disp: null, tried: [] }), false);
-  await t('rules version marker readable', cli.doc('rulesv/v26-2026-12-13').get(), true);
+  await t('rules version marker readable', cli.doc('rulesv/v27-2026-12-14').get(), true);
   await t('old rules version marker refused', cli.doc('rulesv/2026-12-13').get(), false);
 }
 
@@ -790,6 +790,37 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   const payX = (oid, amt, sh, fee, bal) => { const b = cli.batch(); b.set(cli.doc('tx/' + oid), { cid: 'cli', oid, amt, sh, to: Object.keys(sh), fee, c: 10, cl: {}, at: 4 }); b.set(cli.doc('wallets/cli'), { bal, op: 'pay', ref: oid, at: 4 }, { merge: true }); b.set(cli.doc('orders/' + oid), { paid: 'wallet' }, { merge: true }); return b.commit(); };
   await t('ATTACK refused: wallet payment that leaves out the restaurant', payX('fx4', 1500, { drv: 1350 }, 150, 3500), false);
   await t('ATTACK refused: driver raises his own cash-debt limit', drv.doc('pros/drv').update({ cashMax: 999999 }), false);
+}
+
+// --- numéros de commande séquentiels : un compteur par restaurant (r_<rid>), un pour les taxis ---
+{ const F = { cid: 'cli', status: 0, service: 'food', rid: 'res', rstatus: 'new', sub: 4, fee: 0.8, total: 4.8, km: 2 };
+  const X = { cid: 'cli', status: 0, service: 'taxi', total: 2.1, km: 3 };
+  // commande + compteur dans le même lot (comme la transaction de l'appli)
+  const sqo = (id, data, key, n, cnt = { n, oid: id }) => { const T = lo(), b = cli.batch(); b.set(cli.doc('orders/' + id), { ...data, createdAt: T }); b.set(cli.doc('private/cli'), { lastOrd: T }, { merge: true }); if (key) b.set(cli.doc('counters/' + key), cnt); return b.commit(); };
+  await t('restaurant n° 1: first order of the restaurant', sqo('sq1', { ...F, rno: 1, no: '0001' }, 'r_res', 1), true);
+  await t('restaurant n° 2: next order', sqo('sq2', { ...F, rno: 2, no: '0002' }, 'r_res', 2), true);
+  await t('ATTACK refused: reuse of n° 2', sqo('sq3', { ...F, rno: 2, no: '0002' }, 'r_res', 2), false);
+  await t('ATTACK refused: number skipped (4 after 2)', sqo('sq3b', { ...F, rno: 4, no: '0004' }, 'r_res', 4), false);
+  await t('ATTACK refused: number without the counter', sqo('sq3c', { ...F, rno: 3, no: '0003' }), false);
+  await t('ATTACK refused: counter moved without its order', (() => { const b = cli.batch(); b.set(cli.doc('counters/r_res'), { n: 3, oid: 'ghost' }); return b.commit(); })(), false);
+  await t('ATTACK refused: counter of another restaurant', sqo('sq3d', { ...F, rno: 1, no: '0001' }, 'r_other', 1), false);
+  await t('ATTACK refused: counter linked to another order', sqo('sq3e', { ...F, rno: 3, no: '0003' }, 'r_res', 3, { n: 3, oid: 'sq1' }), false);
+  await t('restaurant n° 3 after the refusals (no gap, no reuse)', sqo('sq4', { ...F, rno: 3, no: '0003' }, 'r_res', 3), true);
+  await t('taxi n° 1 (independent counter)', sqo('tq1', { ...X, tno: 1, no: '0001' }, 'taxi', 1), true);
+  await t('taxi n° 2', sqo('tq2', { ...X, tno: 2, no: '0002' }, 'taxi', 2), true);
+  await t('ATTACK refused: taxi number on a food order', sqo('tq3', { ...F, tno: 3, no: '0003' }, 'taxi', 3), false);
+  await t('ATTACK refused: restaurant number on a taxi', sqo('tq4', { ...X, rno: 4, no: '0004' }, 'r_res', 4), false);
+  await t('older app: order without sequential number still accepted', sqo('sq5', { ...F, no: '0417' }), true);
+  // annulée : garde son numéro ; le compteur ne recule jamais
+  await t('client cancels n° 3', cli.doc('orders/sq4').update({ status: -1 }), true);
+  await t('ATTACK refused: counter moved back after a cancellation', (() => { const b = cli.batch(); b.set(cli.doc('counters/r_res'), { n: 2, oid: 'sq4' }); return b.commit(); })(), false);
+  await t('next order gets n° 4 (n° 3 never reused)', sqo('sq6', { ...F, rno: 4, no: '0004' }, 'r_res', 4), true);
+  await t('ATTACK refused: client changes the number of his order', cli.doc('orders/sq6').update({ rno: 1, no: '0001' }), false);
+  // le restaurant (commande reçue par téléphone) utilise le même compteur
+  { const b = res.batch(); b.set(res.doc('orders/sq7'), { cid: 'res', src: 'store', rid: 'res', status: 0, service: 'food', rstatus: 'accepted', sub: 4, fee: 0.8, total: 4.8, km: 2, rno: 5, no: '0005' }); b.set(res.doc('counters/r_res'), { n: 5, oid: 'sq7' });
+    await env.withSecurityRulesDisabled(c => c.firestore().doc('restos/res').update({ status: 'approved' }));
+    await t('restaurant phone order: n° 5 on the same counter', b.commit(), true); }
+  { const c = (await env.withSecurityRulesDisabled(async x => (await x.firestore().doc('counters/r_res').get()).data())); t2('restaurant counter = 5', c.n === 5, c); }
 }
 
 // --- photos des plats hors de la fiche restaurant (mimg/{sha256}) ---
