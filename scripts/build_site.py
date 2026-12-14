@@ -66,6 +66,26 @@ for root, _, files in os.walk(out):
             if '__V__' in t:
                 t = REF.sub(lambda m: m.group(1) + m.group(2) + '?v=' + fver(os.path.normpath(os.path.join(base_dir(p), m.group(2)))), t)
                 open(p, 'w', encoding='utf-8').write(t.replace('__V__', V))
+# --- 3) Préchargement : toutes les pièces du démarrage sont demandées en même temps (au lieu d'une cascade
+#     « app.js, puis ses imports, puis leurs imports… », qui coûte un aller-retour réseau de plus à chaque niveau)
+def static_graph(entry):
+    seen, todo = [], [entry]
+    while todo:
+        f = todo.pop(0)
+        if f in seen or not os.path.isfile(os.path.join(out, f.split('?')[0])): continue
+        seen.append(f); t = open(os.path.join(out, f.split('?')[0]), encoding='utf-8').read()
+        for m in re.finditer(r"(?:^|[;}\n])\s*import\s*(?:[\w*{}\s,$]+from\s*)?['\"](\./[\w./-]+\.js\?v=\w+)['\"]", t):
+            todo.append(os.path.normpath(os.path.join(os.path.dirname(f.split('?')[0]), m.group(1))).replace(os.sep, '/'))
+    return seen[1:]
+for root, _, files in os.walk(out):
+    for f in files:
+        if f != 'index.html': continue
+        p = os.path.join(root, f); t = open(p, encoding='utf-8').read()
+        m = re.search(r'<script type="module" src="(js/app\.js\?v=\w+)"', t)
+        if not m or 'rel="modulepreload"' in t: continue
+        deps = static_graph(m.group(1))
+        links = ''.join(f'<link rel="modulepreload" href="{d}">' for d in [m.group(1)] + deps)
+        open(p, 'w', encoding='utf-8').write(t.replace('</head>', links + '\n</head>', 1))
 # réserve du service worker pour les bibliothèques / polices / icônes / sons / images : renouvelée seulement si l'un d'eux change
 _h = hashlib.sha1()
 for d in ['js/vendor', 'fonts', 'icons', 'sounds', 'img']:
