@@ -477,13 +477,16 @@ function hierarchyForSplit(snapshot) {
 function verifyFleetHierarchySplit(before,after){
   const a=hierarchyForSplit(before), b=hierarchyForSplit(after);
   if(a.root!==b.root||canonical(a.scope)!==canonical(b.scope))return false;
-  if(canonical([...a.missing].sort())!==canonical([...b.missing].sort()))return false;
   const expected=expectedFleetSplit(a.top);
   const expectedDocs=new Map(a.docs);
   for(const collection of expected.scope)for(const d of expected.collections[collection]){
     if(a.missing.has(d.name))throw Error('private destination has unresolved descendants');
     expectedDocs.set(d.name,d.fields||{});
   }
+  // Validate all source destination conflicts before comparing the observed result.
+  // An absent private parent with descendants must be rejected even when the
+  // observed post-migration hierarchy differs for other reasons.
+  if(canonical([...a.missing].sort())!==canonical([...b.missing].sort()))return false;
   if(expectedDocs.size!==b.docs.size)return false;
   for(const [name,fields] of expectedDocs)
     if(!b.docs.has(name)||canonical(fields)!==canonical(b.docs.get(name)))return false;
