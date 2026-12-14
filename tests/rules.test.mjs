@@ -2033,6 +2033,13 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
+// rules.html, surveillance et vérification lisent le marqueur de version le plus récent (« v == 'x' » ou « v in [...] »)
+{ const R = readFileSync('../firestore.rules', 'utf8'), H = readFileSync('../rules.html', 'utf8'), M = readFileSync('../scripts/monitor.py', 'utf8');
+  const L = (/match \/rulesv\/\{v\}\s*\{\s*allow get: if v (?:==|in) ([^;]+);/.exec(R) || [])[1] || '', last = ((L.match(/'[^']+'/g) || []).pop() || '').slice(1, -1);
+  t2('rules marker found in firestore.rules', /^v\d+-\d{4}-\d{2}-\d{2}$/.test(last), last);
+  t2('rules.html reads the newest marker (list or single)', H.includes("allow get: if v (?:==|in) ([^;]+);/.exec(x)") && H.includes('L[L.length - 1]'), 'rules.html');
+  t2('monitor reads the newest marker', M.includes('allow get: if v (?:==|in) ([^;]+);') && M.includes('[-1]'), 'monitor.py');
+  t2('admin checks the newest marker', readFileSync('../js/admin.js', 'utf8').includes(`st.get('rulesv', '${last}')`), last); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);
