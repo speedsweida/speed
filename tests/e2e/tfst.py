@@ -60,6 +60,40 @@ with sync_playwright() as p:
         verifiedQueryRows(snap(false,false))[0].id==='server-id',verifiedQueryRows(snap(false,false,[])).length===0];
     }""")
     assert all(log_rows), log_rows
+    # Synthetic verified stream lifecycle. This is not a Firestore rule test.
+    feeds=E.evaluate("""async () => {
+      const {createFleetOrderFeed}=await import('/js/fleet.js?v=__V__');
+      const calls=[]; const store={uid:'employee',watchVerifiedQuery:(collection,filters,cb,limit,err)=>{
+        const x={collection,filters,cb,err,stopped:false}; calls.push(x); return ()=>{x.stopped=true;};
+      }};
+      const feed=createFleetOrderFeed(()=>{}, id=>id==='soueida-centre');
+      const op={id:'order1',fleet:'fleet1',pid:'driver1',status:1,service:'taxi',from:'soueida-centre',createdAt:1,km:3};
+      const raw={...op,total:123,fee:12};
+      const checks=[];
+      feed.sync(store,'fleet1','ops'); const first=calls[0];
+      checks.push(first.collection==='fleetorderops' && !feed.ready('ops') && feed.rows('finance').length===0);
+      first.cb([op]); checks.push(feed.ready('ops') && feed.rows('ops').length===1);
+      first.cb([raw]); checks.push(!feed.ready('ops') && feed.rows('ops').length===0);
+      first.cb([{...op,fleet:'other'}]); checks.push(!feed.ready('ops'));
+      first.cb([]); checks.push(feed.ready('ops') && feed.rows('ops').length===0);
+      feed.sync(store,'fleet1','finance'); const second=calls[1];
+      checks.push(first.stopped && second.collection==='orders' && !feed.ready('finance'));
+      second.cb([raw]); checks.push(feed.ready('finance') && feed.rows('finance')[0].total===123);
+      feed.sync(store,'fleet1','ops'); const third=calls[2];
+      checks.push(second.stopped && !feed.ready('finance') && !feed.ready('ops'));
+      second.cb([raw]); checks.push(!feed.ready('finance') && feed.rows('finance').length===0);
+      third.cb([op]); third.err(); checks.push(!feed.ready('ops') && feed.rows('ops').length===0);
+      feed.sync(null,null,null); third.cb([op]); checks.push(third.stopped && !feed.ready('ops'));
+      feed.sync(store,'fleet1','ops'); const fourth=calls[3];
+      store.uid='different'; fourth.cb([op]); checks.push(!feed.ready('ops') && feed.rows('ops').length===0);
+      feed.sync(store,'fleet2','ops'); const fifth=calls[4];
+      checks.push(fourth.stopped && fifth.filters[0][2]==='fleet2');
+      fifth.cb([{...op,fleet:'fleet2',status:3,from:'soueida-centre'}]); checks.push(!feed.ready('ops'));
+      const completed={id:'order1',fleet:'fleet2',pid:'driver1',status:3,service:'taxi',doneAt:2};
+      fifth.cb([completed]); checks.push(feed.ready('ops') && feed.rows('ops')[0].status===3);
+      feed.reset(); return checks;
+    }""")
+    assert len(feeds)==15 and all(feeds), feeds
     E.close()
     F=page('flX','http://localhost:8766/?app=fleet')
     F.click('[data-ft="7"]'); F.wait_for_timeout(300); F.fill('#fsin','Sami'); F.check('[data-fip="map"]'); F.click('[data-fac="inv"]'); F.wait_for_timeout(600)

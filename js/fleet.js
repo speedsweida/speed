@@ -104,6 +104,62 @@ function copyTxt(txt) {
   try { const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, txt.length); const ok = document.execCommand('copy'); ta.remove(); if (ok) return true; } catch (e) {}
   try { navigator.clipboard.writeText(txt); return true; } catch (e) { return false; }
 }
+// Candidate Fleet-only reader. The operational collection remains closed by
+// Firestore rules until a trusted atomic writer, backfill and cutover exist.
+// Never fall back to raw orders for a non-accounting member.
+const FLEET_ORDER_OP_KEYS = new Set(['id','fleet','pid','status','service','createdAt','doneAt','km','from','to']);
+const FLEET_ORDER_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const FLEET_ORDER_SERVICES = new Set(['taxi','food','parcel','move','handy','clean','garden','plumb','elec','paint','ac','biz','mech','other']);
+function validFleetOrderOp(o, fleet, placeOk) {
+  if (!o || typeof o !== 'object' || Array.isArray(o) || o.fleet !== fleet ||
+      typeof o.id !== 'string' || !FLEET_ORDER_ID.test(o.id) ||
+      typeof o.pid !== 'string' || !FLEET_ORDER_ID.test(o.pid) ||
+      ![-1,0,1,2,3].includes(o.status) || !FLEET_ORDER_SERVICES.has(o.service) ||
+      Object.keys(o).some(k => !FLEET_ORDER_OP_KEYS.has(k))) return false;
+  for (const k of ['createdAt','doneAt']) if (Object.hasOwn(o,k) && (!Number.isSafeInteger(o[k]) || o[k] < 0)) return false;
+  if (Object.hasOwn(o,'km') && (typeof o.km !== 'number' || !Number.isFinite(o.km) || o.km < 0)) return false;
+  if ([1,2].includes(o.status)) return typeof o.from === 'string' && placeOk(o.from) &&
+    (!Object.hasOwn(o,'to') || (typeof o.to === 'string' && placeOk(o.to)));
+  return !Object.hasOwn(o,'from') && !Object.hasOwn(o,'to');
+}
+export function createFleetOrderFeed(onChange, placeOk) {
+  let scope = null, rows = null, stop = null;
+  const reset = () => {
+    const old = stop; scope = null; rows = null; stop = null;
+    if (old) old();
+  };
+  const current = s => scope === s && s && s.store.uid === s.actor;
+  function sync(store, fleet, mode) {
+    if (!store || !fleet || !['finance','ops'].includes(mode)) {
+      if (!scope) return false;
+      reset(); return true;
+    }
+    if (current(scope) && scope.store === store && scope.fleet === fleet && scope.mode === mode) return false;
+    reset();
+    const s = {store, actor:store.uid, fleet, mode}; scope = s;
+    const unavailable = () => {
+      if (!current(s)) return;
+      rows = null; onChange(false);
+    };
+    try {
+      const unsubscribe = store.watchVerifiedQuery(mode === 'finance' ? 'orders' : 'fleetorderops', [['fleet','==',fleet]], data => {
+        if (!current(s)) return;
+        if (!Array.isArray(data) || data.some(o => !o || o.fleet !== fleet) ||
+            (mode === 'ops' && data.some(o => !validFleetOrderOp(o, fleet, placeOk)))) { unavailable(); return; }
+        // Finance retains the prior known-origin filter and full source fields.
+        // Completed operational projections intentionally omit route labels.
+        rows = (mode === 'finance' ? data.filter(o => placeOk(o.from)) : data.slice())
+          .sort((a,b) => (b.createdAt || 0) - (a.createdAt || 0));
+        onChange(true);
+      }, 1500, unavailable);
+      if (current(s)) stop = unsubscribe; else if (unsubscribe) unsubscribe();
+    } catch (e) { unavailable(); }
+    return true;
+  }
+  const ready = mode => !!current(scope) && scope.mode === mode && rows !== null;
+  return {sync, reset, ready, rows: mode => ready(mode) ? rows : []};
+}
+
 export function initFleet(ctx) {
   const { $, esc } = ctx; __fl = () => ctx.lang();
   const f = (k, ...x) => { const v = (TX[ctx.lang()] || TX.fr)[k] ?? TX.fr[k]; return typeof v === 'function' ? v(...x) : v; };
@@ -118,8 +174,17 @@ export function initFleet(ctx) {
   let A = null, legacyFinance = false, verifiedStaff = null, finStop = null, finKey = '', finEpoch = 0, fleetStop = null, staffStop = null, fleetEpoch = 0;
   const financeAllowed = () => ctx.state() === 'ok' && !!uid && !!st() &&
     (st().uid === uid || (verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('accounts')));
-  const financialReady = () => !!F && !legacyFinance && financeAllowed() && A !== null;
-  const operationalReportsAllowed = () => ctx.state() === 'ok' && !!F && F.status === 'approved' && !!verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('drivers');
+  const orderMode = () => {
+    if (!F || F.status !== 'approved' || ctx.state() !== 'ok' || !st() || !uid) return null;
+    if (financeAllowed()) return 'finance';
+    return verifiedStaff && verifiedStaff.fleet === uid ? 'ops' : null;
+  };
+  const clearOrderPane = () => { const pane = $('#fpane'); if (pane) pane.innerHTML = ''; };
+  const orderFeed = createFleetOrderFeed(ok => { if (!ok) clearOrderPane(); ctx.rerender(); }, id => !!ctx.orderPlaceOk && ctx.orderPlaceOk(id));
+  function syncOrders() { const mode = orderMode(); if (orderFeed.sync(mode ? st() : null, uid, mode)) clearOrderPane(); }
+  const ordersReady = () => orderFeed.ready(orderMode());
+  const financialReady = () => !!F && !legacyFinance && financeAllowed() && A !== null && orderFeed.ready('finance');
+  const operationalReportsAllowed = () => ctx.state() === 'ok' && !!F && F.status === 'approved' && !!verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('drivers') && orderFeed.ready('ops');
   const clearPrivate = () => {
     stopLogs();
     if (A !== null) { A = null; const b = $('#fleetbody'); if (b) { b.dataset.k = ''; b.innerHTML = ''; } }
@@ -149,6 +214,7 @@ export function initFleet(ctx) {
     return st().put('fleetaccounts', uid, patch, 'set');
   }
   const privateUnavailable = () => '<p class="note">' + esc(({fr:'Comptabilité indisponible ou en cours de vérification.', ar:'الحسابات غير متاحة أو قيد التحقق.', en:'Accounts unavailable or being verified.'})[ctx.lang()] || 'Accounts unavailable') + '</p>';
+  const ordersUnavailable = () => '<p class="note">' + esc(({fr:'Commandes indisponibles ou en cours de vérification.', ar:'الطلبات غير متاحة أو قيد التحقق.', en:'Orders unavailable or being verified.'})[ctx.lang()] || 'Orders unavailable') + '</p>';
   let LOG = [], LOGX = [], LOGM = null, STAFF = [], INV = [];
   let logStop = null, logEpoch = 0, logPageEpoch = 0, logReady = false;
   const logsAllowed = () => financialReady() && own() && st().uid === uid;
@@ -192,6 +258,7 @@ export function initFleet(ctx) {
   const log = (a, d) => st().put('fleetlog', lid(), { scope: ['hmax', 'share', 'exp-add', 'exp-del', 'contract'].includes(a) ? 'finance' : 'ops', fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
   function start(id) {
     const generation = ++fleetEpoch; // invalidate callbacks before unsubscribing
+    orderFeed.reset();
     stopFinance();
     if (fleetStop) fleetStop(); if (staffStop) staffStop();
     scopeStops.forEach(stop => { if (stop) stop(); }); scopeStops = [];
@@ -203,16 +270,16 @@ export function initFleet(ctx) {
     uid = id;
     if (st().uid !== uid) staffStop = st().watchVerifiedDoc('fstaff', st().uid, d => {
       if (generation !== fleetEpoch) return;
-      verifiedStaff = d; syncFinance(); ctx.rerender();
-    }, () => { if (generation !== fleetEpoch) return; verifiedStaff = null; stopFinance(); ctx.rerender(); });
+      verifiedStaff = d; syncOrders(); syncFinance(); ctx.rerender();
+    }, () => { if (generation !== fleetEpoch) return; verifiedStaff = null; syncOrders(); stopFinance(); ctx.rerender(); });
     fleetStop = st().watchDoc('fleets', uid, d => {
       if (generation !== fleetEpoch) return;
       legacyFinance = !!d && financialKeys.some(k => Object.prototype.hasOwnProperty.call(d, k));
       F = d ? Object.fromEntries(Object.entries(d).filter(([k]) => !financialKeys.includes(k))) : null;
-      syncFinance(); ctx.rerender();
+      syncOrders(); syncFinance(); ctx.rerender();
     }, () => {
       if (generation !== fleetEpoch) return;
-      F = null; stopFinance(); ctx.rerender();
+      F = null; syncOrders(); stopFinance(); ctx.rerender();
     });
     if (own()) { scopedWatch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); scopedWatch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
     let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
@@ -228,10 +295,10 @@ export function initFleet(ctx) {
     scopedDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
     scopedWatch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
   }
-  const net = o => ctx.net(o);
+  const net = o => financialReady() ? ctx.net(o) : 0;
   const financeMoney = n => financialReady() ? ctx.money(n) : '—';
   const DAY = 864e5;
-  const myOrders = () => ctx.orders().filter(o => o.fleet === uid && (SF === 'all' || o.service === SF));
+  const myOrders = () => orderFeed.rows(orderMode()).filter(o => o.fleet === uid && (SF === 'all' || o.service === SF));
 
   // ---------- pages ----------
   const pitch = () => `<section class="fhero"><span class="fkick"><img src="icons/fleet.svg" alt="" width="22" height="22"> ${esc(f('kick'))}</span><h1>${esc(f('h1'))}</h1><p class="flead">${esc(f('lead'))}</p>
@@ -251,7 +318,7 @@ export function initFleet(ctx) {
     <button class="fghost" data-acc-out>${fi('out', 18)} ${esc(f('out'))}</button></section>`;
   function kpis() {
     const now = Date.now(), d0 = new Date(); d0.setHours(0, 0, 0, 0);
-    const done = myOrders().filter(o => o.status === 3);
+    const ready = ordersReady(), done = myOrders().filter(o => o.status === 3);
     const td = done.filter(o => (o.doneAt || 0) >= +d0), wk = done.filter(o => (o.doneAt || 0) >= ctx.weekStart(now));
     const sum = l => l.reduce((a, o) => a + net(o), 0);
     const on = drivers.filter(d => d.online && now - (d.seen || 0) < 4 * 60e3).length;
@@ -262,25 +329,25 @@ export function initFleet(ctx) {
     const days = Array.from({ length: 7 }, (_, i) => { const a = +d0 - (6 - i) * DAY; return { a, n: done.filter(o => (o.doneAt || 0) >= a && (o.doneAt || 0) < a + DAY).length }; });
     const mx = Math.max(1, ...days.map(x => x.n)), W = 300, H = 60, pts = days.map((x, i) => `${(i * W / 6).toFixed(1)},${(H - 6 - x.n / mx * (H - 14)).toFixed(1)}`).join(' ');
     const best = drivers.map(d => ({ d, n: wk.filter(o => o.pid === d.id).length })).sort((a, b) => b.n - a.n)[0];
-    const hd = `<section class="fhero"><div><span>${esc(f('hdTrips'))} <em class="fchip">${esc(f('hdWk'))}</em></span><strong>${wk.length}</strong></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg></section>
+    const hd = `<section class="fhero"><div><span>${esc(f('hdTrips'))} <em class="fchip">${esc(f('hdWk'))}</em></span><strong>${ready ? wk.length : '—'}</strong></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg></section>
       <div class="ftri">${tile(f('hdRev'), financeMoney(sum(wk)))}${tile(f('kDr'), String(drivers.length))}${tile(f('kVeh'), String((F.vehicles || []).length))}</div>
-      <section class="fpanel"><b>${esc(f('hdDaily'))}</b><div class="fbars">${days.map(x => `<span><i style="height:${Math.max(4, Math.round(x.n / mx * 100))}%" title="${x.n}"></i><small>${esc(f('hdDays')[new Date(x.a).getDay()])}</small></span>`).join('')}</div></section>
+      ${ready ? `<section class="fpanel"><b>${esc(f('hdDaily'))}</b><div class="fbars">${days.map(x => `<span><i style="height:${Math.max(4, Math.round(x.n / mx * 100))}%" title="${x.n}"></i><small>${esc(f('hdDays')[new Date(x.a).getDay()])}</small></span>`) .join('')}</div></section>` : ordersUnavailable()}
       ${best && best.n ? `<section class="fpanel fbest"><b>⭐ ${esc(f('hdBest'))}</b><div class="frow2"><span class="fav">${esc((best.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(best.d.name || '')}</span><b>${esc(f('trips', best.n))}</b></div></section>` : ''}`;
-    return hd + `<div class="ftiles">${tile(f('kOn'), on + ' / ' + drivers.length)}${tile(f('kTd'), td.length)}${tile(f('kTdE'), financeMoney(sum(td)))}${tile(f('kWk'), financeMoney(sum(wk)), 'hi')}</div>
+    return hd + `<div class="ftiles">${tile(f('kOn'), on + ' / ' + drivers.length)}${tile(f('kTd'), ready ? td.length : '—')}${tile(f('kTdE'), financeMoney(sum(td)))}${tile(f('kWk'), financeMoney(sum(wk)), 'hi')}</div>
       <section class="fpanel fcodep"><div class="fph">${fi('key')}<div><b>${esc(f('code'))}</b><p class="note">${esc(f('codeS'))}</p></div></div>
       ${!own() ? `<p class="note">${esc(px('staffNo'))}</p>` : F.code ? `<div class="fcode">${esc(F.code)}</div><div class="fbtns"><button data-fl="copy">${esc(f('copy'))}</button><button data-fl="share">${esc(f('share'))}</button><button class="fghost" data-fl="code">${esc(f('codeRe'))}</button></div><p class="err" id="fcmsg"></p>` : `<button class="pri" data-fl="code">${esc(f('codeNew'))}</button>`}</section>
-      <section class="fpanel"><b>${esc(f('topT'))}</b>${per.length ? `<div class="frows">${per.map(x => `<div class="frow2"><span class="fav">${esc((x.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(x.d.name || '')}</span><span class="note">${esc(f('trips', x.n))}</span><b>${esc(financeMoney(x.e))}</b></div>`).join('')}</div>` : `<p class="note">${esc(f('noTrip'))}</p>`}</section>`;
+      <section class="fpanel"><b>${esc(f('topT'))}</b>${per.length ? `<div class="frows">${per.map(x => `<div class="frow2"><span class="fav">${esc((x.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(x.d.name || '')}</span><span class="note">${esc(f('trips', x.n))}</span><b>${esc(financeMoney(x.e))}</b></div>`).join('')}</div>` : ready ? `<p class="note">${esc(f('noTrip'))}</p>` : ordersUnavailable()}</section>`;
   }
   function driverList() {
     const all = drivers; let drivers_ = all.filter(d => FS.match(FS.st(d, uid, FP, FDS[d.id]), SF));
     if (!drivers_.length) return `<div class="fempty">${fi('users', 34)}<p>${esc(f('none'))}</p></div>`;
-    const now = Date.now(), vs = F.vehicles || [], d0 = new Date(); d0.setHours(0, 0, 0, 0);
-    return FS.adminNote(FP) + `<div class="fcards">${drivers_.map(d => {
+    const ready = ordersReady(), now = Date.now(), vs = F.vehicles || [], d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    return FS.adminNote(FP) + (ready ? '' : ordersUnavailable()) + `<div class="fcards">${drivers_.map(d => {
       const live = d.online && now - (d.seen || 0) < 4 * 60e3, cur = myOrders().find(o => o.pid === d.id && [1, 2].includes(o.status));
       const done = myOrders().filter(o => o.pid === d.id && o.status === 3), td = done.filter(o => (o.doneAt || 0) >= +d0), wk = done.filter(o => (o.doneAt || 0) >= ctx.weekStart(now));
       const stt = cur ? 'busy' : live ? 'on' : 'off';
       return `<div class="fpanel fdrv"><div class="fdh"><span class="fav">${esc((d.name || '?').trim().charAt(0).toUpperCase())}<i class="sd ${stt}"></i></span><div class="fdn"><b>${esc(d.name || '')}</b><span class="note">${esc(f(stt))} · ${esc(f('st')[d.status] || d.status || '')}</span></div></div>
-        <div class="fdst"><div><span class="note">${esc(f('today'))}</span><b>${esc(financeMoney(td.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', td.length))}</span></div><div><span class="note">${esc(f('week'))}</span><b>${esc(financeMoney(wk.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', wk.length))}</span></div></div>
+        <div class="fdst"><div><span class="note">${esc(f('today'))}</span><b>${esc(financeMoney(td.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(ready ? f('trips', td.length) : '—')}</span></div><div><span class="note">${esc(f('week'))}</span><b>${esc(financeMoney(wk.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(ready ? f('trips', wk.length) : '—')}</span></div></div>
         ${cur ? `<div class="fcur">${fi('pin', 16)} ${esc(f('cur'))} : ${esc(ctx.where(cur))}</div>` : ''}
         ${(() => { const l = revs.filter(r => r.pid === d.id); return l.length ? `<details class="revs"><summary>💬 ${esc(f('revT', l.length, (l.reduce((a, r) => a + (+r.stars || 0), 0) / l.length).toFixed(1)))}</summary>${l.slice(0, 10).map(r => `<div class="rv"><b>${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</b><p>${esc(r.txt || '')}</p></div>`).join('')}</details>` : ''; })()}
         ${perfLine(d)}
@@ -373,7 +440,7 @@ export function initFleet(ctx) {
   function render() {
     const box = $('#fleetbody'); if (!box) return;
     const S = ctx.state(); // 'auth' | 'wrong' | 'ok'
-    syncFinance();
+    syncOrders(); syncFinance();
     let html, key;
     if (S === 'auth' || S === 'wrong') {
       const am = (($('#reg-fleet') || {}).dataset || {}).amode || 'up'; key = S + ctx.lang() + am;
@@ -401,7 +468,7 @@ export function initFleet(ctx) {
     if (tab === 2) { pane.innerHTML = ''; drawMap(); return; }
     syncLogs();
     if (typing) return;
-    pane.innerHTML = ((tab === 4 || tab === 5) && !financialReady()) ? privateUnavailable() : tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? (financialReady() ? reports() : operationalReportsAllowed() && !financeAllowed() ? operationalReports() : privateUnavailable()) : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders());
+    pane.innerHTML = ((tab === 4 || tab === 5) && !financialReady()) ? privateUnavailable() : tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? (financialReady() ? reports() : operationalReportsAllowed() && !financeAllowed() ? operationalReports() : financeAllowed() ? privateUnavailable() : ordersUnavailable()) : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders());
   }
 
   async function register(b) {
@@ -515,6 +582,7 @@ export function initFleet(ctx) {
     });
   }
   function perfLine(d) {
+    if (!ordersReady()) return '';
     const x = (financialReady() ? perfData() : operationalData()).find(y => y.d.id === d.id); if (!x) return '';
     return `<div class="fperf note">📊 ${esc(px('per')[aper] || '')} : ${x.n} ${esc(g('trips'))} · ${x.stars != null ? '★ ' + x.stars.toFixed(1) + ' · ' : ''}${esc(hrs(x.mins))} h${financialReady() ? ' · ' + esc(px('cashL')) + ' ' + esc(ctx.money(x.cashIn)) : ''}</div>`;
   }

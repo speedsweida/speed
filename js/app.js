@@ -471,7 +471,7 @@ let RC = {}, RD = {}, myAv = '', avTry = false, lastInc = null; const dphDone = 
 let cstep = 'pick', toPin = null, pinT = 'to', mapHooked = false, pinFrozen = false, viewKey = '';
 let store, UID, svc = 'taxi', cart = {}, sel = null, myPos = null, gpsWatch = null, lastSent = null, live = null, liveAt = 0;
 let openStop = null, offStop = null, openKey = "", openAll = false;
-const W = { mine: [], open: [], pro: [], all: [], act: [], resto: [], fleet: [], offd: [] }; let orders = [], offers = [], offA = [], offB = [], pros = [];
+const W = { mine: [], open: [], pro: [], all: [], act: [], resto: [], offd: [] }; let orders = [], offers = [], offA = [], offB = [], pros = [];
 let comm = +(ls.get('osgo-comm') || COMMISSION);
 // commission sur les restaurants (sur le prix des plats) : réglage à part, par défaut la même que la commission générale
 const rcomm = rid => { if (rid) { const r = (typeof restos !== 'undefined' ? restos : []).find(x => x.id === rid); if (r && r.comm != null && r.comm !== '' && !isNaN(+r.comm)) return Math.min(50, Math.max(0, +r.comm)); } return cfg && cfg.rcomm != null ? +cfg.rcomm : comm; };
@@ -495,7 +495,7 @@ const coarse = v => Math.round(v * 250) / 250; // ≈ 400 m
 const prosPos = p => p.cl && p.cl.lat != null ? { lat: p.cl.lat, lon: p.cl.lon } : p.lat != null && inZone(p) ? { lat: p.lat, lon: p.lon } : P[p.at] ? { lat: P[p.at].lat, lon: P[p.at].lon } : null;
 
 function mergeOrders() {
-  const m = new Map();[...W.all, ...W.act, ...W.open, ...W.offd, ...W.mine, ...W.pro, ...W.resto, ...W.fleet].forEach(o => { if (P[o.from]) m.set(o.id, o); });
+  const m = new Map();[...W.all, ...W.act, ...W.open, ...W.offd, ...W.mine, ...W.pro, ...W.resto].forEach(o => { if (P[o.from]) m.set(o.id, o); });
   orders = [...m.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   orders.forEach(o => { if (o.cid === UID && o.status === 0 && SV[o.service]?.k === 'now' && Date.now() - (o.createdAt || 0) > 90e3 && Date.now() - (o.createdAt || 0) < 30 * 60e3 && !rushSent.has(o.id) && (o.service !== 'food' || ['accepted', 'ready'].includes(o.rstatus))) { rushSent.add(o.id); sendRush(o.from); } });
   orders.forEach(o => { if (o.cid === UID && o.pay === 'wallet' && o.paid !== 'wallet' && o.pid && [1, 2, 3].includes(o.status) && o.total && !autoPaid.has(o.id)) { autoPaid.add(o.id); WAL.payNow(o); } });
@@ -1748,7 +1748,7 @@ const SPRO = initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: (
   saveProf: async p => { me = { ...me, ...p, atSet: true, radSet: true }; ls.set('osgo-pro', JSON.stringify(me)); await put('pros', UID, { skills: p.skills, at: p.at, rad: p.rad, bio: p.bio, updatedAt: Date.now() }, true); },
   afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } });
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
-const FLEET = initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
+const FLEET = initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orderPlaceOk: id => !!P[id], money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
   weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
@@ -2616,7 +2616,7 @@ route_();
   store.watch('offers', [['cid', '==', UID]], d => { offA = d; mergeOrders(); });
   store.watch('offers', [['pid', '==', UID]], d => { offB = d; mergeOrders(); });
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
-  if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
+  // Fleet order streams are isolated inside initFleet; never merge them into participant orders.
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
   store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
