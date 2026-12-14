@@ -430,7 +430,96 @@ async function hierarchyCaptureSelfTest(){
   return checks;
 }
 
+// A migration must verify the whole captured hierarchy, not just top-level
+// financial fields. Both inputs must be independent, complete, pinned captures
+// of the SAME database and declared scope, with financial writers frozen.
+// Compare typed field values, not server-generated create/update timestamps.
+// This is an offline verifier: no restore, marker write, or production access.
+function hierarchyForSplit(snapshot) {
+  if (!snapshot || snapshot.version!==1 || !Array.isArray(snapshot.documents) ||
+      !Array.isArray(snapshot.missingParents) || typeof snapshot.readTime!=='string' || !snapshot.readTime)
+    throw Error('invalid hierarchy split snapshot');
+  const root=snapshot.root; checkRoot(root);
+  const scope=checkScope(snapshot.scope);
+  const docs=new Map(), missing=new Set();
+  const relative=name=>{
+    if(typeof name!=='string'||!name.startsWith(root+'/'))throw Error('invalid hierarchy split root');
+    const parts=name.slice(root.length+1).split('/');
+    if(parts.length%2!==0||!scope.includes(parts[0])||parts.some(s=>!s||s==='.'||s==='..'))
+      throw Error('invalid hierarchy split path');
+    return parts;
+  };
+  const top={version:1,root,readTime:snapshot.readTime,scope,collections:Object.fromEntries(scope.map(c=>[c,[]]))};
+  for(const d of snapshot.documents){
+    const p=relative(d?.name);
+    if(docs.has(d.name)|| (Object.hasOwn(d,'fields')&&(!d.fields||typeof d.fields!=='object'||Array.isArray(d.fields))))
+      throw Error('invalid or duplicate hierarchy split document');
+    docs.set(d.name,JSON.parse(canonical(d.fields||{})));
+    if(p.length===2)top.collections[p[0]].push(d);
+  }
+  for(const name of snapshot.missingParents){
+    relative(name);
+    if(docs.has(name)||missing.has(name))throw Error('ambiguous hierarchy split parent');
+    missing.add(name);
+  }
+  const parents=new Set();
+  for(const name of [...docs.keys(),...missing]){
+    const p=relative(name);
+    if(p.length>2){
+      const parent=root+'/'+p.slice(0,-2).join('/');
+      if(!docs.has(parent)&&!missing.has(parent))throw Error('unrecorded hierarchy split parent');
+      parents.add(parent);
+    }
+  }
+  for(const name of missing)if(!parents.has(name))throw Error('missing hierarchy split parent without child');
+  return {root,scope,docs,missing,top};
+}
+function verifyFleetHierarchySplit(before,after){
+  const a=hierarchyForSplit(before), b=hierarchyForSplit(after);
+  if(a.root!==b.root||canonical(a.scope)!==canonical(b.scope))return false;
+  if(canonical([...a.missing].sort())!==canonical([...b.missing].sort()))return false;
+  const expected=expectedFleetSplit(a.top);
+  const expectedDocs=new Map(a.docs);
+  for(const collection of expected.scope)for(const d of expected.collections[collection]){
+    if(a.missing.has(d.name))throw Error('private destination has unresolved descendants');
+    expectedDocs.set(d.name,d.fields||{});
+  }
+  if(expectedDocs.size!==b.docs.size)return false;
+  for(const [name,fields] of expectedDocs)
+    if(!b.docs.has(name)||canonical(fields)!==canonical(b.docs.get(name)))return false;
+  return true;
+}
+function hierarchySplitSelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
+  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
+  const share={integerValue:'0'}, status={stringValue:'approved'}, amount={integerValue:'9223372036854775807'};
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+    d('fleets/a',{share,status}),d('fleets/a/history/x',{amount}),
+    d('fleets/deleted/history/y',{amount}),d('orders/o',{amount})],
+    missingParents:[root+'/fleets/deleted']};
+  const clone=x=>JSON.parse(canonical(x));
+  const b=clone(a);b.readTime='2026-12-14T00:01:00Z';
+  delete b.documents[0].fields.share;b.documents.push(d('fleetaccounts/a',{share}));
+  const saved=canonical(a);let checks=0;
+  const assert=x=>{if(!x)throw Error('hierarchy split fixture failed');checks++;};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed);};
+  assert(verifyFleetHierarchySplit(a,b));
+  assert(canonical(a)===saved);
+  assert(verifyFleetHierarchySplit(b,b));
+  let c=clone(b);c.documents[1].fields.amount={integerValue:'1'};assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents.splice(1,1);assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents.push(d('fleets/a/history/z',{amount}));assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.missingParents=[];c.documents.push(d('fleets/deleted',{}));assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents[3].fields.amount={integerValue:'1'};assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents[0].fields.share=share;assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents.push(clone(c.documents[0]));rejects(()=>verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.missingParents=[];rejects(()=>verifyFleetHierarchySplit(a,c));
+  c=clone(a);c.missingParents.push(root+'/fleetaccounts/a');c.documents.push(d('fleetaccounts/a/history/x',{amount}));rejects(()=>verifyFleetHierarchySplit(c,b));
+  return checks;
+}
+
 async function selfTest() {
+  if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 22) throw new Error('pinned reader checks failed');
@@ -470,4 +559,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
