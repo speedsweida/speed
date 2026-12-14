@@ -22,9 +22,9 @@ service cloud.firestore {
     function stf(rid, p) { return authed() && rid != '' && exists(/databases/$(db)/documents/staff/$(me()))
       && get(/databases/$(db)/documents/staff/$(me())).data.rid == rid && p in get(/databases/$(db)/documents/staff/$(me())).data.get('perms', []); }
     // employé d'une flotte : droit p (« drivers », « map », « vehicles », « accounts ») donné par le propriétaire de la flotte
-    function fstf(fl, p) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me()))
-      && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
-    function fsm(fl) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl; }
+    function fleetPresent(fl) { return fl != '' && exists(/databases/$(db)/documents/fleets/$(fl)); }
+    function fsm(fl) { return authed() && fleetPresent(fl) && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl; }
+    function fstf(fl, p) { return fsm(fl) && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
     // lecture seule pour l'auditeur (aucune écriture)
     function canR(p) { return can(p) || can('audit'); }
     function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
@@ -93,7 +93,7 @@ service cloud.firestore {
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
                     && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data) && seqOk(request.resource.data)
                     && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid)) && get(/databases/$(db)/documents/restos/$(request.resource.data.rid)).data.get('status', '') == 'approved';
-      allow update: if can('orders')
+      allow update: if (can('orders') && (resource.data.status != 3 || request.resource.data.get('fleet', '') == resource.data.get('fleet', '')))
         // le client : annuler, choisir une offre, noter, relancer la recherche
         // (le prix ne change plus une fois la commande acceptée ; « payé par solde » seulement avec le paiement enregistré)
         // Speed Pro : le prestataire choisi déplace le rendez-vous (avant de commencer)
@@ -137,8 +137,7 @@ service cloud.firestore {
         || (authed() && resource.data.get('pid', '') == me() && resource.data.status == 3 && changes(['crate', 'crep'])
             && (!('crate' in request.resource.data) || (request.resource.data.crate is int && request.resource.data.crate >= 1 && request.resource.data.crate <= 5))
             && (!('crep' in request.resource.data) || (request.resource.data.crep is string && request.resource.data.crep.size() <= 300)))
-        // le chauffeur d'une flotte marque sa course pour que le propriétaire de la flotte la voie
-        || (authed() && resource.data.get('pid', '') == me() && changes(['fleet']) && request.resource.data.fleet == myFleet())
+        // Attribution historique: jamais de rattachement rétroactif par le chauffeur.
         // le restaurant accepte, refuse ou signale « prêt »
         || (authed() && (resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')) && changes(['rstatus','prep','prepAt','status','rreason','rrtxt','ts'])
             && (!('rrtxt' in request.resource.data) || (request.resource.data.rrtxt is string && request.resource.data.rrtxt.size() <= 120)) && (request.resource.data.status == resource.data.status || (request.resource.data.status == -1 && resource.data.status in [0, 1]))
@@ -501,7 +500,7 @@ service cloud.firestore {
       // le chauffeur ne peut changer ni son statut ni son nom (verrouillé ; l'admin le modifie sur demande)
       // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
-                                   || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
+                                   || (fleetPresent(d.get('fleet', '')) && get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet); }
       allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
                         && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null)
@@ -591,6 +590,7 @@ service cloud.firestore {
                     && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == false
                     && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.until > request.time.toMillis()
                     && request.resource.data.fleet == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.fleet
+                    && fleetPresent(request.resource.data.fleet)
                     && request.resource.data.perms == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.perms
                     && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me();
       allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
