@@ -95,8 +95,10 @@ export function initAdmin(ctx) {
   // le compte est marqué « supprimé » (deleted/{uid}) : il ne peut plus se réinscrire ni commander. Les commandes passées restent pour la comptabilité.
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
-    await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+    // Fleet retirement is atomic; on failure leave the remaining account intact.
+    const retired = await st.retireFleet(uid, ctx.uid());
+    if (!retired) await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() });
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('ids', uid),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
   const del2 = (kind, id) => S.confirm === kind + id ? `<button class="danger" data-aa="${kind}-del" data-id="${esc(id)}">${esc(t('a_confirmAcc'))}</button>` : `<button class="danger" data-aa="ask" data-k="${kind}" data-id="${esc(id)}">🗑 ${esc(t('a_delAcc'))}</button>`;
