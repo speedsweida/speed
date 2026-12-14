@@ -1323,6 +1323,33 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('professional documents stay private', thief.doc('ids/drv/photos/cert').get(), false);
 }
 
+// --- Attribution Fleet au choix du devis : fixtures isolées, aucun historique réel ---
+{
+  const owner = as('quote-fleet'), stranger = as('quote-other'), provider = as('quote-pro');
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/quote-fleet').set({status:'approved'});
+    await db.doc('fleets/quote-other').set({status:'approved'});
+    await db.doc('pros/quote-pro').set({status:'approved', fleet:'quote-fleet'});
+    for (const id of ['quote-new','quote-old','quote-plain']) {
+      const pid = id === 'quote-plain' ? 'quote-independent' : 'quote-pro';
+      await db.doc('orders/'+id).set({cid:'cli', status:0, service:'plumb', total:10});
+      await db.doc('offers/'+id).set({oid:id, cid:'cli', pid, price:12});
+    }
+    await db.doc('pros/quote-independent').set({status:'approved'});
+  });
+  const choose = (id, fields={}, pid='quote-pro') => cli.doc('orders/'+id).update({status:1,pid,pname:'P',total:12,offer:id,...fields});
+  await t('quote: client cannot invent another fleet', choose('quote-new',{fleet:'quote-other'}), false);
+  await t('quote: explicit empty fleet cannot hide the actual fleet', choose('quote-new',{fleet:''}), false);
+  await t('quote: verified fleet written at assignment', choose('quote-new',{fleet:'quote-fleet'}), true);
+  await t('quote: owning fleet sees attributed mission', owner.doc('orders/quote-new').get(), true);
+  await t('quote: unrelated fleet cannot see attributed mission', stranger.doc('orders/quote-new').get(), false);
+  await t('quote: client cannot retag later', cli.doc('orders/quote-new').update({fleet:'quote-other'}), false);
+  await t('quote: provider cannot retag later', provider.doc('orders/quote-new').update({fleet:'quote-other'}), false);
+  await t('quote: older client can accept without fleet field', choose('quote-old'), true);
+  await t('quote: independent provider accepted with empty fleet', choose('quote-plain',{fleet:''},'quote-independent'), true);
+}
+
 // --- bannières marketing ---
 { await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('admins/mk2').set({ role: 'staff', active: true, perms: { marketing: true } }); });
   const mk2 = as('mk2');

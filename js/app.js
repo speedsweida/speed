@@ -2014,7 +2014,16 @@ document.addEventListener('click', async e => {
   if (a === 'rev') { const o = orders.find(x => x.id === id), ta = document.querySelector(`[data-rev="${CSS.escape(id)}"]`), txt = ta ? ta.value.trim().slice(0, 300) : '';
     if (o && o.rating && txt) { b.disabled = true; const ok = await put('reviews', id, { oid: id, cid: UID, pid: o.pid, pname: o.pname || '', fleet: o.fleet || '', stars: o.rating, txt, at: Date.now() }); if (ok) put('orders', id, { rev: true }, true); else b.disabled = false; } }
   if (a === 'del') { try { await store.del('orders', id); } catch (e) {} }
-  if (a === 'choose') { const f = offers.find(x => x.id === b.dataset.f); if (f) put('orders', id, { status: 1, pid: f.pid, pname: f.pname, pveh: f.pveh ?? '', pav: f.pav || '', total: f.price, offer: f.id, ...(f.when ? { appt: f.when } : {}) }, true); }
+  if (a === 'choose') { const f = offers.find(x => x.id === b.dataset.f); if (f) {
+    b.disabled = true;
+    try {
+      const pro = await store.get('pros', f.pid);
+      if (!pro && store.mode === 'firebase') throw new Error('provider-unavailable');
+      const fleet = pro && typeof pro.fleet === 'string' ? pro.fleet : '';
+      const ok = await put('orders', id, { status: 1, pid: f.pid, pname: f.pname, pveh: f.pveh ?? '', pav: f.pav || '', total: f.price, offer: f.id, fleet, ...(f.when ? { appt: f.when } : {}) }, true);
+      if (!ok) b.disabled = false;
+    } catch (e) { console.warn('quote selection', e); b.disabled = false; alert(t('refused')); }
+  } }
   if (a === 'take') { b.disabled = true; let ok = false; const ids = (b.dataset.grp || id).split(',').filter(Boolean);
     for (const tid of ids) { try { const o0 = orders.find(x => x.id === tid), stk = !!(o0 && o0.disp && o0.disp.stack); const r = await store.take(tid, { ts: { ...((o0 && o0.ts) || {}), s1: Date.now() }, status: 1, pid: UID, pname: me.name, pveh: me.veh, pav: myAv || '', ...(me.fleet ? { fleet: me.fleet } : {}), ...(stk ? { stack: true, stackPct: Math.min(100, Math.max(10, Math.round(+o0.disp.sp || stackPct()))) } : {}) }); if (r) { pushEv('order', tid); if (o0 && o0.service === 'taxi') attachCard(tid); } if (tid === ids[0]) ok = r; }
       catch (e) { console.warn(e); window.__takeErr = { id: tid, code: (e && e.code) || String(e), at: Date.now() };

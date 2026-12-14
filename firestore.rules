@@ -103,7 +103,13 @@ service cloud.firestore {
         || (authed() && resource.data.cid == me() && resource.data.status == 3 && resource.data.get('rid', '') != '' && changes(['rrate', 'rrev'])
             && (!('rrate' in request.resource.data) || (request.resource.data.rrate is int && request.resource.data.rrate >= 1 && request.resource.data.rrate <= 5))
             && (!('rrev' in request.resource.data) || (request.resource.data.rrev is string && request.resource.data.rrev.size() <= 200)))
-        || (authed() && resource.data.cid == me() && changes(['status','pid','pname','pveh','pav','total','rating','disp','tried','paid','offer','rev','appt'])
+        || (authed() && resource.data.cid == me() && changes(['status','pid','pname','pveh','pav','total','rating','disp','tried','paid','offer','rev','appt','fleet'])
+            // La nouvelle application fige la flotte lors du choix du devis, vérifiée contre le profil du prestataire.
+            // Les anciens clients peuvent omettre ce champ; aucune réattribution ultérieure n'est autorisée.
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fleet'])
+                || (resource.data.status == 0 && request.resource.data.status == 1
+                    && 'fleet' in request.resource.data
+                    && request.resource.data.fleet == get(/databases/$(db)/documents/pros/$(request.resource.data.pid)).data.get('fleet', '')))
             // rendez-vous Speed Pro : seulement la date proposée dans le devis choisi
             && (request.resource.data.get('appt', 0) == resource.data.get('appt', 0) || (resource.data.status == 0 && request.resource.data.status == 1 && request.resource.data.appt == get(/databases/$(db)/documents/offers/$(request.resource.data.offer)).data.get('when', -1)))
             && (request.resource.data.get('total', 0) == resource.data.get('total', 0)
