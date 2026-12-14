@@ -1907,10 +1907,13 @@ function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || sto
 // l'ancien numéro global à 4 chiffres. L'identifiant unique de chaque commande reste son identifiant Firebase.
 const seqKey = o => o.service === 'food' && o.rid && !/^sample/.test(o.rid) ? 'r_' + o.rid : o.service === 'taxi' ? 'taxi' : null;
 async function globalNo() { let no; try { no = await Promise.race([store.nextNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('slow')), 3000))]); } catch (e) { console.warn(e); no = Math.floor(Math.random() * 10000); } return String(no).padStart(4, '0'); }
+// règles Firebase v27 publiées ? (marqueur lisible seulement avec elles ; vérifié une fois, à la première commande)
+let SEQR = null;
+async function seqRules() { if (SEQR !== null) return SEQR; try { await store.get('rulesv', 'v27-2026-12-14'); SEQR = true; } catch (e) { if (/permission/i.test(String(e && (e.code || e.message)))) SEQR = false; else return false; } return SEQR; }
 // écrit la commande ops[0] (et les documents liés) avec son numéro ; o est l'objet commande (ops[0][2])
 async function writeOrder(o, ops) {
   const k = seqKey(o);
-  if (k && store.seqBatch && navigator.onLine !== false) {
+  if (k && store.seqBatch && navigator.onLine !== false && await seqRules()) {
     // compteur très demandé au même instant : la transaction peut être refusée (le compteur a avancé entre-temps) → on relit et on réessaie
     for (let i = 0; i < 6; i++) {
       try { const n = await store.seqBatch(k, k === 'taxi' ? 'tno' : 'rno', ops, 0); o[k === 'taxi' ? 'tno' : 'rno'] = n; o.no = String(n).padStart(4, '0'); return; }
