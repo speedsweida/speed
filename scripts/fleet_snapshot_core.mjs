@@ -91,8 +91,15 @@ function expectedFleetSplit(before) {
   const fleets = expected.collections.fleets, accounts = expected.collections.fleetaccounts;
   const id = d => d.name.slice(d.name.lastIndexOf('/') + 1);
   const known = new Set(fleets.map(id)), byId = new Map(accounts.map(d => [id(d), d]));
+  // The candidate retirement transaction intentionally preserves private accounts.
+  // An absent public fleet is acceptable only with a typed permanent retirement
+  // marker in the SAME pinned inventory. Generic deletion markers or omitted
+  // scope cannot prove retirement. Never recreate the public fleet or its staff.
+  const retired = new Set((expected.collections.deleted || [])
+    .filter(d => canonical(d.fields?.fleetRetired ?? null) === canonical({booleanValue:true})).map(id));
+  for (const fid of retired) if (known.has(fid)) throw new Error('retired public fleet still present');
   for (const account of accounts) {
-    if (!known.has(id(account))) throw new Error('orphan private fleet');
+    if (!known.has(id(account)) && !retired.has(id(account))) throw new Error('unverified orphan private fleet');
     if (Object.keys(account.fields || {}).some(k => !fleetFinancialKeys.includes(k))) throw new Error('unexpected private field');
   }
   for (const fleet of fleets) {
@@ -766,7 +773,41 @@ async function demoMigrationStepSelfTest(){
   return checks;
 }
 
+// Retirement is a separate, already authorized operation. Migration must
+// preserve the archived private record and tombstone byte-for-byte, and
+// reject ambiguous legacy orphans instead of repairing them automatically.
+function retiredFleetSelfTest() {
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
+  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
+  const share={integerValue:'0'}, exp={arrayValue:{values:[]}};
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','deleted','orders'],
+    documents:[d('fleets/live',{share}),d('fleetaccounts/retired',{share,exp}),
+      d('deleted/retired',{fleetRetired:{booleanValue:true}}),d('orders/o',{total:{integerValue:'99'}})],
+    missingParents:[]};
+  const clone=x=>JSON.parse(canonical(x));
+  let checks=0;
+  const assert=x=>{if(!x)throw Error('retired fleet fixture failed');checks++;};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed);};
+  const original=canonical(a), plan=planFleetHierarchyWrites(a);
+  assert(plan.length===1 && plan[0].fleet===root+'/fleets/live');
+  assert(canonical(a)===original);
+  const b=clone(a); delete b.documents[0].fields.share;
+  b.documents.push(d('fleetaccounts/live',{share}));
+  assert(verifyFleetHierarchySplit(a,b));
+  assert(planFleetHierarchyResume(a,b).pending.length===0);
+  assert(planFleetHierarchyWrites(b).length===0);
+  let c=clone(b);c.documents[1].fields.share={integerValue:'1'};assert(!verifyFleetHierarchySplit(a,c));
+  c=clone(a);c.documents.splice(2,1);rejects(()=>planFleetHierarchyWrites(c));
+  c=clone(a);c.documents[2].fields.fleetRetired={stringValue:'true'};rejects(()=>planFleetHierarchyWrites(c));
+  c=clone(a);c.documents.push(d('fleets/retired',{}));rejects(()=>planFleetHierarchyWrites(c));
+  c=clone(a);c.scope=c.scope.filter(x=>x!=='deleted');c.documents.splice(2,1);rejects(()=>planFleetHierarchyWrites(c));
+  c=clone(a);c.documents[1].fields.unknown=share;rejects(()=>planFleetHierarchyWrites(c));
+  c=clone(b);c.documents[2].fields.extra={booleanValue:true};assert(!verifyFleetHierarchySplit(a,c));
+  return checks;
+}
+
 async function selfTest() {
+  if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==21)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
