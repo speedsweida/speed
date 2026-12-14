@@ -28,6 +28,8 @@ jobs:
       - name: Préparer le site
         run: |
           # Speed Go (racine), Speed Driver (/driver/), Speed Store (/store/) ; numéro de version unique à chaque publication
+          # fichiers JavaScript / CSS minifiés à la publication (même version d'esbuild partout : GitHub = Cloudflare)
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null 2>&1 || echo "::warning::esbuild indisponible : site publié sans minification"
           python3 scripts/build_site.py _site ${GITHUB_SHA::8}
       - name: Ajouter les applis Android au site (speedsweida.com/apk/…)
         env:
