@@ -32,6 +32,7 @@ import { initConnect } from './connect.js?v=__V__';
 import { ordTools, CATS, setOrdChange } from './ordtabs.js?v=__V__';
 import { prnCfg, prnSave, prnSupport, printTicket, pairPrinter } from './print.js?v=__V__';
 import { initStoreHome } from './storehome.js?v=__V__';
+import { initGoHome } from './gohome.js?v=__V__';
 import { initInvoices } from './invoices.js?v=__V__';
 try { window.__bm && __bm('modules'); } catch (e) {}
 
@@ -451,7 +452,7 @@ function brFor(r) {
 }
 function restoList() {
   const okR = restos.filter(r => r.status === 'approved');
-  if (okR.length) return okR.filter(r => r.open && inHours(r) && P[r.at] && (r.menu || []).some(m => m.av !== false)).map(r => ({ id: r.id, name: r.name, ...brFor(r), cui: r.cui || 'other', open: true, sample: false, menu: (r.menu || []).filter(m => m.av !== false), minOrd: +r.minOrd || 0, busy: busyAdd(r), promo: promoOf(r) }));
+  if (okR.length) return okR.filter(r => r.open && inHours(r) && P[r.at] && (r.menu || []).some(m => m.av !== false)).map(r => ({ id: r.id, name: r.name, ...brFor(r), cui: r.cui || 'other', open: true, sample: false, menu: (r.menu || []).filter(m => m.av !== false), minOrd: +r.minOrd || 0, busy: busyAdd(r), promo: promoOf(r), rav: +r.rav || 0, rcnt: +r.rcnt || 0 }));
   // restaurants d'exemple : seulement en mode démo (jamais dans la version réelle)
   if (!store || store.mode !== 'demo') return [];
   return SAMPLES.map(r => ({ id: r.id, name: L_(r.n), at: r.at, cui: r.cui || 'other', open: true, sample: true, menu: r.m.map(([n, p], i) => ({ id: 'm' + i, n: L_(n), p })) }));
@@ -460,7 +461,7 @@ function restoList() {
 function restoCards() {
   const okR = restos.filter(r => r.status === 'approved' && P[r.at]);
   if (!okR.length) return restoList();
-  return [...restoList(), ...okR.filter(r => !restoList().some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, at: r.at, cui: r.cui || 'other', open: false, menu: r.menu || [] }))];
+  return [...restoList(), ...okR.filter(r => !restoList().some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, at: r.at, cui: r.cui || 'other', open: false, menu: r.menu || [], rav: +r.rav || 0, rcnt: +r.rcnt || 0 }))];
 }
 const curResto = () => { const l = restoList(); return l.find(r => r.id === $('#resto').value) || l[0] || null; };
 const short = id => nm(id).replace(/^(Soueïda|السويداء) – /, '');
@@ -506,7 +507,8 @@ function mergeOrders() {
 // ---------- langue ----------
 // ---- Mode sombre / clair (bouton 🌙 / ☀️, choix mémorisé ; sinon réglage du téléphone) ----
 Object.assign(T.fr, { thDark: 'Mode sombre', thLight: 'Mode clair' }); Object.assign(T.ar, { thDark: 'الوضع الداكن', thLight: 'الوضع الفاتح' }); Object.assign(T.en, { thDark: 'Dark mode', thLight: 'Light mode' });
-const isDark = () => { const th = ls.get('osgo-theme'); return th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+// Speed Go garde son identité bleu encre par défaut ; le mode clair seulement quand la personne le choisit
+const isDark = () => { const th = ls.get('osgo-theme'); let v = ''; try { v = view(); } catch (e) {} if (v === 'client') return th !== 'light'; return th ? th === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
 function applyTheme() {
   const th = ls.get('osgo-theme'); if (th) document.documentElement.dataset.theme = th; else delete document.documentElement.dataset.theme;
   $$('[data-theme-tog]').forEach(b => { const n = b.nextElementSibling; if (!n || n.tagName !== 'BUTTON' || !('lang' in n.dataset)) b.remove(); }); // boutons posés par erreur avant les sections admin (data-lang)
@@ -574,7 +576,7 @@ const homeOk = (p, o) => !p.homeOn || !p.home || !P[p.home] || !o ? true : (() =
 const byCat = menu => { const m = new Map([['', []]]); (menu || []).forEach(x => { const c = x.cat || ''; if (!m.has(c)) m.set(c, []); m.get(c).push(x); }); return [...m.entries()].filter(([, L]) => L.length); };
 function renderMenu() { const r = curResto(); $('#menu').innerHTML = !r ? `<div class="empty">${esc(t('noResto'))}</div>` : r.menu.map(m => { const k = r.id + ':' + m.id; return `<div class="item"><span>${esc(m.n)} <span class="note">${eur(m.p)}</span></span><span class="qty"><button data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${cart[k] || 0}</b><button data-q="${esc(k)}" data-d="1" aria-label="+">+</button></span></div>`; }).join(''); $('#cfood .note').hidden = !(r && r.sample); }
 function renderClientForm() {
-  if (view() !== 'client') return;
+  if (view() !== 'client') return; GH.nav();
   const S = SV[svc], q = quote(), job = S.k === 'job';
   { const m = $('#cblk'); if (m && !isBlk(q.from) && !isBlk(q.to)) m.hidden = true; }
   $$('#cgrid button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === svc));
@@ -603,7 +605,13 @@ function renderClientForm() {
       + ((q.to !== q.from || toPin) && tstops.length < 3 ? `<button type="button" class="tadd" data-trip="s${tstops.length}">＋ ${esc(t('stopAdd'))}</button>` : '');
       $('#ctf').textContent = myPos ? t('nearP', nm(q.from)) : nm(q.from); const has = q.to !== q.from || toPin; $('#ctt').textContent = has ? (toPin ? t('nearP', nm(q.to)) : nm(q.to)) : t('tripWhere'); $('#ctt').classList.toggle('ph', !has);
       $('#ptname').textContent = t('taxiName'); if (q.rt.km) $('#pdist').textContent = t('taxiSub', kmf(q.rt.km), q.rt.min); } }
-  $('#csend').textContent = job ? t('publish') : svc === 'taxi' ? t('sendTaxi') : t('send');
+  { const rc = $('#crecap'), fd = svc === 'food' && fstep === 'cart' && q.sub > 0; $('#cform .card.price').hidden = svc === 'food';
+    if (rc) { rc.hidden = !fd; if (fd) { const fee = q.total - q.sub + (q.cdisc || 0) - (q.tip || 0), r = curResto(), row = (l, v, c) => `<div class="sumrow${c ? ' ' + c : ''}"><span>${l}</span><b>${v}</b></div>`;
+      rc.innerHTML = `<b class="rct">${esc(t('rcT'))}</b>` + row(esc(t('rcItems')), esc(eur2(q.sub + (q.cut || 0))))
+        + (q.cut ? row('🏷️ ' + esc(t('promoL', r && r.promo ? r.promo.pct : '')), '−' + esc(eur2(q.cut)), 'promo') : '') + row(esc(t('fFee')), esc(eur2(fee)))
+        + (q.cdisc ? row('🏷️ ' + esc(cpn ? cpn.code : ''), '−' + esc(eur2(q.cdisc)), 'promo') : '') + (q.tip ? row(esc(t('rcTip')), esc(eur2(q.tip))) : '')
+        + row(esc(t('rcTot')), esc(eur2(q.total)), 'tot'); } } }
+  $('#csend').textContent = job ? t('publish') : svc === 'taxi' ? t('sendTaxi') : svc === 'food' ? t('rcSend') : t('send');
   { const need = Math.round((+q.total || 0) * 100), b = WAL.bal(), low = b < need || !(need > 0); if (payM === 'wallet' && low) payM = 'cash';
     $('#cpay').hidden = job && !q.sub;
     $('#cpay').innerHTML = `<b>${esc(t('payT'))}</b><div class="seg wide"><button type="button" data-pay="cash" aria-pressed="${payM === 'cash'}">${esc(t('payCash'))}</button><button type="button" data-pay="wallet" aria-pressed="${payM === 'wallet'}" ${low ? 'disabled' : ''}>${esc(t('payWal', '$' + (b / 100).toFixed(2)))}</button></div><p class="note">${esc(low && need > 0 ? t('payLow') : payM === 'wallet' ? t('payWalN') : '')}</p>`; }
@@ -665,10 +673,14 @@ function supInline() {
     SUP.em ? `<a class="btn ghost" href="mailto:${esc(SUP.em)}">✉ ${esc(SUP.em)}</a>` : ''].join('');
   return (b || `<span class="note">${esc(t('supSoon'))}</span>`) + (SUP.hr ? `<span class="note suphr">${esc(SUP.hr)}</span>` : '');
 }
+// frais et délai affichés sur les cartes des restaurants : mêmes formules qu'avant, partagées avec l'accueil (aucun calcul changé)
+const foodDest = () => toPin || P[$('#to').value] || P['soueida-centre'];
+const foodKm = (r, d) => { const dest = d || foodDest(); return haversine(P[r.at] || dest, dest) * 1.3; };
+const foodFee = (r, d) => cfg.fb + cfg.fk * foodKm(r, d), foodEta = (r, d) => { const m = 15 + (r.busy || 0) + Math.round(foodKm(r, d) * 2); return `${m}–${m + 10} min`; };
+const homeDest = () => (acct && acct.client && P[acct.client.vil]) || foodDest();
 function renderFood(q) {
-  const tov = $('#to').value, dest = toPin || P[tov] || P['soueida-centre'];
-  const kmTo = r => haversine(P[r.at] || dest, dest) * 1.3;
-  const fee = r => cfg.fb + cfg.fk * kmTo(r), eta = r => { const m = 15 + (r.busy || 0) + Math.round(kmTo(r) * 2); return `${m}–${m + 10} min`; };
+  const tov = $('#to').value;
+  const fee = r => foodFee(r), eta = r => foodEta(r);
   const cuiN = k => (T[lang].cui || T.fr.cui)[k] || '';
   let h = '';
   if (fstep === 'list') {
@@ -677,7 +689,7 @@ function renderFood(q) {
     <input class="fsearch" id="fq" type="search" autocomplete="off" value="${esc(fq)}" placeholder="${esc(t('fSearch'))}" aria-label="${esc(t('fSearch'))}">
     <div class="fcats">${['all', ...(favR().length ? ['fav'] : []), ...Object.keys(CUIS)].map(k => `<button type="button" data-fcat="${k}" aria-pressed="${k === fcat}"><span>${k === 'all' ? '🍽️' : k === 'fav' ? '♥' : CUIS[k]}</span>${esc(k === 'all' ? t('fAll') : k === 'fav' ? t('favN') : cuiN(k))}</button>`).join('')}</div>
     <h3 class="fh3">${esc(t('fNear'))}</h3>
-    <div class="rlist">${list.length ? list.map(r => `<button type="button" class="rcard${r.open ? '' : ' closed'}" data-fr="${esc(r.id)}"${r.open ? '' : ' disabled'}><div class="rban" style="background:${grad(r.name)}"><span>${CUIS[r.cui] || '🥘'}</span>${!r.open ? `<em>${esc(t('fClosed'))}</em>` : r.sample ? `<em class="ex">${esc(t('fEx'))}</em>` : ''}</div><div class="rinfo"><b>${esc(r.name)}</b><span class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))}</span><div class="rmeta"><span>🕒 ${esc(eta(r))}</span><span>🛵 ${esc(eur(fee(r)))}</span>${r.promo ? `<span class="promob">🏷️ −${r.promo.pct}%${r.promo.min ? ' ' + esc(t('promoMin', eur(r.promo.min))) : ''}</span>` : ''}${r.busy ? `<span class="busyb">⏳ ${esc(t('busyB'))}</span>` : ''}</div></div></button>`).join('') : `<div class="empty">${esc(t('fEmpty'))}</div>`}</div>`;
+    <div class="rlist glist">${list.length ? list.map(r => GH.rcard(r, true, { fee, eta, closed: t('fClosed'), ex: t('fEx'), busy: t('busyB'), pmin: x => t('promoMin', eur(x.promo.min)) })).join('') : `<div class="empty">${esc(t('fEmpty'))}</div>`}</div>`;
   } else {
     const r = curResto(); if (!r) { fstep = 'list'; return renderFood(q); }
     const CL = cartLines(r), n = CL.reduce((a, l) => a + l.q, 0);
@@ -687,17 +699,17 @@ function renderFood(q) {
       return `<div class="mitem">${mImg(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))}</span></div>${c ? `<div class="qty"><button type="button" data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${c}</b><button type="button" data-q="${esc(k)}" data-d="1" aria-label="+">+</button></div>` : `<button type="button" class="madd" data-q="${esc(k)}" data-d="1" aria-label="+">+</button>`}</div>`; };
     if (fstep === 'menu') {
       if (!n && fstep === 'cart') fstep = 'menu';
-      h = `<div class="rhero" style="background:${grad(r.name)}"><span>${CUIS[r.cui] || '🥘'}</span></div><div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${favR().includes(r.id) ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${favR().includes(r.id)}" aria-label="${esc(t('favL'))}">${favR().includes(r.id) ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))} · 🕒 ${esc(eta(r))} · 🛵 ${esc(eur(fee(r)))}</div></div>
+      h = `${GH.heroCover(r)}<div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${favR().includes(r.id) ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${favR().includes(r.id)}" aria-label="${esc(t('favL'))}">${favR().includes(r.id) ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))} · 🕒 ${esc(eta(r))} · 🛵 ${esc(eur(fee(r)))}</div></div>
       <div class="mlist">${byCat(r.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)}</h3>` : '') + L.map(row).join('')).join('')}</div>${n ? `<button type="button" class="cartbar" data-fc>${esc(t('fCart', t('fItems', n), eur2(q.sub)))}</button>` : ''}`;
     } else {
       if (!n) { fstep = 'menu'; return renderFood(q); }
       h = `<h2>${esc(t('fCartT'))}</h2><div class="note">${esc(r.name)}</div><div class="mlist">${CL.map(lineRow).join('')}</div>
-      ${q.cut ? `<div class="sumrow promo"><span>🏷️ ${esc(t('promoL', r.promo.pct))}</span><b>−${esc(eur2(q.cut))}</b></div>` : ''}<div class="sumrow"><span>${esc(t('fSub'))}</span><b>${esc(eur2(q.sub))}</b></div><div class="sumrow"><span>${esc(t('fFee'))}</span><b>${esc(eur2(q.total + (q.cdisc || 0) - q.sub))}</b></div>${q.cdisc ? `<div class="sumrow promo"><span>🏷️ ${esc(cpn.code)}</span><b>−${esc(eur2(q.cdisc))}</b></div>` : ''}
+      
       ${r.minOrd && q.sub + q.cut < r.minOrd ? `<p class="err minord">${esc(t('minOrdE', eur(r.minOrd)))}</p>` : ''}
       <label class="rnotel"><span>⚠️ ${esc(t('rnoteL'))}</span><textarea id="rnote" maxlength="200" rows="2" placeholder="${esc(t('rnotePh'))}"></textarea><small class="note">${esc(t('rnoteS'))}</small></label><h3 class="fh3">${esc(t('fWhere'))}</h3>`;
     }
   }
-  setKeep($('#fui'), h);
+  setKeep($('#fui'), GH.steps(fstep === 'list' ? 1 : fstep === 'menu' ? 2 : 3) + h);
 }
 // ---- Accueil de l'appli client : coloré et joyeux ----
 const EMO = { plumb: '🚰', elec: '💡', paint: '🎨', ac: '❄️', taxi: '🚕', food: '🍔', parcel: '📦', move: '🚚', handy: '🔨', clean: '🧽', garden: '🌿', biz: '🏢', mech: '🔧', other: '✨' };
@@ -713,23 +725,7 @@ function banHtml() {
   const L = BAN.filter(b => (!b.from || b.from <= now) && (!b.to || b.to >= now) && (!b.city || b.city === city)).slice(0, 5);
   return L.length ? `<div class="cban">${L.map(b => `<button type="button" class="cbn ${esc(b.col || 'cyan')}" ${b.svc && SV[b.svc] ? `data-s="${esc(b.svc)}"` : ''}><b>${esc(b.title)}</b>${b.txt ? `<span>${esc(b.txt)}</span>` : ''}</button>`).join('')}</div>` : '';
 }
-function renderHome() {
-  const fn = acct && acct.client && acct.client.fn;
-  const tile = k => `<button data-s="${k}" class="st"><span class="se" style="background:${SVG_BG[k]}">${EMO[k]}</span><b>${esc(T[lang].svc[k])}</b></button>`;
-  const hr = new Date().getHours(), vil = acct && acct.client && acct.client.vil;
-  const chip = k => `<button type="button" data-s="${k}" class="gch"><span class="gce">${EMO[k]}</span><b>${esc(T[lang].svc[k])}</b></button>`;
-  let gh = $('#ghead'); if (!gh) { gh = document.createElement('div'); gh.id = 'ghead'; const w = $('#cwal'); w.parentNode.insertBefore(gh, w); }
-  gh.innerHTML = `<div class="chi gchi"><div><b>${esc(t(hr < 12 ? 'gMorn' : 'gEve', fn))}</b><span class="gsub">${esc(t('gSub'))}</span></div>${vil ? `<span class="gcity">📍 ${esc(short(vil))}</span>` : ''}</div>`;
-  $('#cgrid').innerHTML = `<button type="button" class="cwhere" data-where><span>🔍</span>${esc(t('hWhere'))}</button>
-  <div class="gchips">${['taxi', 'food', 'parcel', 'handy', 'clean', 'garden'].filter(k => SV[k]).map(chip).join('')}<button type="button" class="gch" data-gall><span class="gce">➕</span><b>${esc(t('hAll'))}</b></button></div>
-  <div class="gduo"><button type="button" data-s="food" class="gban"><span class="gbt"><b>${esc(t('gFeat'))}</b><small>${esc(t('hFoodS'))}</small><em>${esc(t('gNow'))}</em></span><i>🍔</i></button>
-  <button type="button" data-s="taxi" class="gban taxi"><span class="gbt"><b>${esc(T[lang].svc.taxi)}</b><small>${esc(t('hTaxiS'))}</small><em>${esc(t('gNow'))}</em></span><i>🚕</i></button></div>
-  ${banHtml()}<div class="cpromo">${esc(t('hPromo'))}</div>
-  ${(() => { const R = restoCards().filter(r => r.open && !r.sample).slice(0, 8), cuiN = k => (T[lang].cui || T.fr.cui)[k] || ''; return R.length ? `<div class="hsec"><h3 class="fh3">🍽️ ${esc(t('hFoodT'))}</h3><button type="button" class="hall" data-s="food">${esc(t('hAll'))}</button></div>
-  <div class="hrow">${R.map(r => `<button type="button" class="hrc" data-hfr="${esc(r.id)}"><span class="hrb" style="background:${grad(r.name)}">${CUIS[r.cui] || '🥘'}</span><b>${esc(r.name)}</b><span class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))}</span></button>`).join('')}</div>` : ''; })()}
-  <h3 class="fh3" id="gmore">${esc(t('hMore'))}</h3>
-  <div class="cmini">${Object.keys(SV).filter(k => k !== 'taxi' && k !== 'food').map(tile).join('')}</div>`;
-}
+function renderHome() { GH.home(); }
 function info(o, noNo) {
   const x = [];
   if (o.no && !noNo) x.push('<b>' + esc(t('orderNo', o.no)) + '</b>');
@@ -763,6 +759,9 @@ function assistCard() {
   box.innerHTML = `<div class="card asscard"><b>🙋 ${esc(t('asT', x.byName || 'Speed'))}</b><p>${esc((T[lang].svc || T.fr.svc)[x.svc] || x.svc)} · ${esc(what)}</p>${x.note ? `<p class="note">📍 ${esc(x.note)}</p>` : ''}<p class="note">${esc(t('asS'))}</p>
     <div class="acts"><button class="pri gbig" data-a="asopen" data-id="${esc(x.id)}">${esc(t('asOpen'))}</button><button class="gbig ghost" data-a="asno" data-id="${esc(x.id)}">${esc(t('asNo'))}</button></div></div>`;
 }
+Object.assign(T.fr, { rcT: 'Récapitulatif de la commande', rcItems: 'Articles', rcTip: 'Pourboire du chauffeur', rcTot: 'Total à payer', rcSend: 'Confirmer la commande' });
+Object.assign(T.ar, { rcT: 'ملخص الطلب', rcItems: 'سعر الأطباق', rcTip: 'إكرامية السائق', rcTot: 'المجموع الكلي', rcSend: 'تأكيد الطلب' });
+Object.assign(T.en, { rcT: 'Order summary', rcItems: 'Items', rcTip: 'Driver tip', rcTot: 'Total to pay', rcSend: 'Confirm order' });
 Object.assign(T.fr, { asT: n => `${n}, de l’équipe Speed, a préparé une commande pour vous`, asS: 'Vérifiez-la et le prix total : elle n’est envoyée que si vous confirmez.', asOpen: 'Voir et confirmer', asNo: 'Non merci', asRev: 'Vérifiez la commande et le prix total, puis touchez Confirmer.' });
 Object.assign(T.ar, { asT: n => `${n} من فريق Speed جهّزلك طلب`, asS: 'راجعه وشوف السعر الكامل: ما بينبعت إلا إذا أكّدت إنت.', asOpen: 'شوف الطلب وأكّد', asNo: 'لا شكراً', asRev: 'راجع الطلب والسعر الكامل، وإذا كل شي تمام اضغط تأكيد.' });
 Object.assign(T.en, { asT: n => `${n} from the Speed team prepared an order for you`, asS: 'Check it and the total price: it is only sent if you confirm.', asOpen: 'See and confirm', asNo: 'No thanks', asRev: 'Check the order and the total price, then tap Confirm.' });
@@ -779,7 +778,7 @@ function supOrd(oid) {
 Object.assign(T.fr, { rPrepCh: 'Modifier le temps :', rPrepAvg: m => `Votre temps réel moyen : ${m} min` }); Object.assign(T.ar, { rPrepCh: 'تعديل الوقت:', rPrepAvg: m => `متوسط وقت التحضير الفعلي عندك: ${m} د` }); Object.assign(T.en, { rPrepCh: 'Change time:', rPrepAvg: m => `Your real average: ${m} min` });
 Object.assign(T.fr, { supO: 'Contacter le support' }); Object.assign(T.ar, { supO: 'التواصل مع الدعم' }); Object.assign(T.en, { supO: 'Contact support' });
 function renderClient() {
-  renderDelCard(); assistCard();
+  renderDelCard(); assistCard(); GH.observe(); GH.offers(); GH.nav();
   { const c = $('#canon'); if (c) c.hidden = !(store && store.anon && !store.isAdmin); }
   fillRestoSel(); renderMenu(); renderClientForm();
   walBox('#cwal', WAL.card(), WAL.key('c' + lang));
@@ -1527,6 +1526,16 @@ let lastNew = 0;
 // ---------- Speed Store : accueil, mode cuisine, notifications, catalogue (js/storehome.js) ----------
 let ANNC = null, SHinit = false, SHnew = 0;
 const goRTab = id => { const tb = document.querySelector(`#v-resto .tabs [data-t="${id}"]`); if (tb && tb.getAttribute('aria-selected') !== 'true') tb.click(); };
+const goTab = id => { const b = document.querySelector(`#v-client .tabs [data-t="${id}"]`); if (b && b.getAttribute('aria-selected') !== 'true') b.click(); };
+const goFood = () => { goTab('c-new'); fcat = 'all'; const f = document.querySelector('#cgrid [data-s="food"]'); if (f) f.click(); };
+const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => restoCards(), CUIS, cuiN: k => (T[lang].cui || T.fr.cui)[k] || '', grad: x => grad(x), hasImg: m => hasImg(m), img: m => mImg(m), short: x => short(x),
+  etaOf: r => foodEta(r, homeDest()), feeOf: r => foodFee(r, homeDest()), SVG_BG, ICO, svcName: k => T[lang].svc[k] || '', svcKeys: () => Object.keys(SV), banners: () => banHtml(), orders: () => orders, uid: () => UID, acct: () => acct, goTab,
+  openFood: goFood,
+  openCat: k => { goFood(); fcat = k; renderClientForm(); },
+  openResto: id => { goFood(); fcat = 'all'; $('#resto').value = id; Object.keys(cart).forEach(k => { if (!k.startsWith(id + ':')) delete cart[k]; }); fstep = 'menu'; renderMenu(); renderClientForm(); window.scrollTo(0, 0); },
+  cartN: () => Object.values(cart).reduce((a, n) => a + (n > 0 ? n : 0), 0),
+  openCart: () => { const k = Object.keys(cart).find(x => cart[x] > 0), rid = k && k.split(':')[0]; goTab('c-new'); svc = 'food'; cstep = 'form'; pinFrozen = false; if (rid) $('#resto').value = rid; fstep = 'cart'; renderMenu(); renderClientForm(); window.scrollTo(0, 0); },
+  toast: m => GUIDE && GUIDE.toast(m) });
 const SH = initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), view: () => view(), loc: () => LOC[lang],
   resto: () => ({ ...(restos.find(r => r.id === rid0()) || {}), ...rme }), rmenu: () => rme.menu, status: () => restoSt, announce: () => ANNC, mImg: m => mImg(m),
   owner: () => (acct && acct.resto && acct.resto.fn) || '', toLocal: p => (+p || 0) * R(), go: id => goRTab(id),
@@ -2115,7 +2124,7 @@ async function sendOrder() {
   // taxi pour une autre personne : son nom et son téléphone (le téléphone reste privé jusqu'à l'acceptation)
   let forPh = ''; { const fn = ($('#forn') || {}).value || '', fp = ($('#forp') || {}).value || ''; if (svc === 'taxi' && fn.trim() && /^[+0-9 ]{6,20}$/.test(fp.trim())) { o.forN = fn.trim().slice(0, 40); o.cname = o.forN + ' (' + t('forBy', n) + ')'; forPh = fp.trim(); } if ($('#forn')) { $('#forn').value = ''; $('#forp').value = ''; } }
   // même commande renvoyée dans la minute (réseau coupé puis revenu, retour arrière) : on ne la recrée pas
-  { const sig = JSON.stringify([o.service, o.from, o.to, o.stops || 0, o.items, o.total, o.rid || '', o.title || '']); if (sig === lastSend.sig && Date.now() - lastSend.at < 60e3) { $$('#v-client .tabs button')[1].click(); return; } lastSend = { sig, at: Date.now() }; }
+  { const sig = JSON.stringify([o.service, o.from, o.to, o.stops || 0, o.items, o.total, o.rid || '', o.title || '']); if (sig === lastSend.sig && Date.now() - lastSend.at < 60e3) { $('#v-client .tabs [data-t="c-list"]').click(); return; } lastSend = { sig, at: Date.now() }; }
   let no; try { no = await Promise.race([store.nextNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('slow')), 3000))]); } catch (e) { console.warn(e); no = Math.floor(Math.random() * 10000); }
   o.no = String(no).padStart(4, '0');
   cstep = 'pick'; toPin = null; myPos = null; pinFrozen = false; fstep = 'list'; tstops = [];
@@ -2129,7 +2138,7 @@ async function sendOrder() {
   store.batch([['orders', oid, o], ['private', UID, { lastOrd: o.createdAt }], ...(usedCpn ? [['cpnuse', usedCpn.code + '_' + UID, { uid: UID, c: usedCpn.code, oid, at: Date.now() }]] : []), ...(asx ? [['assist', asx.id, { st: 'accepted', oid, upd: Date.now() }]] : [])]).then(() => { pushEv('order', oid); return true; }).catch(e => { console.warn(e); alert(t('refused')); return false; }).then(ok => { if (ok && usedCpn) { cpn = null; const m = $('#cpnmsg'); if (m) m.textContent = ''; } { if (ok && needCode(o)) { const c = String(1000 + Math.floor(Math.random() * 9000)); ls.set('osgo-dc-' + oid, c); DC[oid] = c; put('dcodes', oid, { cid: UID, c }); } if (ok && store.bump) store.bump('demand', 'h' + new Date().getHours(), 'n').catch(() => {}); if (ok) put('contacts', oid, { cid: UID, cphone: forPh || cph, pcode: String(1000 + Math.floor(Math.random() * 9000)), ...(o.rid ? { rid: o.rid } : {}) }); } }); cart = {}; renderMenu();
   tipP = 0; $$('#xtip [data-tip]').forEach(x => x.classList.toggle('on', x.dataset.tip === '0'));
   { const x = $('#xcpn'); if (x) x.open = false; const ci = $('#cpnin'); if (ci) ci.value = ''; const cm = $('#cpnmsg'); if (cm) cm.textContent = ''; }
-  $$('#v-client .tabs button')[1].click();
+  $('#v-client .tabs [data-t="c-list"]').click();
 }
 ['#to', '#resto', '#jbud', '#jtitle', '#bizn', '#nveh'].forEach(s => $(s).addEventListener('input', () => { if (s === '#resto') renderMenu(); renderClientForm(); }));
 $('#from').addEventListener('input', () => { myPos = null; pinFrozen = false; renderClientForm(); });
@@ -2505,7 +2514,7 @@ route_();
   { const VW = () => view(), APPS = ['client', 'pro', 'resto', 'fleet', 'spro'];
     GUIDE = initGuide({ lang: () => lang, esc, help: () => HELP, uid: () => UID, orders: () => orders, supHtml: () => supInline(), isClient: () => VW() === 'client',
       role: () => ({ resto: 'resto', fleet: 'fleet', pro: 'pro', spro: 'pro' })[VW()] || 'client',
-      showFab: () => APPS.includes(VW()) && !store.isAdmin && !(($('#v-' + VW()) || {}).classList || { contains: () => true }).contains('needreg') && !document.getElementById('secov'),
+      showFab: () => APPS.includes(VW()) && VW() !== 'client' && !store.isAdmin && !(($('#v-' + VW()) || {}).classList || { contains: () => true }).contains('needreg') && !document.getElementById('secov'),
       goTab: id => { const b = document.querySelector(`#v-client .tabs [data-t="${id}"]`); if (b) b.click(); },
       goTickets: () => { const k = document.querySelector(`#v-${VW()} [data-tk]`); if (!k) return; const pane = k.closest('.pane'); const b = pane && document.querySelector(`#v-${VW()} [data-t="${pane.id}"]`); if (b) b.click(); setTimeout(() => k.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300); },
       ticket: async (txt, tr) => { const now = Date.now(); return put('tickets', newId('k'), { uid: UID, role: VW() === 'resto' ? 'resto' : VW() === 'pro' || VW() === 'spro' ? 'pro' : VW() === 'fleet' ? 'fleet' : 'client', name: (acct && ((acct.client && acct.client.fn) || (acct.pro && acct.pro.fn) || (acct.resto && acct.resto.rn))) || me.name || '', cat: 'other', oid: '', st: 'open', at: now, upd: now, msgs: [{ by: 'u', txt: (txt + (tr ? '\n\n— ' + tr : '')).slice(0, 1200), at: now }] }); },
@@ -2514,7 +2523,7 @@ route_();
     // Speed Support : messagerie instantanée interne (Live Chat) dans toutes les applis
     LC = initLiveChat({ store: () => store, uid: () => UID, lang: () => lang, role: () => ({ resto: 'resto', fleet: 'fleet', pro: 'pro', spro: 'pro' })[VW()] || 'client', app: () => ({ client: 'go', pro: 'driver', resto: 'store', fleet: 'fleet', spro: 'pro' })[VW()] || VW(),
       name: () => (acct && ((acct.client && [acct.client.fn, acct.client.ln].filter(Boolean).join(' ')) || (acct.pro && [acct.pro.fn, acct.pro.ln].filter(Boolean).join(' ')) || (acct.resto && acct.resto.rn))) || me.name || rme.name || '',
-      answer: q => GUIDE && GUIDE.botAnswer(q), onUnread: n => { if (GUIDE) GUIDE.setBadge(n); supBadges(); renderTickets(); }, legacy: () => TK, order: oid => supOrd(oid), toast: m => GUIDE && GUIDE.toast(m), push: id => pushEv('sup', id),
+      answer: q => GUIDE && GUIDE.botAnswer(q), onUnread: n => { if (GUIDE) GUIDE.setBadge(n); $$('#v-client [data-g="help"]').forEach(b => { b.dataset.n = n > 0 ? String(n) : ''; b.classList.toggle('hasn', n > 0); }); supBadges(); renderTickets(); }, legacy: () => TK, order: oid => supOrd(oid), toast: m => GUIDE && GUIDE.toast(m), push: id => pushEv('sup', id),
       canCall: () => CXON(), call: id => CX && CX.call({ sup: id, name: t('cxSup') }),
       nativeAlert: (title, body) => { try { if (SL && SL.alert && document.hidden) SL.alert({ id: 7010, title, body }).catch(() => {}); } catch (e) {} } });
     if (!store.anon && !store.isAdmin) LC.watch();
