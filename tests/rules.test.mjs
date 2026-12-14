@@ -820,7 +820,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   { const b = res.batch(); b.set(res.doc('orders/sq7'), { cid: 'res', src: 'store', rid: 'res', status: 0, service: 'food', rstatus: 'accepted', sub: 4, fee: 0.8, total: 4.8, km: 2, rno: 5, no: '0005' }); b.set(res.doc('counters/r_res'), { n: 5, oid: 'sq7' });
     await env.withSecurityRulesDisabled(c => c.firestore().doc('restos/res').update({ status: 'approved' }));
     await t('restaurant phone order: n° 5 on the same counter', b.commit(), true); }
-  { const c = (await env.withSecurityRulesDisabled(async x => (await x.firestore().doc('counters/r_res').get()).data())); t2('restaurant counter = 5', c.n === 5, c); }
+  { let c = null; await env.withSecurityRulesDisabled(async x => { c = (await x.firestore().doc('counters/r_res').get()).data(); }); t2('restaurant counter = 5', c && c.n === 5, c); }
 }
 
 // --- photos des plats hors de la fiche restaurant (mimg/{sha256}) ---

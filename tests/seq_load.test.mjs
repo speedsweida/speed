@@ -35,10 +35,9 @@ for (const [li, N] of LEVELS.entries()) {
             t.set(cr, { n, oid }); t.set(db.doc('orders/' + oid), { ...base, [field]: n, no: String(n).padStart(4, '0'), createdAt: at }); t.set(db.doc(`private/${pre}c${k}`), { lastOrd: at }, { merge: true });
           });
           return;
-        } catch (e) { if (a >= 29 || /permission/i.test(String(e.code || e.message))) throw e; await sleep(20 + Math.random() * Math.min(2000, 50 * 2 ** Math.min(a, 6))); }
+        } catch (e) { if (a >= 29) throw e; await sleep(20 + Math.random() * Math.min(2000, 50 * 2 ** Math.min(a, 6))); } // conflit sur le compteur (refus ou abandon) : on relit et on réessaie, comme l'appli
       }
     } catch (e) {
-      if (/permission/i.test(String(e.code || e.message))) throw e;
       fallback++; const b = db.batch(); b.set(db.doc('orders/' + oid), { ...base, no: String(Math.floor(Math.random() * 10000)).padStart(4, '0'), createdAt: at }); b.set(db.doc(`private/${pre}c${k}`), { lastOrd: at }, { merge: true }); await b.commit();
     } finally { db.terminate().catch(() => {}); }
   });
