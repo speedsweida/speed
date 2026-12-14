@@ -88,6 +88,61 @@ async function reconcileFleetOrderInTransaction(tx, {sourceRef, projectionRef, i
   return plan.action;
 }
 
+
+// Staging-only atomic writer for a NARROW subset of order lifecycle patches.
+// No caller in the apps, no credentials, no production entry point. This is
+// not an authorization boundary: an eventual trusted writer must validate
+// existing business rules and include all related order/payment writes.
+// Historical transfers, legacy backfill and financial patches are intentionally
+// excluded; do not replace existing application writers with this prototype.
+async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projectionRef, id, expectedFleetBefore, expectedFleetAfter, knownPlaces, patch}) {
+  const validFleet=x=>x===null||validId(x);
+  if(!validId(id)||!validFleet(expectedFleetBefore)||!validFleet(expectedFleetAfter)||
+    !(knownPlaces instanceof Set)||sourceRef?.path!=='orders/'+id||
+    projectionRef?.path!=='fleetorderops/'+id||sourceRef.firestore!==projectionRef.firestore||
+    !tx||typeof tx.get!=='function'||typeof tx.update!=='function'||typeof tx.set!=='function')
+    throw new Error('invalid atomic projection transaction scope');
+  const allowed=new Set(['fleet','pid','status','from','to','km','doneAt']);
+  if(!patch||Object.getPrototypeOf(patch)!==Object.prototype||!Object.keys(patch).length||
+    Object.keys(patch).some(k=>!allowed.has(k)||patch[k]===undefined||
+      (patch[k]!==null&&!['string','number'].includes(typeof patch[k]))||
+      (typeof patch[k]==='number'&&!Number.isFinite(patch[k]))))
+    throw new Error('unsupported lifecycle patch');
+  if((Object.hasOwn(patch,'fleet')&&patch.fleet!==null&&patch.fleet!==''&&!validId(patch.fleet))||
+    (Object.hasOwn(patch,'pid')&&!validId(patch.pid))||
+    (Object.hasOwn(patch,'status')&&![-1,0,1,2,3].includes(patch.status))||
+    (Object.hasOwn(patch,'km')&&patch.km!==null&&(typeof patch.km!=='number'||patch.km<0))||
+    (Object.hasOwn(patch,'doneAt')&&patch.doneAt!==null&&(!Number.isSafeInteger(patch.doneAt)||patch.doneAt<0))||
+    ['from','to'].some(k=>Object.hasOwn(patch,k)&&patch[k]!==null&&typeof patch[k]!=='string'))
+    throw new Error('invalid lifecycle patch value');
+  const source=await tx.get(sourceRef), projection=await tx.get(projectionRef);
+  if(!source.exists)throw new Error('source order missing');
+  const original=source.data(), next={...original,...patch};
+  const fleetOf=o=>o.fleet===undefined||o.fleet===null||o.fleet===''?null:o.fleet;
+  if(fleetOf(original)!==expectedFleetBefore||fleetOf(next)!==expectedFleetAfter)
+    throw new Error('unverified lifecycle attribution');
+  if(![-1,0,1,2,3].includes(original.status)||![-1,0,1,2,3].includes(next.status))
+    throw new Error('unsupported lifecycle status');
+  if([-1,3].includes(original.status)&&Object.keys(patch).some(k=>!Object.is(original[k],patch[k])))
+    throw new Error('terminal order is immutable in prototype');
+  if(expectedFleetBefore!==expectedFleetAfter&&
+    !(expectedFleetBefore===null&&expectedFleetAfter!==null&&original.status===0&&next.status===1))
+    throw new Error('historical transfer requires separate policy');
+  if(expectedFleetBefore!==null&&next.pid!==original.pid)
+    throw new Error('assigned driver change requires separate policy');
+  const current=projection.exists?projection.data():null;
+  // A stale or missing backfill cannot silently become valid after a live
+  // transition. The caller must reconcile it before retrying the operation.
+  if(!verifyFleetOrderProjection(id,original,current,knownPlaces))
+    throw new Error('source projection not synchronized');
+  const plan=planFleetOrderProjection(id,next,current,knownPlaces);
+  // All reads above; both writes commit together or neither commits.
+  // Never write a source financial field or copy any source field wholesale.
+  tx.update(sourceRef,patch);
+  if(plan.action==='create'||plan.action==='replace')tx.set(projectionRef,plan.data);
+  return plan.action;
+}
+
 function reconciliationSelfTest() {
   const places = new Set(['soueida-centre','shahba']);
   const source = {fleet:'old-fleet',pid:'driver',status:1,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',total:90,fee:12};
@@ -228,4 +283,4 @@ function projectionSelfTest() {
   if (inventorySelfTest() !== 18) throw new Error('fleet order inventory count mismatch');
   return checks;
 }
-export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest, verifyFleetOrderInventory, inventorySelfTest};
+export {applyFleetProjectionPatchInTransaction, projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest, verifyFleetOrderInventory, inventorySelfTest};

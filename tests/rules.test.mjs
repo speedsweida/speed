@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
 import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
-import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
+import { projectionSelfTest, reconcileFleetOrderInTransaction, applyFleetProjectionPatchInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -128,6 +128,70 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       await t('fleet projection transaction: no client read of prototype collection',client.doc('fleetorderops/'+id).get(),false);
       await t('fleet projection transaction: no client write of prototype collection',client.doc('fleetorderops/'+id).set(stable),false);
     }catch{t2('fleet projection transaction: emulator integration failed',false);}
+    finally{await dst.delete();await src.delete();}
+  });
+}
+
+// Atomic lifecycle candidate: privileged, synthetic emulator only. The actual
+// application writers and rules are deliberately unchanged pending cutover design.
+{
+  const id='fleet-atomic-lifecycle-fixture', fleet='fixture-atomic-fleet';
+  const places=new Set(['soueida-centre','shahba']);
+  const initial={status:0,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',
+    total:91,fee:13,tip:5,paid:'cash'};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore(),src=db.doc('orders/'+id),dst=db.doc('fleetorderops/'+id);
+    const apply=(patch,before,after,interrupt=false,overrides={})=>db.runTransaction(async tx=>{
+      const action=await applyFleetProjectionPatchInTransaction(tx,{
+        sourceRef:src,projectionRef:dst,id,expectedFleetBefore:before,expectedFleetAfter:after,knownPlaces:places,patch,...overrides});
+      if(interrupt)throw new Error('fixture interruption before commit');
+      return action;
+    });
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    const source=async()=>(await src.get()).data();
+    const projection=async()=>(await dst.get()).data();
+    const assignment={status:1,pid:'fixture-atomic-driver',fleet};
+    try {
+      await src.set(initial);
+      t2('fleet atomic lifecycle: refuses invalid projection scope',
+        await rejects(()=>apply(assignment,null,fleet,false,{projectionRef:src})));
+      t2('fleet atomic lifecycle: unverified attribution rejected',
+        await rejects(()=>apply(assignment,null,'other-fleet')));
+      t2('fleet atomic lifecycle: interrupted initial assignment is atomic',
+        await rejects(()=>apply(assignment,null,fleet,true))&&isDeepStrictEqual(await source(),initial)&&!(await dst.get()).exists);
+      t2('fleet atomic lifecycle: assignment commits source and projection together',
+        await apply(assignment,null,fleet)==='create'&&verifyFleetOrderProjection(id,await source(),await projection(),places));
+      const active=await source(),activeProjection=await projection();
+      t2('fleet atomic lifecycle: assignment preserves all financial source fields',
+        isDeepStrictEqual(active,{...initial,...assignment})&&
+        ['total','fee','tip','paid'].every(k=>!Object.hasOwn(activeProjection,k)));
+      t2('fleet atomic lifecycle: financial patch rejected without writes',
+        await rejects(()=>apply({total:99},fleet,fleet))&&isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      t2('fleet atomic lifecycle: transfer and driver change rejected without writes',
+        await rejects(()=>apply({fleet:'other-fleet'},fleet,'other-fleet'))&&
+        await rejects(()=>apply({pid:'other-driver'},fleet,fleet))&&
+        isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      await dst.set({...activeProjection,status:2});
+      t2('fleet atomic lifecycle: stale projection fails closed',
+        await rejects(()=>apply({status:2},fleet,fleet))&&isDeepStrictEqual(await source(),active));
+      await dst.set(activeProjection);
+      t2('fleet atomic lifecycle: interrupted progression changes neither document',
+        await rejects(()=>apply({status:2},fleet,fleet,true))&&isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      t2('fleet atomic lifecycle: progression succeeds on retry',
+        await apply({status:2},fleet,fleet)==='replace'&&verifyFleetOrderProjection(id,await source(),await projection(),places));
+      t2('fleet atomic lifecycle: completion clears route from projection only',
+        await apply({status:3,doneAt:20},fleet,fleet)==='replace'&&
+        verifyFleetOrderProjection(id,await source(),await projection(),places)&&
+        !Object.hasOwn(await projection(),'from')&&(await source()).from===initial.from&&
+        ['total','fee','tip','paid'].every(k=>Object.is((active)[k],initial[k])));
+      const finished=await source(),finalProjection=await projection();
+      t2('fleet atomic lifecycle: completion leaves financial source fields intact',
+        ['total','fee','tip','paid'].every(k=>Object.is(finished[k],initial[k])));
+      t2('fleet atomic lifecycle: repeated completion is idempotent',
+        await apply({status:3,doneAt:20},fleet,fleet)==='noop'&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+      t2('fleet atomic lifecycle: terminal reopening rejected',
+        await rejects(()=>apply({status:1},fleet,fleet))&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+    }catch{t2('fleet atomic lifecycle: emulator integration failed',false);}
     finally{await dst.delete();await src.delete();}
   });
 }
