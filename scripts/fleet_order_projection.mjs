@@ -115,6 +115,79 @@ function reconciliationSelfTest() {
   return checks;
 }
 
+// Read-only gate for a complete, independently verified migration inventory.
+// Arrays preserve duplicate IDs from a faulty paginated reader. All three
+// inventories must be complete and pinned to the same quiescent cutover;
+// this pure function cannot itself certify completeness or freeze writers.
+// Attributions contain an explicit null for every unattributed source order.
+// Never derive historical attribution from the driver's current fleet.
+// On failure, return no partial plan and disclose no IDs or amounts in logs.
+function verifyFleetOrderInventory(orders, projections, attributions, knownPlaces) {
+  function index(rows) {
+    if (!Array.isArray(rows)) throw new Error('incomplete order inventory');
+    const map = new Map();
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 2 || !validId(row[0]) || map.has(row[0]))
+        throw new Error('invalid or duplicate inventory entry');
+      map.set(row[0], row[1]);
+    }
+    return map;
+  }
+  if (!(knownPlaces instanceof Set)) throw new Error('missing locality catalog');
+  const src=index(orders), dst=index(projections), verified=index(attributions);
+  if (verified.size !== src.size) throw new Error('incomplete historical attribution inventory');
+  let attributed=0;
+  for (const [id, source] of src) {
+    if (!source || typeof source !== 'object' || Array.isArray(source) || !verified.has(id))
+      throw new Error('invalid source or missing historical attribution');
+    const expected=projectFleetOrder(id,source,knownPlaces);
+    const fleet=expected===null ? null : expected.fleet;
+    if (verified.get(id)!==fleet) throw new Error('unverified historical attribution');
+    if (expected===null) {
+      if (dst.has(id)) throw new Error('unexpected projection for unattributed order');
+      continue;
+    }
+    attributed++;
+    if (!dst.has(id) || !verifyFleetOrderProjection(id,source,dst.get(id),knownPlaces))
+      throw new Error('missing or inconsistent order projection');
+  }
+  for (const id of dst.keys()) if (!src.has(id)) throw new Error('orphan order projection');
+  if (dst.size!==attributed) throw new Error('projection inventory count mismatch');
+  return {orders:src.size, projected:attributed, unattributed:src.size-attributed};
+}
+
+function inventorySelfTest() {
+  const places=new Set(['soueida-centre','shahba']);
+  const source={fleet:'old-fleet',pid:'driver',status:1,service:'taxi',from:'soueida-centre',to:'shahba',total:90,fee:12};
+  const orders=[['o1',source],['o2',{status:0,service:'food'}]];
+  const p=projectFleetOrder('o1',source,places);
+  const projections=[['o1',p]], attrs=[['o1','old-fleet'],['o2',null]];
+  const run=(o=orders,d=projections,a=attrs)=>verifyFleetOrderInventory(o,d,a,places);
+  let checks=0;
+  const assert=ok=>{if(!ok) throw new Error('fleet order inventory fixture failed'); checks++};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
+  const before=JSON.stringify([orders,projections,attrs]);
+  assert(JSON.stringify(run())===JSON.stringify({orders:2,projected:1,unattributed:1}));
+  assert(JSON.stringify([orders,projections,attrs])===before);
+  assert(run([['o1',{...source,total:120,fee:20}],orders[1]]).projected===1);
+  assert(run([],[],[]).orders===0);
+  rejects(()=>run(orders,[]));
+  rejects(()=>run(orders,[...projections,['orphan',p]]));
+  rejects(()=>run(orders,[['o1',{...p,total:90}]]));
+  rejects(()=>run(orders,[['o1',{...p,status:3}]]));
+  rejects(()=>run(orders,[['o1',{...p,fleet:'other-fleet'}]]));
+  rejects(()=>run(orders,[...projections,['o2',{...p,id:'o2'}]]));
+  rejects(()=>run(orders,projections,[['o1','old-fleet']]));
+  rejects(()=>run(orders,projections,[['o1','other-fleet'],attrs[1]]));
+  rejects(()=>run(orders,projections,[attrs[0],['unknown',null]]));
+  rejects(()=>run([...orders,orders[0]]));
+  rejects(()=>run(orders,[...projections,projections[0]]));
+  rejects(()=>run(orders,projections,[...attrs,attrs[0]]));
+  rejects(()=>run(orders,projections,[attrs[0],['o2',undefined]]));
+  rejects(()=>run(null));
+  return checks;
+}
+
 function projectionSelfTest() {
   const places = new Set(['soueida-centre','shahba']);
   const source = {id:'wrong-id', fleet:'old-fleet', pid:'driver', status:1, service:'food', createdAt:10, km:2.5,
@@ -152,6 +225,7 @@ function projectionSelfTest() {
   rejects(()=>projectFleetOrder('o1',{...source,fleet:'x/y'},places));
   assert(projectFleetOrder('o1',{...source,km:0,createdAt:0},places).km===0);
   if (reconciliationSelfTest() !== 14) throw new Error('fleet reconciliation count mismatch');
+  if (inventorySelfTest() !== 18) throw new Error('fleet order inventory count mismatch');
   return checks;
 }
-export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest};
+export {projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest, verifyFleetOrderInventory, inventorySelfTest};
