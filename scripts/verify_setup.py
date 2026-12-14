@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from robot_sync import http, val, enc, KEY, FS, EMAIL, PW, GH, REPO, ROOT
 
 STEP = sys.argv[1] if len(sys.argv) > 1 else 'avant'
-RULESV = re.search(r"rulesv/\{v\}\s*\{\s*allow get: if v == '([^']+)'", open(f'{ROOT}/firestore.rules').read()).group(1)
+RULESV = re.findall(r"'([^']+)'", re.search(r'rulesv/\{v\}\s*\{\s*allow get: if v (?:==|in) ([^;]+);', open(f'{ROOT}/firestore.rules').read()).group(1))[-1]  # marqueur le plus récent (le dernier de la liste)
 TEST_SIGS = ['testrobota', 'testrobotb']
 res = []
 def R(ok, what, detail=''): res.append((ok, what, detail)); print(('✅' if ok is True else '⚠️' if ok is None else '❌'), what, '—', detail, flush=True)
