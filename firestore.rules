@@ -22,8 +22,8 @@ service cloud.firestore {
     function stf(rid, p) { return authed() && rid != '' && exists(/databases/$(db)/documents/staff/$(me()))
       && get(/databases/$(db)/documents/staff/$(me())).data.rid == rid && p in get(/databases/$(db)/documents/staff/$(me())).data.get('perms', []); }
     // employé d'une flotte : droit p (« drivers », « map », « vehicles », « accounts ») donné par le propriétaire de la flotte
-    function fleetPresent(fl) { return fl != '' && exists(/databases/$(db)/documents/fleets/$(fl)); }
-    function fsm(fl) { return authed() && fleetPresent(fl) && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl; }
+    function fleetPresent(fl) { return fl != '' && exists(/databases/$(db)/documents/fleets/$(fl)) && !exists(/databases/$(db)/documents/deleted/$(fl)); }
+    function fsm(fl) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl && fleetPresent(fl); }
     function fstf(fl, p) { return fsm(fl) && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
     // lecture seule pour l'auditeur (aucune écriture)
     function canR(p) { return can(p) || can('audit'); }
@@ -227,8 +227,12 @@ service cloud.firestore {
     // Compte supprimé par l'équipe : marque définitive (la personne la lit pour savoir que son compte n'existe plus)
     match /deleted/{uid} {
       allow read: if authed() && (uid == me() || isOwner());
-      allow create, update: if isOwner();
-      allow delete: if isOwner();
+      // Une flotte supprimée ne peut pas ressusciter les anciens accès. Le marqueur
+      // fleetRetired est posé dans la même transaction que la suppression.
+      allow create, update: if isOwner()
+                    && (!exists(/databases/$(db)/documents/fleets/$(uid)) || request.resource.data.get('fleetRetired', false) == true)
+                    && (resource == null || !resource.data.get('fleetRetired', false) || request.resource.data.get('fleetRetired', false) == true);
+      allow delete: if isOwner() && !resource.data.get('fleetRetired', false);
     }
     // Partage du trajet en direct (lien secret, 6 h) : créé par le client de la course ; lisible par le lien seulement
     match /shares/{id} {
@@ -548,6 +552,7 @@ service cloud.firestore {
       // elles sont limitées aux comptes Speed déjà autorisés pour les finances ET les flottes.
       allow list: if fleetFinanceAdmin() || (canR('drivers') && fleetPrivacyReady());
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
+                    && !exists(/databases/$(db)/documents/deleted/$(uid))
                     && fleetClean(request.resource.data)
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
       // Aucun client, même propriétaire, ne peut ajouter, retirer ni modifier les anciennes données
@@ -556,10 +561,12 @@ service cloud.firestore {
                     && (can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status)
                     || (fstf(uid, 'vehicles') && changes(['vehicles'])));
       // Pas de suppression d'un document ancien avant sa migration.
-      allow delete: if can('drivers') && fleetClean(resource.data);
+      allow delete: if isOwner() && fleetClean(resource.data)
+                    && existsAfter(/databases/$(db)/documents/deleted/$(uid))
+                    && getAfter(/databases/$(db)/documents/deleted/$(uid)).data.get('fleetRetired', false) == true;
     }
     match /fleetaccounts/{uid} {
-      function fleetExists() { return exists(/databases/$(db)/documents/fleets/$(uid)); }
+      function fleetExists() { return fleetPresent(uid); }
       function ownAccounts() { return authed() && fleetExists() && (uid == me() || fstf(uid, 'accounts')); }
       allow get: if fleetFinanceAdmin() || ownAccounts();
       allow list: if fleetFinanceAdmin();
