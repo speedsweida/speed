@@ -66,6 +66,12 @@ for root, _, files in os.walk(out):
             if '__V__' in t:
                 t = REF.sub(lambda m: m.group(1) + m.group(2) + '?v=' + fver(os.path.normpath(os.path.join(base_dir(p), m.group(2)))), t)
                 open(p, 'w', encoding='utf-8').write(t.replace('__V__', V))
+# réserve du service worker pour les bibliothèques / polices / icônes / sons / images : renouvelée seulement si l'un d'eux change
+_h = hashlib.sha1()
+for d in ['js/vendor', 'fonts', 'icons', 'sounds', 'img']:
+    for root, _, files in sorted(os.walk(os.path.join(out, d))):
+        for f in sorted(files): _h.update(f.encode()); _h.update(open(os.path.join(root, f), 'rb').read())
+_sw = os.path.join(out, 'sw.js'); _t = open(_sw, encoding='utf-8').read(); open(_sw, 'w', encoding='utf-8').write(_t.replace('__AV__', _h.hexdigest()[:10]))
 # version publiée : l'appli compare (« a » = version de app.js) et se met à jour si elle tourne sur une ancienne copie
 json.dump({'v': V, 'a': FV.get(os.path.normpath(os.path.join(out, 'js', 'app.js')), V)}, open(f'{out}/v.json', 'w'))
 open(f'{out}/.nojekyll', 'w').close()

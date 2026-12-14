@@ -2,7 +2,8 @@
 // Deux réserves : « osgo-<version> » pour les pages, « osgo-assets » pour les fichiers, gardée d'une mise à jour à l'autre :
 // chaque fichier versionné porte l'empreinte de son contenu (?v=…), donc seul ce qui a changé est retéléchargé.
 // Les photos des plats (speed-mimg-…) ne sont plus effacées à chaque mise à jour (moins de lectures Firebase).
-const V = 'osgo-__V__', A = 'osgo-assets';
+// A change seulement si les bibliothèques, polices, icônes, sons ou images changent (empreinte calculée à la publication)
+const V = 'osgo-__V__', A = 'osgo-assets-__AV__';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => /^osgo-/.test(x) && x !== V && x !== A).map(x => caches.delete(x)))).then(() => self.clients.claim())));
@@ -16,10 +17,10 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) putAsset(e.request, r.clone()); return r; })));
     return;
   }
-  // bibliothèques, polices, sons, icônes, images (sans version) : copie du téléphone tout de suite, mise à jour en arrière-plan
+  // bibliothèques, polices, sons, icônes, images : depuis le téléphone tout de suite ; la réserve est renouvelée
+  // automatiquement quand l'un de ces fichiers change (nom de réserve = empreinte de leur contenu)
   if (/\/(vendor|fonts|sounds|icons|img)\//.test(u.pathname)) {
-    const net = fetch(e.request).then(r => { if (r && r.ok) { const c2 = r.clone(); caches.open(A).then(c => c.put(e.request, c2)); } return r; });
-    e.respondWith(caches.match(e.request).then(c => { if (c) { e.waitUntil(net.catch(() => {})); return c; } return net; }));
+    e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) { const c2 = r.clone(); caches.open(A).then(x => x.put(e.request, c2)); } return r; })));
     return;
   }
   // page : la dernière version si le réseau répond en moins de 4 s, sinon la copie gardée (mise à jour en arrière-plan)

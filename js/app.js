@@ -2915,7 +2915,7 @@ Object.assign(T.en, { dgT: 'Why am I not receiving orders?', dgBtn: '🔎 Diagno
 
 // ---------- dernière version publiée ? (ancien cache du téléphone : mise à jour forcée) ----------
 const APPV_NOW = ((document.querySelector('script[src*="app.js"]') || {}).src || '').split('v=')[1] || '';
-async function forceUpdate() { try { const r = await navigator.serviceWorker?.getRegistrations?.(); for (const x of r || []) await x.unregister(); } catch (e) {} try { for (const k of await caches.keys()) if (/^osgo-/.test(k) && k !== 'osgo-assets') await caches.delete(k); } catch (e) {} /* garde les photos (speed-mimg) et les fichiers versionnés par leur contenu (osgo-assets) : pas de nouveau téléchargement inutile */ location.reload(); }
+async function forceUpdate() { try { const r = await navigator.serviceWorker?.getRegistrations?.(); for (const x of r || []) await x.unregister(); } catch (e) {} try { for (const k of await caches.keys()) if (/^osgo-/.test(k) && !/^osgo-assets/.test(k)) await caches.delete(k); } catch (e) {} /* garde les photos (speed-mimg) et les fichiers versionnés par leur contenu (osgo-assets) : pas de nouveau téléchargement inutile */ location.reload(); }
 window.speedForceUpdate = forceUpdate;
 // vérifiée au démarrage, puis à chaque retour dans l'appli (au plus toutes les 10 min) et toutes les 30 min :
 // une appli restée ouverte des jours (chauffeur en ligne) reçoit aussi la nouvelle version, sans désinstaller.
