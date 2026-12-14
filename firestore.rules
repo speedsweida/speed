@@ -582,6 +582,12 @@ service cloud.firestore {
     // restent privés jusqu'à vérification ; les anciennes versions peuvent encore ajouter des événements.
     function fleetLogOps(a) { return a in ['code', 'drv-rm', 'veh-add', 'veh-del', 'veh-set', 'inv', 'inv-del', 'staff-rm', 'staff-perm', 'svc']; }
     function fleetLogFinance(a) { return a in ['hmax', 'share', 'exp-add', 'exp-del', 'contract']; }
+    // Match the permission of the underlying operation, not just fleet membership.
+    // Old clients may omit scope, but never bypass the current role check.
+    function fleetLogOpsAllowed(fl, a) {
+      return fl == me() || (a in ['veh-add', 'veh-del'] && fstf(fl, 'vehicles'))
+        || (a in ['veh-set', 'svc'] && fstf(fl, 'drivers'));
+    }
     match /fleetlog/{id} {
       allow read: if authed() && (resource.data.fleet == me() || fleetFinanceAdmin()
                     || (canR('drivers') && resource.data.get('scope', '') == 'ops'));
@@ -589,7 +595,7 @@ service cloud.firestore {
                     && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at', 'scope'])
                     && request.resource.data.a is string && request.resource.data.a.size() <= 20
                     && ((fleetLogOps(request.resource.data.a) && request.resource.data.get('scope', '') in ['', 'ops']
-                             && (request.resource.data.a != 'svc' || request.resource.data.fleet == me() || fstf(request.resource.data.fleet, 'drivers')))
+                             && fleetLogOpsAllowed(request.resource.data.fleet, request.resource.data.a))
                          || (fleetLogFinance(request.resource.data.a) && request.resource.data.get('scope', '') in ['', 'finance']
                              && (request.resource.data.fleet == me() || fstf(request.resource.data.fleet, 'accounts'))))
                     && request.resource.data.get('d', '') is string && request.resource.data.get('d', '').size() <= 200

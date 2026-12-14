@@ -1153,6 +1153,21 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet log: other fleet cannot read financial event', ld(out, 'fp-fin').get(), false);
   await t('fleet log: other fleet cannot read operational event', ld(out, 'fp-ops').get(), false);
   await t('fleet log: immutable classification', ld(owner, 'fp-fin').update({ scope: 'ops' }), false);
+  // Log creation must follow the actual operation's current permission.
+  await t('fleet log: vehicles staff records vehicle addition', ld(veh, 'fp-veh-add').set(event('fp-veh', 'veh-add', 'ops')), true);
+  await t('fleet log: vehicles staff records vehicle removal in old client', ld(veh, 'fp-veh-del-old').set(event('fp-veh', 'veh-del')), true);
+  await t('fleet log: drivers staff cannot claim vehicle addition', ld(dr, 'fp-dr-veh-add').set(event('fp-dr', 'veh-add', 'ops')), false);
+  await t('fleet log: vehicles staff cannot claim driver assignment', ld(veh, 'fp-veh-assignment').set(event('fp-veh', 'veh-set', 'ops')), false);
+  await t('fleet log: map-only cannot claim assignment in old client', ld(map, 'fp-map-assignment').set(event('fp-map', 'veh-set')), false);
+  await t('fleet log: drivers staff cannot claim driver removal', ld(dr, 'fp-dr-removal').set(event('fp-dr', 'drv-rm', 'ops')), false);
+  await t('fleet log: drivers staff cannot claim staff permission changes', ld(dr, 'fp-dr-staff-perm').set(event('fp-dr', 'staff-perm', 'ops')), false);
+  await t('fleet log: owner retains driver removal events', ld(owner, 'fp-owner-removal').set(event('fp-owner', 'drv-rm', 'ops')), true);
+  await t('fleet log: owner retains invitation events', ld(owner, 'fp-owner-inv').set(event('fp-owner', 'inv')), true);
+  await t('fleet log: removed accounts employee cannot create financial event', ld(acc, 'fp-removed-fin').set(event('fp-acc', 'share', 'finance')), false);
+  await t('fleet log: another fleet employee cannot create operational event', ld(out, 'fp-other-ops').set(event('fp-out', 'veh-set', 'ops')), false);
+  await t('fleet log: owner revokes driver permission for fixture', owner.doc('fstaff/fp-dr').update({perms:['map']}), true);
+  await t('fleet log: revoked driver permission blocks later assignment event', ld(dr, 'fp-revoked-assignment').set(event('fp-dr', 'veh-set', 'ops')), false);
+  await t('fleet log: restore fixture permission', owner.doc('fstaff/fp-dr').update({perms:['drivers']}), true);
 }
 
 // --- villes, tarifs par ville, maintenance ---
