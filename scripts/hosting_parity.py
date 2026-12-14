@@ -62,7 +62,9 @@ r = get(CF + '/page-inexistante.js'); mark(r[0] == 404, f'fichier inexistant : {
 sec = {k.lower(): v for k, v in get(CF + '/')[1].items()}; mark(all(sec.get(k) for k in ['strict-transport-security', 'x-content-type-options', 'referrer-policy', 'x-frame-options']), 'en-têtes de sécurité présents'); print('  En-têtes de sécurité Cloudflare : ' + ', '.join(f'{k}={sec.get(k.lower())}' for k in ['Strict-Transport-Security', 'X-Content-Type-Options', 'Referrer-Policy', 'X-Frame-Options', 'Permissions-Policy'] if sec.get(k.lower())) or '  (aucun)')
 # ---------- 3. Firebase et services ----------
 print('\n3. Firebase et services')
-cfgjs = get(CF + f'/js/config.js?v={V}')[2].decode()
+# réglages lus dans le dépôt (le fichier publié est minifié : noms raccourcis) ; sinon le fichier publié
+try: cfgjs = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'js', 'config.js'), encoding='utf-8').read()
+except Exception: cfgjs = get(CF + f'/js/config.js?v={V}')[2].decode()
 key = re.search(r'apiKey:\s*"([^"]+)"', cfgjs).group(1)
 ADMIN = (re.search(r"ADMIN_ROUTE = '([^']+)'", cfgjs) or [None, ''])[1]   # jamais affiché dans le journal
 for host in [GH, CF] + EXTRA + ['https://support.speedsweida.com']:
