@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
 import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
-import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection } from '../scripts/fleet_order_projection.mjs';
+import { projectionSelfTest, reconcileFleetOrderInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -68,6 +68,38 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
         await reconcile(source.fleet)==='replace'&&verifyFleetOrderProjection(id,finished,(await dst.get()).data(),places));
       t2('fleet projection transaction: repeat is idempotent',await reconcile(source.fleet)==='noop');
       const stable=(await dst.get()).data();
+      // Exercise the inventory gate against actual emulator query results.
+      // These collections are isolated at this point in the test suite. This
+      // is NOT a pinned production inventory or a proof of historical ownership.
+      const inventory = async () => {
+        const [sources, projections] = await Promise.all([
+          db.collection('orders').where('fleet','==',source.fleet).get(),
+          db.collection('fleetorderops').where('fleet','==',source.fleet).get()
+        ]);
+        return [sources.docs.map(d=>[d.id,d.data()]),projections.docs.map(d=>[d.id,d.data()])];
+      };
+      const gate = async () => {
+        const [sources, projections] = await inventory();
+        return verifyFleetOrderInventory(sources,projections,[[id,source.fleet]],places);
+      };
+      t2('fleet inventory emulator: exact query result passes gate',
+        isDeepStrictEqual(await gate(),{orders:1,projected:1,unattributed:0}));
+      await dst.delete();
+      t2('fleet inventory emulator: omitted projection fails gate',await rejects(gate));
+      await dst.set({...stable,total:123});
+      t2('fleet inventory emulator: leaked amount fails gate',await rejects(gate));
+      await dst.set(stable);
+      const orphan=db.doc('fleetorderops/'+id+'-orphan');
+      try {
+        await orphan.set({...stable,id:id+'-orphan'});
+        t2('fleet inventory emulator: orphan query result fails gate',await rejects(gate));
+      } finally {await orphan.delete();}
+      await dst.set({...stable,status:1});
+      t2('fleet inventory emulator: stale status fails gate',await rejects(gate));
+      await dst.set(stable);
+      t2('fleet inventory emulator: recheck passes without changing source',
+        isDeepStrictEqual(await gate(),{orders:1,projected:1,unattributed:0}) &&
+        isDeepStrictEqual((await src.get()).data(),finished));
       // Until an atomic live writer and read rules are approved, even Fleet
       // owners and their employees must not consume this prototype collection.
       await db.doc('fleets/'+source.fleet).set({status:'approved'});
