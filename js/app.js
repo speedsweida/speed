@@ -210,6 +210,11 @@ Object.assign(T.en, { etaPick: 'Pick-up', etaDrop: 'Delivery', etaDropN: n => `$
 Object.assign(T.fr, { qrScanBtn: 'Scanner le QR du restaurant', qrScanT: 'Scannez le QR affiché par le restaurant', qrManPh: 'ou tapez le code (6 chiffres)', qrManOk: 'Valider', qrClose: 'Fermer', qrBad: 'Code incorrect.', qrOther: "Ce QR est celui d'une autre commande.", qrNoCam: 'Caméra indisponible : tapez le code affiché sous le QR.', hqrT: 'Le livreur scanne ce QR', hqrS: 'La commande passe « remise au livreur » toute seule.' });
 Object.assign(T.ar, { qrScanBtn: 'امسح رمز QR من المطعم', qrScanT: 'امسح رمز QR المعروض لدى المطعم', qrManPh: 'أو اكتب الرمز (6 أرقام)', qrManOk: 'تأكيد', qrClose: 'إغلاق', qrBad: 'الرمز غير صحيح.', qrOther: 'هذا الرمز لطلب آخر.', qrNoCam: 'الكاميرا غير متاحة: اكتب الرمز المكتوب تحت QR.', hqrT: 'السائق يمسح هذا الرمز', hqrS: 'يتحوّل الطلب إلى «تم التسليم للسائق» تلقائياً.' });
 Object.assign(T.en, { qrScanBtn: "Scan the restaurant's QR", qrScanT: 'Scan the QR shown by the restaurant', qrManPh: 'or type the code (6 digits)', qrManOk: 'Confirm', qrClose: 'Close', qrBad: 'Wrong code.', qrOther: 'This QR belongs to another order.', qrNoCam: 'Camera unavailable: type the code shown under the QR.', hqrT: 'The courier scans this QR', hqrS: 'The order switches to "handed to the courier" by itself.' });
+Object.assign(T.fr, { trkPickT: m => `Au point de départ dans ~${m} min` }); Object.assign(T.ar, { trkPickT: m => `يصل إلى نقطة الانطلاق خلال ~${m} د` }); Object.assign(T.en, { trkPickT: m => `At the pick-up point in ~${m} min` });
+const TXCAR = '<svg class="txveh" viewBox="0 0 120 56" aria-hidden="true"><ellipse cx="60" cy="51" rx="52" ry="4" class="sh"/><path class="bd" d="M8 38c0-6 3-9 9-10l14-3 13-11c3-2 6-3 10-3h22c4 0 7 1 10 4l11 10 10 2c6 1 9 5 9 11v4c0 2-1 3-3 3H11c-2 0-3-1-3-3z"/><path class="gl" d="M47 24l9-8c2-1 3-2 6-2h9v10zM75 14h8c3 0 5 1 7 3l7 7H75z"/><rect class="tp" x="54" y="4" width="18" height="6" rx="2"/><path class="ln" d="M12 34h96"/><circle class="wh" cx="31" cy="44" r="8"/><circle class="hb" cx="31" cy="44" r="3"/><circle class="wh" cx="91" cy="44" r="8"/><circle class="hb" cx="91" cy="44" r="3"/><rect class="lt" x="104" y="31" width="6" height="3" rx="1.5"/></svg>';
+Object.assign(T.fr, { txSum: 'Résumé de la course', txMin: 'min', txDrv: n => `${n} chauffeur${n > 1 ? 's' : ''} à proximité` });
+Object.assign(T.ar, { txSum: 'ملخص الرحلة', txMin: 'د', txDrv: n => `${n} سائق قريب` });
+Object.assign(T.en, { txSum: 'Trip summary', txMin: 'min', txDrv: n => `${n} driver${n > 1 ? 's' : ''} nearby` });
 Object.assign(T.fr, { tripWhere: 'Où allez-vous ?', taxiName: 'Speed Taxi', taxiSub: (k, m) => `4 places · ${k} · ~${m} min`, sendTaxi: 'Commander Speed Taxi' });
 Object.assign(T.ar, { tripWhere: 'إلى أين؟', taxiName: 'سبيد تاكسي', taxiSub: (k, m) => `٤ مقاعد · ${k} · ~${m} د`, sendTaxi: 'اطلب سبيد تاكسي' });
 Object.assign(T.en, { tripWhere: 'Where to?', taxiName: 'Speed Taxi', taxiSub: (k, m) => `4 seats · ${k} · ~${m} min`, sendTaxi: 'Order Speed Taxi' });
@@ -604,7 +609,10 @@ function renderClientForm() {
     if (tx) { $('#ctstops').innerHTML = tstops.map((x, i) => `<div class="tstop"><button type="button" class="trow" data-trip="s${i}"><small>${esc(t('stopN', i + 1))}</small><b>${esc(nm(x.v))}</b></button><button type="button" class="stx" data-stx="${i}" aria-label="${esc(t('stopDel'))}">×</button></div>`).join('')
       + ((q.to !== q.from || toPin) && tstops.length < 3 ? `<button type="button" class="tadd" data-trip="s${tstops.length}">＋ ${esc(t('stopAdd'))}</button>` : '');
       $('#ctf').textContent = myPos ? t('nearP', nm(q.from)) : nm(q.from); const has = q.to !== q.from || toPin; $('#ctt').textContent = has ? (toPin ? t('nearP', nm(q.to)) : nm(q.to)) : t('tripWhere'); $('#ctt').classList.toggle('ph', !has);
-      $('#ptname').textContent = t('taxiName'); if (q.rt.km) $('#pdist').textContent = t('taxiSub', kmf(q.rt.km), q.rt.min); } }
+      $('#ptname').textContent = t('taxiName'); if (q.rt.km) $('#pdist').textContent = t('taxiSub', kmf(q.rt.km), q.rt.min);
+      // propositions de design taxi : distance, durée, chauffeurs proches (affiché seulement avec osgo-txd)
+      { const m = $('#txmeta'); if (m) m.innerHTML = (q.rt.km ? `<span>📏 ${esc(kmf(q.rt.km))}</span><span>⏱ ~${esc(String(q.rt.min))} ${esc(t('txMin'))}</span>` : '') + `<span class="${n ? 'on' : ''}">🚕 ${esc(n ? t('txDrv', n) : t('nearNone'))}</span>`; } }
+    else { const m = $('#txmeta'); if (m) m.innerHTML = ''; } }
   { const rc = $('#crecap'), fd = svc === 'food' && fstep === 'cart' && q.sub > 0; $('#cform .card.price').hidden = svc === 'food';
     if (rc) { rc.hidden = !fd; if (fd) { const fee = q.total - q.sub + (q.cdisc || 0) - (q.tip || 0), r = curResto(), row = (l, v, c) => `<div class="sumrow${c ? ' ' + c : ''}"><span>${l}</span><b>${v}</b></div>`;
       rc.innerHTML = `<b class="rct">${esc(t('rcT'))}</b>` + row(esc(t('rcItems')), eurH(q.sub + (q.cut || 0)))
@@ -800,7 +808,8 @@ function renderClient() {
     const sos = [1, 2].includes(o.status) && o.pid ? `${o.service === 'taxi' && o.paid !== 'wallet' && (o.dchg || 0) < 5 ? `<button class="shareb" data-a="dchg" data-id="${esc(o.id)}">📍 ${esc(t('dchgB'))}</button>` : ''}${o.wfee ? '' : ''}${o.service === 'taxi' ? `<button class="shareb" data-a="tshare" data-id="${esc(o.id)}">📡 ${esc(t('shT'))}</button>` : ''}` : '';
     const can = o.status === 0 ? `<div class="acts"><button data-a="cancel" data-id="${esc(o.id)}">${esc(t('cancel'))}</button></div>`
       : [1, 2].includes(o.status) ? `<div class="nocan"><p class="note">${esc(t('noCancel'))}</p>${sos}</div>` : again;
-    return `<div class="card ocard os${o.status}"><div class="oh"><span>${esc(sname(o))}${o.title ? ' · ' + esc(o.title) : ''}${o.no ? ` <small class="ono">n° ${esc(o.no)}</small>` : ''}</span>${stHtml(o)}</div><div>${where(o)} · <b>${o.total ? eur(o.total) : esc(t('quote'))}</b>${o.date ? ' · ' + esc(fd(o.date)) : ''}</div>${o.sched ? `<div class="note schl">⏰ ${esc(t('schOn', new Date(o.sched).toLocaleString(lang === 'ar' ? 'ar-SY' : lang, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })))}</div>` : ''}${dcodeLine(o)}${items(o, true)}${rstLine(o)}${pro}${o.rid && !isSample(o.rid) && o.service === 'food' ? cxBtns(o, 'r', t('cxWho').r, restoPh(o)) : ''}${steps(o)}${WAL.orderLine(o)}${x}${rate}${can}${supBtn(o)}</div>`;
+    const txc = o.service === 'taxi' && o.status >= 0 && o.status < 3 ? `<div class="txcar">${TXCAR}</div>` : '', txs = o.service === 'taxi' && o.status >= 0 ? `<div class="txstl">${T[lang].stNow.map((x, i) => `<span class="${i === o.status ? 'on' : i < o.status ? 'ok' : ''}">${esc(x)}</span>`).join('')}</div>` : '', txd = o.service === 'taxi' && o.status === 3 ? `<div class="txdone"><b>${esc(t('txSum'))}</b><span>${where(o)}</span><span>${o.total ? eur(o.total) : ''}${o.paid ? ' · ' + esc(o.paid === 'wallet' ? '💳 Speed' : t('payCash')) : ''}</span></div>` : '';
+    return `<div class="card ocard os${o.status}${o.service === 'taxi' ? ' tx' : ''}"><div class="oh"><span>${esc(sname(o))}${o.title ? ' · ' + esc(o.title) : ''}${o.no ? ` <small class="ono">n° ${esc(o.no)}</small>` : ''}</span>${stHtml(o)}</div><div>${where(o)} · <b>${o.total ? eur(o.total) : esc(t('quote'))}</b>${o.date ? ' · ' + esc(fd(o.date)) : ''}</div>${o.sched ? `<div class="note schl">⏰ ${esc(t('schOn', new Date(o.sched).toLocaleString(lang === 'ar' ? 'ar-SY' : lang, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })))}</div>` : ''}${dcodeLine(o)}${items(o, true)}${rstLine(o)}${txc}${pro}${o.rid && !isSample(o.rid) && o.service === 'food' ? cxBtns(o, 'r', t('cxWho').r, restoPh(o)) : ''}${steps(o)}${txs}${txd}${WAL.orderLine(o)}${x}${rate}${can}${supBtn(o)}</div>`;
   }).join('') : `<div class="empty">${esc(mine.length ? OT.empty : t('noReq'))}</div>`);
   // Suivi en direct du chauffeur sur la commande active
   const act = mine.find(o => (o.status === 1 || o.status === 2) && o.pid);
@@ -820,7 +829,7 @@ function renderClient() {
     let info = st;
     if (car && r.km != null) {
       const m1 = act.status === 1 && food ? Math.max(r.min, readyLeft(act) || 0) : r.min, m2 = act.status === 1 && B !== A && act.to !== act.from ? (route(A, B, renderClient).min || 0) + 2 : 0;
-      info += ' · ' + t('trkKm', kmf(r.km)) + ' · ' + (act.status === 1 && m2 ? t('trkPick', act.rname || '', Math.round(m1)) + ' · ' + t('trkYou', Math.round(m1 + m2)) : t('trkYou', Math.round(m1)));
+      info += ' · ' + t('trkKm', kmf(r.km)) + ' · ' + (act.status === 1 && m2 ? (food ? t('trkPick', act.rname || '', Math.round(m1)) : t('trkPickT', Math.round(m1))) + ' · ' + t('trkYou', Math.round(m1 + m2)) : t('trkYou', Math.round(m1)));
     } else if (!car) info += ' · ' + t('trkNoPos');
     // commande groupée : information simple, sans jamais rien dire de l'autre client
     if (act.stack || act.grp) info += ' · ' + t('trkBatch');
@@ -829,6 +838,8 @@ function renderClient() {
     if (act.wa) info = t('cWait', waitMin(act.wa), WFREE()) + (WRATE() ? ' · ' + t('wRate', eur(WRATE())) : '');
     else if (ns >= 0) info += ' · ' + t('stopN', ns + 1) + ' : ' + nm(act.stops[ns].v);
     $('#ctrackinfo').textContent = info;
+    { const e = $('#ctrketa'); if (e) e.textContent = car && r.min != null && !act.wa ? `${Math.max(1, Math.round(r.min))} ${t('txMin')}` : ''; }
+    $('#ctrackw').classList.toggle('tx', act.service === 'taxi');
     $('#ctrackw').classList.toggle('stale', !!(car && age > 45000));
   }
   if (GUIDE) GUIDE.tick();

@@ -61,7 +61,7 @@ jobs:
       - run: |
           python3 scripts/build_site.py /tmp/_site testv | tee /tmp/build.txt
           grep -q "fichiers minifiés" /tmp/build.txt
-      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg
+      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg
 
   # tous les parcours de commande dans un vrai navigateur (Speed Go, Driver, Store, Fleet, Pro, Admin), en 4 groupes en parallèle
   e2e:
@@ -74,7 +74,7 @@ jobs:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq"
+          - "ttxd tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
