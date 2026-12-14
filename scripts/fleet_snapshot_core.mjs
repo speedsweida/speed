@@ -474,6 +474,46 @@ function hierarchyForSplit(snapshot) {
   for(const name of missing)if(!parents.has(name))throw Error('missing hierarchy split parent without child');
   return {root,scope,docs,missing,top};
 }
+// Production must never plan writes from a top-level-only inventory: a missing
+// fleetaccounts parent can still have existing subcollections. Validate that
+// destination conflict before generating any writes, not only after migration.
+// Pure planner; the caller must still verify exhaustive inventory, freeze writers
+// and use authorized transactions. No production transport is provided.
+function planFleetHierarchyWrites(before) {
+  const a=hierarchyForSplit(before);
+  const expected=expectedFleetSplit(a.top);
+  for(const d of expected.collections.fleetaccounts)
+    if(a.missing.has(d.name))throw Error('private destination has unresolved descendants');
+  return planFleetWrites(a.top);
+}
+function hierarchyPlanSelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
+  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
+  const share={integerValue:'0'}, status={stringValue:'approved'};
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+    d('fleets/a',{share,status}),d('fleets/a/history/x',{share}),
+    d('fleets/deleted/history/y',{share}),d('orders/o',{share})],
+    missingParents:[root+'/fleets/deleted']};
+  const clone=x=>JSON.parse(canonical(x));
+  let checks=0;
+  const assert=x=>{if(!x)throw Error('hierarchy write plan fixture failed');checks++;};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed);};
+  const original=canonical(a), plans=planFleetHierarchyWrites(a);
+  assert(plans.length===1 && plans[0].writes.length===2);
+  assert(canonical(a)===original);
+  assert(plans[0].writes[0].update.name===root+'/fleetaccounts/a');
+  assert(plans[0].writes[0].currentDocument.exists===false);
+  assert(plans[0].writes[1].update.name===root+'/fleets/a' && canonical(plans[0].writes[1].updateMask.fieldPaths)===canonical(['share']));
+  let b=clone(a);b.documents.push(d('fleetaccounts/a/history/x',{share}));b.missingParents.push(root+'/fleetaccounts/a');
+  rejects(()=>planFleetHierarchyWrites(b));
+  b=clone(a);b.documents.push(d('fleetaccounts/a/history/x',{share}));rejects(()=>planFleetHierarchyWrites(b));
+  b=clone(a);b.documents.push(d('fleetaccounts/a',{share}));assert(planFleetHierarchyWrites(b)[0].writes[0].verify===root+'/fleetaccounts/a');
+  b=clone(a);b.documents.push(d('fleetaccounts/a',{share:{integerValue:'1'}}));rejects(()=>planFleetHierarchyWrites(b));
+  b=clone(a);delete b.documents[0].updateTime;rejects(()=>planFleetHierarchyWrites(b));
+  b=clone(a);delete b.documents[0].fields.share;b.documents.push(d('fleetaccounts/a',{share}));assert(planFleetHierarchyWrites(b).length===0);
+  b=clone(a);b.documents.push(clone(b.documents[0]));rejects(()=>planFleetHierarchyWrites(b));
+  return checks;
+}
 function verifyFleetHierarchySplit(before,after){
   const a=hierarchyForSplit(before), b=hierarchyForSplit(after);
   if(a.root!==b.root||canonical(a.scope)!==canonical(b.scope))return false;
@@ -522,6 +562,7 @@ function hierarchySplitSelfTest(){
 }
 
 async function selfTest() {
+  if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
@@ -562,4 +603,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {planFleetHierarchyWrites, verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
