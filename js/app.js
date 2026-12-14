@@ -1441,9 +1441,8 @@ async function rdSend(b) {
     items: [{ n: t('rdItem'), p: +q.sub.toFixed(4), q: 1 }], sub: +q.sub.toFixed(4), fee: +q.fee.toFixed(4), total: +(q.sub + q.fee).toFixed(4), status: 0, rstatus: 'accepted', prep: 10, prepAt: Date.now(), createdAt: Date.now(), tried: [] };
   if (q.pre) o.prepaid = true;
   const ad = $('#rdaddr').value.trim().slice(0, 120); if (ad) o.note = ad;
-  let no; try { no = await Promise.race([store.nextNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('slow')), 3000))]); } catch (e) { no = Math.floor(Math.random() * 10000); }
-  o.no = String(no).padStart(4, '0');
-  const oid = newId('o'), ok = await put('orders', oid, o);
+  // numéro du compteur du restaurant (comme les commandes de Speed Go), sinon numéro global
+  const oid = newId('o'); let ok = true; try { await writeOrder(o, [['orders', oid, o]]); pushEv('order', oid); } catch (e) { console.warn(e); ok = false; }
   if (!ok) { err.textContent = t('rdFail'); b.disabled = false; return; }
   await put('contacts', oid, { cid: UID, cphone: ph, rid: rid0() });
   rdOpen = false; rdMsg = t('rdOk', o.no); renderRdlv(); renderResto();
@@ -1912,6 +1911,29 @@ const sync = (on, k) => { syncOn = on; syncState = k; syncTxt(); };
 function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncOn)); $$('.stx').forEach(s => s.textContent = t(syncState)); }
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
 function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).catch(() => {}); } catch (e) {} }
+// ---------- numéros de commande ----------
+// Repas : compteur propre à chaque restaurant (0001, 0002…) ; taxi : compteur propre aux courses de taxi. Attribués dans la même
+// transaction que la commande (règles Firebase : « ancien + 1 », lié à cette commande) → jamais de doublon, jamais réutilisé
+// (une commande annulée garde son numéro). Autres services et cas de secours (hors connexion, règles pas encore publiées) :
+// l'ancien numéro global à 4 chiffres. L'identifiant unique de chaque commande reste son identifiant Firebase.
+const seqKey = o => o.service === 'food' && o.rid && !/^sample/.test(o.rid) ? 'r_' + o.rid : o.service === 'taxi' ? 'taxi' : null;
+async function globalNo() { let no; try { no = await Promise.race([store.nextNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('slow')), 3000))]); } catch (e) { console.warn(e); no = Math.floor(Math.random() * 10000); } return String(no).padStart(4, '0'); }
+// règles Firebase v27 publiées ? (marqueur lisible seulement avec elles ; vérifié une fois, à la première commande)
+let SEQR = null;
+async function seqRules() { if (SEQR !== null) return SEQR; try { await store.get('rulesv', 'v27-2026-12-14'); SEQR = true; } catch (e) { if (/permission/i.test(String(e && (e.code || e.message)))) SEQR = false; else return false; } return SEQR; }
+// écrit la commande ops[0] (et les documents liés) avec son numéro ; o est l'objet commande (ops[0][2])
+async function writeOrder(o, ops) {
+  const k = seqKey(o);
+  if (k && store.seqBatch && navigator.onLine !== false && await seqRules()) {
+    // compteur très demandé au même instant : la transaction peut être refusée (le compteur a avancé entre-temps) → on relit et on réessaie
+    for (let i = 0; i < 6; i++) {
+      try { const n = await store.seqBatch(k, k === 'taxi' ? 'tno' : 'rno', ops, 0); o[k === 'taxi' ? 'tno' : 'rno'] = n; o.no = String(n).padStart(4, '0'); return; }
+      catch (e) { console.warn('numéro séquentiel', i, e && (e.code || e.message)); if (navigator.onLine === false) break; await new Promise(r => setTimeout(r, 150 + Math.random() * 400 * (i + 1))); }
+    }
+  }
+  if (!o.no) o.no = await globalNo();
+  await store.batch(ops);
+}
 async function put(c, id, data, merge) { try { await store.put(c, id, data, merge); if (c === 'orders' && data && ('disp' in data || 'status' in data || 'rstatus' in data)) pushEv('order', id); return true; } catch (e) { console.warn(e); window.__wrej = { c, at: Date.now(), code: (e && e.code) || String(e), keys: Object.keys(data || {}).join(',') }; if (window.__repErr && !/unavailable|network/i.test(window.__wrej.code)) window.__repErr('write-refused ' + c + ' ' + window.__wrej.code + ' [' + window.__wrej.keys + ']', 'put:' + c); sync(false, 'refused'); setTimeout(() => sync(true, store.mode === 'demo' ? 'demo' : 'syncFb'), 3000); return false; } }
 function saveMe(create) { ls.set('osgo-pro', JSON.stringify(me)); if (me.name && store && isReg('pro')) put('pros', UID, { ...(create ? { status: 'pending', docs: me.docs || [], av: me.av || '' } : {}), name: me.name, phone: '', busy: !!me.busy, seen: Date.now(), skills: proSt === 'approved' && PROD && Array.isArray(PROD.skills) ? PROD.skills : me.skills, at: me.at, rad: me.rad, online: me.online, veh: me.veh, updatedAt: (me.updatedAt = Date.now()), ...(me.online && live ? { ogh: geohash(live.lat, live.lon, 6), cl: { lat: coarse(live.lat), lon: coarse(live.lon) } } : { ogh: null }) }, !create); if (!create && store && isReg('pro') && !me.online) put('pos', UID, { on: false, vis: [], at: Date.now() }, 'set'); }
 
@@ -2151,8 +2173,7 @@ async function sendOrder() {
   let forPh = ''; { const fn = ($('#forn') || {}).value || '', fp = ($('#forp') || {}).value || ''; if (svc === 'taxi' && fn.trim() && /^[+0-9 ]{6,20}$/.test(fp.trim())) { o.forN = fn.trim().slice(0, 40); o.cname = o.forN + ' (' + t('forBy', n) + ')'; forPh = fp.trim(); } if ($('#forn')) { $('#forn').value = ''; $('#forp').value = ''; } }
   // même commande renvoyée dans la minute (réseau coupé puis revenu, retour arrière) : on ne la recrée pas
   { const sig = JSON.stringify([o.service, o.from, o.to, o.stops || 0, o.items, o.total, o.rid || '', o.title || '']); if (sig === lastSend.sig && Date.now() - lastSend.at < 60e3) { $('#v-client .tabs [data-t="c-list"]').click(); return; } lastSend = { sig, at: Date.now() }; }
-  let no; try { no = await Promise.race([store.nextNo(), new Promise((_, ko) => setTimeout(() => ko(new Error('slow')), 3000))]); } catch (e) { console.warn(e); no = Math.floor(Math.random() * 10000); }
-  o.no = String(no).padStart(4, '0');
+  if (!seqKey(o)) o.no = await globalNo(); // repas / taxi : numéro séquentiel attribué à l'envoi (sendOrder)
   cstep = 'pick'; toPin = null; myPos = null; pinFrozen = false; fstep = 'list'; tstops = [];
   if (q.tip > 0) o.tip = +q.tip.toFixed(4);
   if (q.cdisc > 0 && cpn) { o.cpn = cpn.code; o.cdisc = +q.cdisc.toFixed(4); o.total = +(o.total).toFixed(4); }
@@ -2161,7 +2182,7 @@ async function sendOrder() {
   const asx = ASSIST && ASSIST.svc === o.service ? ASSIST : null; if (asx) { o.asst = asx.by; ASSIST = null; }
   // anti-abus : chaque commande inscrit son heure dans le compte (au plus une commande toutes les 20 s, vérifié par les règles)
   o.createdAt = Math.max(Date.now(), (+(acct && acct.lastOrd) || 0) + 20001); if (acct) acct.lastOrd = o.createdAt;
-  store.batch([['orders', oid, o], ['private', UID, { lastOrd: o.createdAt }], ...(usedCpn ? [['cpnuse', usedCpn.code + '_' + UID, { uid: UID, c: usedCpn.code, oid, at: Date.now() }]] : []), ...(asx ? [['assist', asx.id, { st: 'accepted', oid, upd: Date.now() }]] : [])]).then(() => { pushEv('order', oid); return true; }).catch(e => { console.warn(e); alert(t('refused')); return false; }).then(ok => { if (ok && usedCpn) { cpn = null; const m = $('#cpnmsg'); if (m) m.textContent = ''; } { if (ok && needCode(o)) { const c = String(1000 + Math.floor(Math.random() * 9000)); ls.set('osgo-dc-' + oid, c); DC[oid] = c; put('dcodes', oid, { cid: UID, c }); } if (ok && store.bump) store.bump('demand', 'h' + new Date().getHours(), 'n').catch(() => {}); if (ok) put('contacts', oid, { cid: UID, cphone: forPh || cph, pcode: String(1000 + Math.floor(Math.random() * 9000)), ...(o.rid ? { rid: o.rid } : {}) }); } }); cart = {}; renderMenu();
+  writeOrder(o, [['orders', oid, o], ['private', UID, { lastOrd: o.createdAt }], ...(usedCpn ? [['cpnuse', usedCpn.code + '_' + UID, { uid: UID, c: usedCpn.code, oid, at: Date.now() }]] : []), ...(asx ? [['assist', asx.id, { st: 'accepted', oid, upd: Date.now() }]] : [])]).then(() => { pushEv('order', oid); return true; }).catch(e => { console.warn(e); alert(t('refused')); return false; }).then(ok => { if (ok && usedCpn) { cpn = null; const m = $('#cpnmsg'); if (m) m.textContent = ''; } { if (ok && needCode(o)) { const c = String(1000 + Math.floor(Math.random() * 9000)); ls.set('osgo-dc-' + oid, c); DC[oid] = c; put('dcodes', oid, { cid: UID, c }); } if (ok && store.bump) store.bump('demand', 'h' + new Date().getHours(), 'n').catch(() => {}); if (ok) put('contacts', oid, { cid: UID, cphone: forPh || cph, pcode: String(1000 + Math.floor(Math.random() * 9000)), ...(o.rid ? { rid: o.rid } : {}) }); } }); cart = {}; renderMenu();
   tipP = 0; $$('#xtip [data-tip]').forEach(x => x.classList.toggle('on', x.dataset.tip === '0'));
   { const x = $('#xcpn'); if (x) x.open = false; const ci = $('#cpnin'); if (ci) ci.value = ''; const cm = $('#cpnmsg'); if (cm) cm.textContent = ''; }
   $('#v-client .tabs [data-t="c-list"]').click();
