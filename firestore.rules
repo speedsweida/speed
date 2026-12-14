@@ -589,8 +589,9 @@ service cloud.firestore {
         || (a in ['veh-set', 'svc'] && fstf(fl, 'drivers'));
     }
     match /fleetlog/{id} {
-      allow read: if authed() && (resource.data.fleet == me() || fleetFinanceAdmin()
-                    || (canR('drivers') && resource.data.get('scope', '') == 'ops'));
+      // scope is a classification of the action, not a guarantee about free text.
+      // Raw history stays private, including legacy operational events.
+      allow read: if authed() && (resource.data.fleet == me() || fleetFinanceAdmin());
       allow create: if authed() && request.resource.data.by == me() && (request.resource.data.fleet == me() || fsm(request.resource.data.fleet))
                     && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at', 'scope'])
                     && request.resource.data.a is string && request.resource.data.a.size() <= 20
