@@ -672,7 +672,97 @@ function hierarchyResumeSelfTest(){
   return checks;
 }
 
+// One migration step, restricted to a demo project. No network, credentials,
+// production caller, or automatic retry. Both callbacks are injected by tests.
+// An unknown commit outcome must be reconciled from the ORIGINAL backup and
+// a fresh inventory, never retried blindly. No marker is written here.
+// This is deliberately a full-inventory proof after one atomic pair; a real
+// runner must measure the read cost and establish a trusted writer freeze.
+async function demoFleetMigrationStep({original,current,commitAtomic,captureCurrent}) {
+  if(!original||!current||!/^projects\/demo-[a-z0-9-]+\/databases\/\(default\)\/documents$/.test(original.root)||
+     current.root!==original.root||typeof commitAtomic!=='function'||typeof captureCurrent!=='function')
+    throw Error('demo migration step only');
+  const before=planFleetHierarchyResume(original,current);
+  if(!before.pending.length){
+    if(!verifyFleetHierarchySplit(original,current))throw Error('final migration verification failed');
+    return {completed:before.completed,total:before.total,pending:0};
+  }
+  const plan=before.pending[0];
+  // Never send separate writes. The callback contract is one Firestore Commit
+  // with both writes and the optimistic preconditions from the fresh snapshot.
+  // A thrown error or malformed receipt is ambiguous; no additional calls
+  // or writes are permitted until the operator has captured a new snapshot.
+  const receipt=await commitAtomic({root:current.root,writes:JSON.parse(canonical(plan.writes))});
+  if(!receipt||receipt.error||!Array.isArray(receipt.writeResults)||
+     receipt.writeResults.length!==plan.writes.length||
+     receipt.writeResults.some(x=>!x||typeof x!=='object'||Array.isArray(x))||
+     typeof receipt.commitTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(receipt.commitTime))
+    throw Error('ambiguous atomic commit receipt; recapture required');
+  const after=await captureCurrent();
+  // Compare fractional seconds without losing Firestore microsecond precision.
+  const stamp=t=>{
+    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
+      throw Error('invalid migration read time');
+    const [whole,fraction='']=t.slice(0,-1).split('.');
+    return whole+'.'+fraction.padEnd(9,'0');
+  };
+  if(!after||stamp(after.readTime)<stamp(receipt.commitTime)||stamp(after.readTime)<stamp(current.readTime))
+    throw Error('stale post-commit snapshot');
+  const checked=planFleetHierarchyResume(original,after);
+  const remaining=new Set(checked.pending.map(p=>p.fleet));
+  if(checked.total!==before.total||checked.completed!==before.completed+1||
+     remaining.has(plan.fleet)||before.pending.slice(1).some(p=>!remaining.has(p.fleet)))
+    throw Error('post-commit migration pair mismatch');
+  if(!checked.pending.length&&!verifyFleetHierarchySplit(original,after))
+    throw Error('final migration verification failed');
+  // Return counts only, never document IDs, money or backup contents.
+  return {completed:checked.completed,total:checked.total,pending:checked.pending.length};
+}
+async function demoMigrationStepSelfTest(){
+  const root='projects/demo-fleet/databases/(default)/documents', at='2026-12-14T00:00:00.000001Z', later='2026-12-14T00:00:00.000002Z';
+  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:at});
+  const share={integerValue:'0'},exp={arrayValue:{values:[]}},total={integerValue:'9223372036854775807'};
+  const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','orders'],documents:[
+    d('fleets/a',{share}),d('fleets/b',{exp}),d('orders/o',{total})],missingParents:[]};
+  const clone=x=>JSON.parse(canonical(x));
+  const move=(s,id,key)=>{const b=clone(s),p=b.documents.find(x=>x.name===root+'/fleets/'+id);
+    b.documents.push(d('fleetaccounts/'+id,{[key]:p.fields[key]}));delete p.fields[key];b.readTime=later;return b;};
+  const mid=move(a,'a','share'),done=move(mid,'b','exp');
+  const receipt={writeResults:[{},{}],commitTime:later};
+  let checks=0,calls=0,reads=0,last;
+  const assert=x=>{if(!x)throw Error('demo migration step fixture failed');checks++;};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed);};
+  const run=(over={})=>demoFleetMigrationStep({original:a,current:a,
+    commitAtomic:async q=>{calls++;last=q;return receipt;},
+    captureCurrent:async()=>{reads++;return mid;},...over});
+  const original=canonical(a);
+  assert(canonical(await run())===canonical({completed:1,total:2,pending:1}));
+  assert(calls===1&&reads===1&&last.writes.length===2);
+  assert(canonical(last.writes)===canonical(planFleetHierarchyResume(a,a).pending[0].writes));
+  assert(canonical(a)===original);
+  assert((await run({current:mid,captureCurrent:async()=>done})).pending===0);
+  const oldCalls=calls,oldReads=reads;
+  assert((await run({current:done})).completed===2&&calls===oldCalls&&reads===oldReads);
+  await rejects(()=>run({original:{...a,root:'projects/real/databases/(default)/documents'}}));
+  await rejects(()=>run({current:{...a,root:'projects/demo-other/databases/(default)/documents'}}));
+  await rejects(()=>run({commitAtomic:async()=>{throw Error('timeout');}}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{}],commitTime:later})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:'invalid'})}));
+  assert(reads===oldReads);
+  await rejects(()=>run({captureCurrent:async()=>({...mid,readTime:at})}));
+  await rejects(()=>run({captureCurrent:async()=>({...a,readTime:later})}));
+  await rejects(()=>run({captureCurrent:async()=>done}));
+  await rejects(()=>run({captureCurrent:async()=>move(a,'b','exp')}));
+  const tampered=clone(mid);tampered.documents.find(x=>x.name===root+'/orders/o').fields.total={integerValue:'1'};
+  await rejects(()=>run({captureCurrent:async()=>tampered}));
+  // An ambiguous receipt after a committed transaction is reconciled, not
+  // replayed. A new invocation starts from the fresh snapshot.
+  assert((await run({current:mid,captureCurrent:async()=>done})).completed===2);
+  return checks;
+}
+
 async function selfTest() {
+  if(await demoMigrationStepSelfTest()!==18)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
@@ -716,4 +806,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {planFleetHierarchyResume, planFleetHierarchyWrites, verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {demoFleetMigrationStep, planFleetHierarchyResume, planFleetHierarchyWrites, verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
