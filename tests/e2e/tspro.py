@@ -27,7 +27,7 @@ with sync_playwright() as p:
     X.click('#sppane .spqf summary'); X.fill('#spp-j1','3000'); X.fill('#spw-j1','2026-12-12T10:30'); X.fill('#spm-j1','Pièces comprises'); X.click('[data-spa="quote"][data-id="j1"]'); X.wait_for_timeout(800)
     f=[v for v in db(X).get('offers',{}).values()]; print('offer', f[0].get('price'), f[0].get('when'), f[0].get('pro'), f[0].get('msg'))
     X.screenshot(path='/tmp/sp-req.png', full_page=True)
-    C=page('cliX','http://localhost:8766/?app=go'); C.click('#v-client .tabs button:nth-child(2)'); C.wait_for_timeout(800)
+    C=page('cliX','http://localhost:8766/?app=go'); C.click('#v-client .tabs [data-t="c-list"]'); C.wait_for_timeout(800)
     t=C.inner_text('#v-client'); print('client sees badge', 'Speed Pro ✓' in t, 'date' , ('Date proposée' in t) or ('الموعد المقترح' in t))
     C.click('[data-a="choose"][data-id="j1"]'); C.wait_for_timeout(800); o=db(C)['orders']['j1']; print('chosen', o['status'], o.get('pid'), o.get('appt'), o['total'])
     X.reload(); X.wait_for_timeout(2500); X.click('[data-spt-tab="2"]'); X.wait_for_timeout(500); print('appts', X.inner_text('#sppane')[:200].replace('\n',' | '))

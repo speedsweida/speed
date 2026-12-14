@@ -1,0 +1,193 @@
+/* ---------- Speed Go : nouvelle interface client (accueil, recherche, offres, notifications, barre du bas) ----------
+   Identité Speed conservée : bleu encre, dégradé cyan → turquoise. Mode clair quand la personne le choisit (☀️/🌙). */
+#v-client,.gxsheet{--gc1:#00c2ff;--gc2:#00f5d4;--gsoft:#16244a;--gsh:0 6px 18px rgba(0,0,0,.28)}
+.gxsheet{--bg:#0a1128;--card:#141e3d;--line:#233056;--mut:#9fb0d6;--ink:#f0f6ff;color-scheme:dark}
+:root[data-theme=light] #v-client,:root[data-theme=light] .gxsheet{--bg:#f3f7fd;--card:#fff;--line:#dbe5f3;--mut:#5a6a86;--ink:#0a1128;--gsoft:#e8f3ff;--gsh:0 4px 14px rgba(10,17,40,.08);color-scheme:light}
+:root[data-theme=light] #v-client .top{background:#fff;color:#0a1128;border-bottom:1px solid var(--line)}
+:root[data-theme=light] #v-client .top .lang,:root[data-theme=light] #v-client .top .back{background:#eef3fa;color:#0a1128;border-color:var(--line)}
+:root[data-theme=light] #v-client .tabs{background:#fff}
+:root[data-theme=light] #v-client .tabs button[aria-selected=true]{color:#0091c7}
+:root[data-theme=light] #v-client .note,:root[data-theme=light] #v-client .gsub{color:var(--mut)}
+:root[data-theme=light] #v-client .cfhead .back,:root[data-theme=light] #v-client #cfback{background:#eef3fa;color:#0a1128}
+:root[data-theme=light] #v-client .fsearch,:root[data-theme=light] #v-client .fcats button,:root[data-theme=light] #v-client .rcard,:root[data-theme=light] #v-client .mitem{background:#fff;color:#0a1128;border-color:var(--line)}
+:root[data-theme=light] #v-client .rinfo,:root[data-theme=light] #v-client .rcard b,:root[data-theme=light] #v-client .rhead h2,:root[data-theme=light] #v-client h2,:root[data-theme=light] #v-client h3,:root[data-theme=light] #v-client .mitem b{color:#0a1128}
+:root[data-theme=light] #v-client .fhero{color:#fff}
+.gi{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.gi.fill{fill:#ffc531;stroke:#ffc531}
+/* lecture de l'arabe : interligne plus grand, pas d'espacement entre les lettres */
+[dir=rtl] #v-client,[dir=rtl] .gxsheet{line-height:1.6;letter-spacing:0}
+[dir=rtl] #v-client b,[dir=rtl] #v-client h2,[dir=rtl] #v-client h3{letter-spacing:0}
+
+/* barre du haut : cloche et aide (le bouton d'aide ne cache plus aucun contenu) */
+#v-client .top .tl{gap:6px}
+.gtb{position:relative;width:40px;height:40px;min-height:40px;padding:0;border-radius:12px;display:grid;place-items:center;background:#1a2547;color:#f0f6ff;border:1px solid #2a3a66}
+:root[data-theme=light] .gtb{background:#eef3fa;color:#0a1128;border-color:var(--line)}
+.gtb.hasn::after{content:attr(data-n);position:absolute;top:-5px;inset-inline-end:-5px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#ff3d6e;color:#fff;font-size:11px;font-weight:800;line-height:18px;text-align:center}
+@media (max-width:370px){#v-client .top .sync .stx{display:none}#v-client .top .lang{padding:0 8px;font-size:13px}.gtb{width:36px;height:36px;min-height:36px}}
+
+/* accueil */
+#v-client #ghead .gchi{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#v-client #ghead b{font-size:22px;line-height:1.3}
+#v-client .gcity{display:inline-flex;align-items:center;gap:4px;padding:6px 10px;border-radius:999px;background:var(--gsoft);color:var(--ink);font-size:13px;font-weight:700;white-space:nowrap}
+#v-client .gcity .gi{width:16px;height:16px;color:var(--gc1)}
+/* carte du solde plus petite : solde et boutons sur une ligne (recharge et code inchangés) */
+#v-client #cwal .wcard{grid-template-columns:1fr auto;align-items:center;gap:8px 10px;padding:10px 12px;margin:0;border-radius:16px}
+#v-client #cwal .wtop{flex-direction:column;align-items:flex-start;gap:0}
+#v-client #cwal .wtop span{font-size:12px;opacity:.85}#v-client #cwal .wtop b{font-size:17px}
+#v-client #cwal .wbtns{grid-template-columns:auto auto;gap:6px}
+#v-client #cwal .wbtns button{min-height:38px;padding:0 12px;border-radius:11px;font-size:13px;white-space:nowrap}
+#v-client #cwal .wcard>*:not(.wtop):not(.wbtns){grid-column:1/-1}
+#v-client #cpick{display:flex;flex-direction:column;gap:14px}
+#v-client .chome{display:flex;flex-direction:column;gap:14px}
+.gsearch{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:0 16px;border-radius:16px;background:var(--card);color:var(--mut);border:1px solid var(--line);font-size:15px;font-weight:600;text-align:start;box-shadow:var(--gsh)}
+.gsearch .gi{color:var(--gc1)}
+.gduo2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ghero{position:relative;overflow:hidden;border-radius:20px;min-height:150px;padding:14px;display:flex;flex-direction:column;justify-content:space-between;border:0;color:#fff;text-align:start;box-shadow:var(--gsh)}
+.ghero.food{background:linear-gradient(140deg,#ff8a65,#ff3d6e)}
+.ghero.taxi{background:linear-gradient(140deg,#ffd54a,#f5a400);color:#1d1400;padding:0}
+.ghero .ght{display:flex;flex-direction:column;gap:2px;position:relative;z-index:1}
+.ghero .ght b{font-size:21px;line-height:1.25}.ghero .ght small{font-size:13px;opacity:.92;line-height:1.4}
+.ghero>i,.ghx>i{position:absolute;inset-inline-end:8px;bottom:6px;font-size:52px;font-style:normal;line-height:1;opacity:.95}
+.ghx{flex:1;display:flex;flex-direction:column;justify-content:flex-start;padding:14px;background:none;border:0;color:inherit;text-align:start;position:relative;min-height:96px}
+.gwhere{display:flex;align-items:center;gap:6px;margin:0 10px 10px;min-height:40px;padding:0 12px;border-radius:12px;background:#fff;color:#1d1400;border:0;font-weight:700;font-size:14px;position:relative;z-index:1}
+.gwhere .gi{width:18px;height:18px}
+.gsec{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0 -4px}
+.gsec h3,h3.gsec{font-size:18px;margin:0;line-height:1.35}
+#v-client .hall{background:none;border:0;color:var(--gc1);font-weight:700;min-height:36px;padding:0 4px}
+.gcats{display:flex;gap:8px;overflow-x:auto;padding:2px 0 4px;scrollbar-width:none}.gcats::-webkit-scrollbar{display:none}
+.gcats button{flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:74px;padding:8px 6px;border-radius:16px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.gcats button span{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--gsoft);font-size:24px}
+.gcats button b{font-size:13px;font-weight:700}
+.grow2{display:flex;gap:10px;overflow-x:auto;padding:2px 0 6px;scroll-snap-type:x mandatory;scrollbar-width:none}.grow2::-webkit-scrollbar{display:none}
+.grow2>*{flex:0 0 min(72%,260px);scroll-snap-align:start}
+.glist{display:flex;flex-direction:column;gap:12px}
+/* carte restaurant : vraie photo (plat du restaurant) ou image de remplacement */
+.grc{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:0 0 10px;border-radius:18px;overflow:hidden;background:var(--card);border:1px solid var(--line);color:var(--ink);text-align:start;box-shadow:var(--gsh)}
+.grc.closed{opacity:.55}
+.gcov{position:relative;display:grid;place-items:center;aspect-ratio:16/9;width:100%;overflow:hidden}
+.gcov i{font-size:44px;font-style:normal}
+.gcimg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.gcimg:not([src]){opacity:0}
+.grc.big .gcov{aspect-ratio:2.2/1}
+.grb{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px 0}
+.grb b{font-size:16px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gsm{font-size:13px;color:var(--mut);padding:0 12px;line-height:1.45}
+.grat{display:inline-flex;align-items:center;gap:3px;font-weight:800;font-size:13px;white-space:nowrap}.grat .gi{width:15px;height:15px}.grat small{color:var(--mut);font-weight:600}
+.gmeta{display:flex;gap:12px;padding:2px 12px 0;font-size:13px;color:var(--ink);font-weight:600}
+.gmeta span{display:inline-flex;align-items:center;gap:4px}.gmeta .gi{width:16px;height:16px;color:var(--gc1)}
+.gpromo,.gcl{position:absolute;top:10px;inset-inline-start:10px;display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;font-style:normal;font-weight:800;font-size:12px;background:#ff3d6e;color:#fff}
+.gpromo .gi{width:14px;height:14px}.gcl{background:#0a1128cc}
+.goffmin{margin:-6px 0 0}
+/* commander à nouveau */
+.gag{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.gag>b{font-size:15px}.gag .gsm{padding:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gagf{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto}
+.gagb{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:12px;border:0;background:linear-gradient(135deg,var(--gc1),var(--gc2));color:#04222b;font-weight:800}
+.gagb .gi{width:18px;height:18px}
+/* tous les services (une seule fois, sans répétition) */
+.gsvs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.gsv{display:flex;flex-direction:column;align-items:center;gap:6px;padding:4px 2px;background:none;border:0;color:var(--ink);min-height:0}
+.gsi{width:54px;height:54px;border-radius:16px;display:grid;place-items:center}
+.gsi svg{width:28px;height:28px;fill:none;stroke:#0a1128;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.gsv b{font-size:12px;font-weight:700;text-align:center;line-height:1.3}
+#v-client .cban{display:flex;flex-direction:column;gap:8px}
+.gempty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:28px 12px;text-align:center;color:var(--mut)}
+.gempty span{font-size:40px}
+.gpt{font-size:26px;margin:0}
+.gcpn{padding:0}
+
+/* étapes d'une commande de repas */
+.gstp{list-style:none;display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 0 10px;padding:0}
+.gstp li{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;color:var(--mut);position:relative}
+.gstp li i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:800;font-size:13px;background:var(--card);border:2px solid var(--line);color:var(--mut)}
+.gstp li.on{color:var(--ink);font-weight:800}.gstp li.on i{border-color:var(--gc1);color:var(--gc1)}
+.gstp li.ok i{background:var(--gc1);border-color:var(--gc1);color:#04222b}
+/* récapitulatif avant confirmation */
+.crecap{display:flex;flex-direction:column;gap:6px}
+.crecap .rct{font-size:16px;margin-bottom:2px}
+.crecap .sumrow{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.crecap .sumrow.promo b{color:#22c55e}
+.crecap .sumrow.tot{border-top:1px dashed var(--line);padding-top:8px;margin-top:2px;font-size:18px;font-weight:800}
+.crecap .sumrow.tot b{color:var(--gc1)}
+
+/* barre du bas : 5 boutons, panier au centre */
+#v-client .gnav{grid-auto-columns:1fr;align-items:end;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -4px 14px rgba(0,0,0,.18)}
+#v-client .gnav button{min-height:62px;gap:3px;font-size:12px;font-weight:700}
+#v-client .gnav button .gi{width:23px;height:23px}
+#v-client .gnav button[aria-selected=true] .gi{color:var(--gc1)}
+#v-client .gnav .gcart{position:relative;color:var(--ink)}
+.gcb{position:relative;width:54px;height:54px;margin-top:-22px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--gc1),var(--gc2));color:#04222b;box-shadow:0 6px 16px rgba(0,194,255,.45);border:4px solid var(--bg)}
+.gcb .gi{width:25px;height:25px}
+.gcn{position:absolute;top:-4px;inset-inline-end:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#ff3d6e;color:#fff;font-style:normal;font-size:12px;font-weight:800;line-height:20px;text-align:center}
+.gcn[hidden]{display:none}
+#v-client .body{padding-bottom:104px}
+
+/* fenêtres : recherche (plein écran) et notifications */
+.gxsheet{position:fixed;inset:0;z-index:2000;background:var(--bg);color:var(--ink);display:flex;justify-content:center}
+.gxsheet.side{background:rgba(0,0,0,.5)}
+.gxs{width:100%;max-width:560px;height:100%;overflow-y:auto;background:var(--bg);padding:12px 14px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.gxsh{display:flex;align-items:center;gap:8px;position:sticky;top:0;background:var(--bg);padding:4px 0 8px;z-index:1}
+.gxt{display:flex;align-items:center;gap:8px;font-size:20px;flex:1}
+.gxb{width:44px;height:44px;min-height:44px;padding:0;border-radius:12px;display:grid;place-items:center;background:var(--card);border:1px solid var(--line);color:var(--ink);flex:none}
+[dir=rtl] .gxb .gi{transform:scaleX(-1)}
+.gxin{flex:1;display:flex;flex-direction:row;align-items:center;gap:8px;min-height:48px;padding:0 12px;border-radius:14px;background:var(--card);border:2px solid var(--gc1)}
+.gxin .gi{color:var(--gc1)}
+.gxin input{flex:1;border:0!important;background:none!important;color:var(--ink);font-size:16px;min-height:44px;padding:0;outline:0;box-shadow:none}
+.gsh{font-size:15px;margin:6px 0 0;color:var(--mut)}
+.gslist{display:flex;flex-direction:column;gap:8px}
+.gsr{display:flex;align-items:center;gap:12px;padding:8px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-align:start;min-height:64px}
+.gsr>.gst{flex:1;display:flex;flex-direction:column;min-width:0}.gsr small{color:var(--mut);font-size:13px}
+.gsr b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gcov.sm{width:56px;height:56px;aspect-ratio:auto;border-radius:12px;flex:none}.gcov.sm i{font-size:26px}
+.gpr{color:var(--gc1);white-space:nowrap}
+.gchipsr{display:flex;flex-wrap:wrap;gap:8px}
+.gchipsr button{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:0 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.gchipsr .gi{width:16px;height:16px;color:var(--mut)}
+.gnact{display:flex;gap:8px;flex-wrap:wrap}
+.gnact button{min-height:38px;padding:0 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-weight:700;font-size:13px}
+.gnl{display:flex;flex-direction:column;gap:8px}
+.gn{display:flex;align-items:center;gap:12px;padding:12px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-align:start}
+.gn.un{border-color:var(--gc1);box-shadow:inset 4px 0 0 var(--gc1)}
+[dir=rtl] .gn.un{box-shadow:inset -4px 0 0 var(--gc1)}
+.gn>span:last-child{display:flex;flex-direction:column;gap:2px}.gn small{color:var(--mut);font-size:12px}
+.gni{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--gsoft);font-size:20px;flex:none}
+@media (min-width:600px){.gxsheet.side{justify-content:flex-end}.gxsheet.side .gxs{max-width:420px}}
+@media (prefers-reduced-motion:no-preference){.grc,.gsv,.gcats button,.ghero{transition:transform .12s}.grc:active,.gsv:active,.gcats button:active,.ghero:active{transform:scale(.98)}}
+
+.gbusy{color:#f59e0b}
+.gcov.hero{aspect-ratio:2/1;border-radius:20px}.gcov.hero i{font-size:64px}
+#v-client .rlist.glist{display:flex;flex-direction:column;gap:12px}
+.ghx>i{font-size:40px;bottom:auto;top:60px}
+#v-client .fhero{background:linear-gradient(135deg,#00c2ff,#00f5d4)!important;color:#04222b!important}#v-client .fhero>b{color:#04222b!important}
+
+/* ---- v3 : autres services en une rangée sous Taxi / Restaurants ---- */
+.gsvs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:none;grid-template-columns:none}.gsvs::-webkit-scrollbar{display:none}
+.gsv{flex:0 0 74px}
+.gsi{width:52px;height:52px}
+/* photos : apparition douce une fois chargées (chargement progressif), image de remplacement dessous */
+@keyframes gfade{from{opacity:0}to{opacity:1}}
+.gcimg[src],#v-client .mimg[src],.rcovi[src]{animation:gfade .35s ease-out}
+.gcov.hasimg i{opacity:.35}
+/* menu : grandes photos des plats, bouton « + » posé sur la photo */
+#v-client .mitem{position:relative;align-items:center;padding:12px;min-height:84px;border:1px solid var(--line)}
+#v-client .mitem>div:not(.qty){order:1}
+#v-client .mitem>.mimg{order:3;width:104px;height:104px;border-radius:14px;box-shadow:var(--gsh)}
+#v-client .mitem>.mimg~button{position:absolute;bottom:16px;inset-inline-end:16px;width:38px;height:38px;min-height:0;border-radius:50%;padding:0;box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#v-client .mitem>.mimg~.qty{order:2;position:absolute;bottom:14px;inset-inline-end:14px;gap:6px;padding:3px;border-radius:999px;background:var(--card);box-shadow:0 3px 10px rgba(0,0,0,.3)}
+#v-client .mitem>.mimg~.qty button{width:32px;height:32px;font-size:17px}
+#v-client .mitem b{font-size:16px;line-height:1.45}
+#v-client .mitem .mp{font-size:15px}
+/* prix : livres syriennes d'abord, dollars en plus petit */
+small.usd{display:block;font-size:12px;font-weight:600;color:var(--mut);margin-top:1px}
+.crecap .sumrow b{text-align:end}.crecap .sumrow.tot small.usd{font-size:13px}
+#v-client #cwal .wtop small.usd{display:inline;margin-inline-start:6px;color:inherit;opacity:.8}
+/* lecture de l'arabe : petits caractères un peu plus grands */
+[dir=rtl] #v-client .gsm,[dir=rtl] #v-client small,[dir=rtl] #v-client .note,[dir=rtl] .gxsheet small{font-size:14px;line-height:1.6}
+[dir=rtl] #v-client .gnav button,[dir=rtl] .gstp li,[dir=rtl] .gsv b,[dir=rtl] .gcats button b,[dir=rtl] .gmeta{font-size:13.5px}
+[dir=rtl] #v-client small.usd{font-size:12.5px}
+/* Speed Store : photo de couverture */
+.rcovbox{display:flex;flex-direction:column;gap:8px}
+.rcovv{position:relative;aspect-ratio:2/1;border-radius:14px;overflow:hidden;background:var(--bg);display:grid;place-items:center;font-size:40px;border:1px dashed var(--line)}
+.rcovi{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.rcovb{cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+#v-client .mitem>div:not(.qty){display:flex;flex-direction:column;gap:3px}
