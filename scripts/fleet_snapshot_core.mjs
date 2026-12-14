@@ -594,7 +594,86 @@ function hierarchySplitSelfTest(){
   return checks;
 }
 
+// A restart must remain anchored to the ORIGINAL authenticated backup.
+// A new snapshot alone could accept a changed or lost financial value as truth.
+// For every fleet, accept only its exact original pair or its exact completed
+// pair; reject half-moves, unexpected documents, other field changes and orphan
+// descendants. Fresh versions are used for pending writes. The caller must
+// establish a complete, pinned inventory, a verified backup and a writer freeze.
+// This deliberately rejects even unrelated concurrent writes; no network,
+// mutation, marker write, or production runner is implemented here.
+function planFleetHierarchyResume(original,current) {
+  const a=hierarchyForSplit(original), b=hierarchyForSplit(current);
+  if(a.root!==b.root||canonical(a.scope)!==canonical(b.scope)||
+     canonical([...a.missing].sort())!==canonical([...b.missing].sort()))
+    throw Error('resume hierarchy scope changed');
+  const expected=expectedFleetSplit(a.top);
+  const oldPlans=planFleetHierarchyWrites(original);
+  const finalDocs=new Map(a.docs);
+  for(const collection of expected.scope)for(const d of expected.collections[collection])
+    finalDocs.set(d.name,d.fields||{});
+  const equalAt=(left,right,name)=>left.has(name)===right.has(name)&&
+    (!left.has(name)||canonical(left.get(name))===canonical(right.get(name)));
+  const affected=new Set(), pending=new Set();
+  for(const p of oldPlans){
+    const pub=p.fleet, priv=a.root+'/fleetaccounts/'+pub.slice(pub.lastIndexOf('/')+1);
+    affected.add(pub);affected.add(priv);
+    const before=equalAt(a.docs,b.docs,pub)&&equalAt(a.docs,b.docs,priv);
+    const after=equalAt(finalDocs,b.docs,pub)&&equalAt(finalDocs,b.docs,priv);
+    if(!before&&!after)throw Error('resume fleet pair differs from authenticated backup');
+    if(before)pending.add(pub);
+  }
+  for(const name of new Set([...a.docs.keys(),...b.docs.keys()]))
+    if(!affected.has(name)&&!equalAt(a.docs,b.docs,name))throw Error('resume unrelated document changed');
+  const plans=planFleetHierarchyWrites(current);
+  if(plans.length!==pending.size||plans.some(p=>!pending.has(p.fleet)))
+    throw Error('resume pending plan mismatch');
+  return {pending:plans,completed:oldPlans.length-pending.size,total:oldPlans.length};
+}
+function hierarchyResumeSelfTest(){
+  const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
+  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
+  const share={integerValue:'0'}, exp={arrayValue:{values:[]}}, status={stringValue:'approved'}, other={integerValue:'9223372036854775807'};
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+    d('fleets/a',{share,status}),d('fleets/b',{exp,status}),d('fleetaccounts/b',{exp}),
+    d('fleets/c',{status}),d('orders/o',{other}),d('fleets/a/history/x',{other})],missingParents:[]};
+  const clone=x=>JSON.parse(canonical(x));
+  const move=(s,id,fields)=>{
+    const pub=s.documents.find(x=>x.name===root+'/fleets/'+id);
+    for(const k of Object.keys(fields))delete pub.fields[k];
+    if(!s.documents.some(x=>x.name===root+'/fleetaccounts/'+id))s.documents.push(d('fleetaccounts/'+id,fields));
+  };
+  let checks=0;
+  const assert=x=>{if(!x)throw Error('hierarchy resume fixture failed');checks++;};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed);};
+  const saved=canonical(a);
+  const start=planFleetHierarchyResume(a,a);
+  assert(start.pending.length===2&&start.completed===0&&start.total===2);
+  const mid=clone(a);move(mid,'a',{share});
+  mid.documents[1].updateTime='2026-12-14T00:01:00Z';
+  const m=planFleetHierarchyResume(a,mid);
+  assert(m.completed===1&&m.pending.length===1&&m.pending[0].fleet===root+'/fleets/b');
+  assert(m.pending[0].writes[1].currentDocument.updateTime===mid.documents[1].updateTime);
+  const final=clone(mid);move(final,'b',{exp});
+  const done=planFleetHierarchyResume(a,final);
+  assert(done.completed===2&&done.pending.length===0&&verifyFleetHierarchySplit(a,final));
+  assert(canonical(a)===saved);
+  let b=clone(a);delete b.documents[0].fields.share;rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(a);b.documents.push(d('fleetaccounts/a',{share}));rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents.find(x=>x.name===root+'/fleetaccounts/a').fields.share={integerValue:'1'};rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents[1].fields.exp={nullValue:null};rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents[4].fields.other={integerValue:'1'};rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents.splice(5,1);rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents.push(d('fleets/new',{status}));rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents[0].fields.status={stringValue:'suspended'};rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents.push(d('fleetaccounts/a/history/x',{other}));rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.documents[2].fields.exp={nullValue:null};rejects(()=>planFleetHierarchyResume(a,b));
+  b=clone(mid);b.scope=b.scope.filter(x=>x!=='orders');b.documents.splice(4,1);rejects(()=>planFleetHierarchyResume(a,b));
+  return checks;
+}
+
 async function selfTest() {
+  if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
@@ -637,4 +716,4 @@ async function selfTest() {
   await rejects(()=>Promise.resolve(contentForVerification({...snap,scope:["fleets"]})));
   return checks;
 }
-export {planFleetHierarchyWrites, verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
+export {planFleetHierarchyResume, planFleetHierarchyWrites, verifyFleetHierarchySplit, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, captureSnapshot, verifyRestoredContent, expectedFleetSplit, verifyFleetSplit, planFleetWrites, selfTest};
