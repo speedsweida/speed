@@ -1088,6 +1088,40 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/fo').set({name:'F', status:'approved', vehicles:[]}));
 }
 
+// --- retrait définitif d'une flotte : marqueur atomique et historique conservé ---
+{
+  const uid = 'retired-fleet', staff = as('retired-staff'), owner = as(uid);
+  const oldOrder = { cid:'cli', pid:'retired-driver', fleet:uid, status:3, total:5, service:'taxi' };
+  const oldFinance = { share: 25, exp: [{ amt: 42 }] };
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/'+uid).set({name:'Test', status:'approved', vehicles:[]});
+    await db.doc('private/'+uid).set({role:'fleet'});
+    await db.doc('fstaff/retired-staff').set({fleet:uid, perms:['drivers','map','accounts','vehicles']});
+    await db.doc('fleetaccounts/'+uid).set(oldFinance);
+    await db.doc('orders/retired-order').set(oldOrder);
+  });
+  const retire = db => { const b = db.batch(); b.set(db.doc('deleted/'+uid), {at:1, by:'boss', fleetRetired:true}, {merge:true}); b.delete(db.doc('fleets/'+uid)); return b.commit(); };
+  await t('fleet retirement: staff has legitimate accounting access before deletion', staff.doc('fleetaccounts/'+uid).get(), true);
+  await t('fleet retirement: owner cannot delete directly', owner.doc('fleets/'+uid).delete(), false);
+  await t('fleet retirement: admin cannot delete without permanent marker', boss.doc('fleets/'+uid).delete(), false);
+  await t('fleet retirement: employee cannot retire fleet', retire(staff), false);
+  await t('fleet retirement: Speed owner atomically retires fleet', retire(boss), true);
+  await t('fleet retirement: owner cannot erase marker', boss.doc('deleted/'+uid).delete(), false);
+  await t('fleet retirement: owner cannot clear marker by overwrite', boss.doc('deleted/'+uid).set({at:2, by:'boss'}), false);
+  await t('fleet retirement: old staff cannot read accounting', staff.doc('fleetaccounts/'+uid).get(), false);
+  await t('fleet retirement: old staff cannot read historical order', staff.doc('orders/retired-order').get(), false);
+  await t('fleet retirement: same UID cannot recreate fleet', owner.doc('fleets/'+uid).set({name:'Test again',status:'pending'}), false);
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    t2('fleet retirement: originals preserved exactly', isDeepStrictEqual((await db.doc('fleetaccounts/'+uid).get()).data(), oldFinance) && isDeepStrictEqual((await db.doc('orders/retired-order').get()).data(), oldOrder));
+    await db.doc('fleets/'+uid).set({name:'Synthetic accidental restore',status:'approved'});
+  });
+  await t('fleet retirement: accidental privileged restore cannot revive old staff', staff.doc('fleets/'+uid).get(), false);
+  await t('fleet retirement: accidental privileged restore cannot revive old accounting access', staff.doc('fleetaccounts/'+uid).get(), false);
+  await t('fleet retirement: accidental privileged restore cannot revive old order access', staff.doc('orders/retired-order').get(), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/'+uid).delete());
+}
 // --- confidentialité du document financier Fleet : données entièrement fictives ---
 {
   await env.withSecurityRulesDisabled(async c => {
