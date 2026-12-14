@@ -52,12 +52,38 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
         outcomes.includes('create')&&outcomes.includes('noop')&&verifyFleetOrderProjection(id,source,active,places));
       t2('fleet projection transaction: source and financial values untouched',
         isDeepStrictEqual((await src.get()).data(),source)&&!Object.hasOwn(active,'total')&&!Object.hasOwn(active,'fee'));
-      const finished={...source,status:3,doneAt:20};
+      // A financial-only update must not cause a projection write or leak any
+      // new amounts, even when both documents are read in a transaction.
+      await src.update({total:120,fee:15,tip:5,paid:'wallet'});
+      const financialOnly=(await src.get()).data();
+      t2('fleet projection transaction: financial-only changes are a noop',
+        await reconcile(source.fleet)==='noop');
+      t2('fleet projection transaction: financial-only changes preserve exact projection and source',
+        isDeepStrictEqual((await dst.get()).data(),active)&&
+        isDeepStrictEqual((await src.get()).data(),financialOnly)&&
+        verifyFleetOrderProjection(id,financialOnly,active,places));
+      const finished={...financialOnly,status:3,doneAt:20};
       await src.set(finished);
       t2('fleet projection transaction: completion replaces rather than merges route fields',
         await reconcile(source.fleet)==='replace'&&verifyFleetOrderProjection(id,finished,(await dst.get()).data(),places));
       t2('fleet projection transaction: repeat is idempotent',await reconcile(source.fleet)==='noop');
       const stable=(await dst.get()).data();
+      // Until an atomic live writer and read rules are approved, even Fleet
+      // owners and their employees must not consume this prototype collection.
+      await db.doc('fleets/'+source.fleet).set({status:'approved'});
+      for(const perm of ['accounts','drivers','map','vehicles']) {
+        await db.doc('fstaff/fixture-projection-'+perm).set({fleet:source.fleet,perms:[perm]});
+      }
+      try {
+        for(const actor of [source.fleet,...['accounts','drivers','map','vehicles'].map(p=>'fixture-projection-'+p)]) {
+          const user=env.authenticatedContext(actor).firestore();
+          await t('fleet projection staging: deny direct access '+actor,user.doc('fleetorderops/'+id).get(),false);
+          await t('fleet projection staging: deny scoped query '+actor,user.collection('fleetorderops').where('fleet','==',source.fleet).get(),false);
+        }
+      } finally {
+        for(const perm of ['accounts','drivers','map','vehicles']) await db.doc('fstaff/fixture-projection-'+perm).delete();
+        await db.doc('fleets/'+source.fleet).delete();
+      }
       await src.update({fleet:'fixture-other'});
       t2('fleet projection transaction: historical mismatch rejected even with new attribution',
         await rejects(()=>reconcile('fixture-other'))&&isDeepStrictEqual((await dst.get()).data(),stable));
