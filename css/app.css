@@ -1577,3 +1577,4 @@ html.cxopen,html.cxopen body{overflow:hidden}
 @keyframes txr{0%{transform:scale(.45);opacity:.9}100%{transform:scale(1.15);opacity:0}}
 @keyframes txroad{to{background-position:-34px 78px}}
 @keyframes txp{50%{opacity:.35}}
+.vok{color:#16a34a;font-weight:800;font-size:12px}.vcbox .row{flex-wrap:wrap}.vcbox .chk{display:flex;gap:8px;align-items:center;margin:6px 0}
