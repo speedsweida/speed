@@ -772,6 +772,25 @@ await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await
 await t('driver cannot retroactively attach completed unassigned trip', drv.doc('orders/old-unassigned').update({ fleet: 'fl' }), false);
 await t('driver cannot move completed trip from previous fleet', drv.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
 await t('admin cannot move completed trip to a different fleet', boss.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
+await t('admin cannot reopen completed trip to bypass historical attribution', boss.doc('orders/old-assigned').update({ status: 1 }), false);
+await t('admin can still annotate a completed trip without changing history', boss.doc('orders/old-assigned').update({ hist: [{ a: 'fixture' }] }), true);
+{
+  const cancelled='fleet-history-cancelled', active='fleet-transfer-active', legacy='fleet-legacy-accept';
+  await env.withSecurityRulesDisabled(async c => {
+    const db=c.firestore(), base={cid:'cli',pid:'drv',total:5,service:'taxi',fleet:'previous'};
+    await db.doc('orders/'+cancelled).set({...base,status:-1});
+    await db.doc('orders/'+active).set({...base,status:1});
+    await db.doc('orders/'+legacy).set({cid:'cli',status:0,total:5,service:'taxi',disp:{pid:'drv',until:Date.now()+60000}});
+  });
+  await t('admin cannot move cancelled historical trip',boss.doc('orders/'+cancelled).update({fleet:'fl'}),false);
+  await t('admin cannot reopen cancelled trip to bypass history',boss.doc('orders/'+cancelled).update({status:1}),false);
+  await t('driver cannot transfer active trip by rewriting fleet alone',drv.doc('orders/'+active).update({fleet:'fl'}),false);
+  await t('client cannot transfer active trip by rewriting fleet alone',cli.doc('orders/'+active).update({fleet:'fl'}),false);
+  await t('admin active transfer remains available pending audited workflow',boss.doc('orders/'+active).update({fleet:'fl'}),true);
+  await t('older driver client can accept without new fleet field',drv.doc('orders/'+legacy).update({status:1,pid:'drv',pname:'Legacy'}),true);
+  await t('older client cannot attach fleet after acceptance',drv.doc('orders/'+legacy).update({fleet:'fl'}),false);
+  await env.withSecurityRulesDisabled(async c => {const db=c.firestore();for(const id of [cancelled,active,legacy])await db.doc('orders/'+id).delete();});
+}
 await t('new fleet cannot read prior fleet trip', fl.doc('orders/old-assigned').get(), false);
 await t('driver cannot tag with another fleet', drv.doc('orders/o5').update({ fleet: 'other' }), false);
 await t('fleet reads its drivers trips', fl.doc('orders/o5').get(), true);
