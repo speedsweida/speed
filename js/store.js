@@ -108,6 +108,19 @@ async function firebaseStore() {
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
+    // Owner-only retirement: the permanent revocation marker and fleet deletion commit together.
+    // No write is made to accounting or historical orders.
+    async retireFleet(id, by) {
+      const fleet = F.doc(db, 'fleets', id), deleted = F.doc(db, 'deleted', id);
+      return F.runTransaction(db, async tx => {
+        const snap = await tx.get(fleet);
+        if (!snap.exists()) return false;
+        if (['exp', 'share', 'shares', 'hmax', 'contracts'].some(k => k in snap.data())) throw new Error('fleet migration required');
+        tx.set(deleted, { at: Date.now(), by, fleetRetired: true }, { merge: true });
+        tx.delete(fleet);
+        return true;
+      });
+    },
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
@@ -226,6 +239,7 @@ function demoStore() {
     watchVerifiedQuery(c, filters, cb, lim, unavailable) { return this.watch(c, filters, cb, lim); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
+    async retireFleet(id, by) { fresh(); const fleet = data.fleets && data.fleets[id]; if (!fleet) return false; if (['exp', 'share', 'shares', 'hmax', 'contracts'].some(k => k in fleet)) throw new Error('fleet migration required'); data.deleted = data.deleted || {}; data.deleted[id] = { ...(data.deleted[id] || {}), at: Date.now(), by, fleetRetired: true }; delete data.fleets[id]; M.w++; M.d++; save(); return true; },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
