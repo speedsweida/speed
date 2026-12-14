@@ -1524,3 +1524,57 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .fsvcbar button.on{background:var(--acc,#16a34a);border-color:var(--acc,#16a34a);color:#fff}
 .fsvcl{display:flex;flex-direction:column;gap:4px;margin-top:8px}.fsvcn{margin:4px 0 0}
 .fsvca{margin:0 0 12px}
+
+/* ===== Taxi — design définitif (mélange) : carte et suivi B, véhicule et prix C, bouton jaune A =====
+   Jaune = couleur du taxi. Grande carte, peu de texte, options secondaires regroupées. Aucune image : SVG + CSS. */
+:root{--txy:#ffc400;--txk:#14120f;--txg:rgba(255,196,0,.16)}
+.txveh,.txmeta,.txstl,.txdone,.txeta,.txcar,.txdrv{display:none}
+.txveh .bd{fill:var(--txy)}.txveh .gl{fill:#bfe3f2}.txveh .tp{fill:var(--txk)}.txveh .wh{fill:#1d1b18}.txveh .hb{fill:#c9c3b8}.txveh .lt{fill:#fff4c2}
+.txveh .ln{stroke:var(--txk);stroke-width:2;stroke-dasharray:4 4;opacity:.55}.txveh .sh{fill:#000;opacity:.18}
+:root[dir=rtl] .txveh{transform:scaleX(-1)}
+.plate{display:inline-block;font-weight:800;font-size:12px;letter-spacing:.5px;padding:1px 7px;border-radius:5px;border:1.5px solid currentColor;direction:ltr;unicode-bidi:isolate}
+/* — réservation — */
+#cform.taxi .ptico,#cform.taxi #cnear,#cform.taxi #pdist{display:none!important}
+#cform.taxi .map{order:-4;margin:0 -16px;height:35vh;min-height:240px;aspect-ratio:auto;max-height:none;background:none;border-radius:0 0 28px 28px}#cform.taxi .map .lmap{height:35vh;min-height:240px;border-radius:0 0 28px 28px}#cform.taxi .map .leaflet-bottom{bottom:100px}
+#cform.taxi .trip{order:-3;margin-top:-104px;margin-inline:12px;background:var(--bar);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(127,127,127,.25);border-radius:20px;z-index:2;box-shadow:0 12px 32px rgba(0,0,0,.25)}
+#cform.taxi .trow{min-height:44px;padding-block:6px;justify-content:center}#cform.taxi .trow small{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}#cform.taxi .trip::before{top:24px;bottom:24px}#cform.taxi .tdot.a{top:18px}#cform.taxi .tdot.b{bottom:18px}#cform.taxi .tadd{padding-block:4px}
+.tdot.a{background:var(--txy);box-shadow:0 0 0 3px var(--txg)}#cform.taxi .tdot.b{background:var(--ink);box-shadow:0 0 0 3px rgba(127,127,127,.2)}
+#cform.taxi .price{order:-2;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;border:0;border-radius:24px;padding:8px 12px 12px;background:radial-gradient(120% 80% at 50% 0,var(--txg),transparent 70%),var(--card)}
+#cform.taxi .price>div:not(.txmeta){display:contents}
+#cform.taxi .txveh{display:block;width:min(120px,34vw);height:auto;aspect-ratio:120/56}
+#cform.taxi #ptname{white-space:nowrap;font-size:16px}
+#cform.taxi #ptot{font-size:30px;font-weight:900;letter-spacing:-.5px;display:flex;flex-direction:column;align-items:center;line-height:1.1}
+#cform.taxi .txmeta{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.txmeta span{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:var(--bg);border:1px solid var(--line);color:var(--mut)}.txmeta span.on{color:var(--ink)}
+#cform.taxi .cpay{order:-1}
+#cform.taxi .seg button[aria-pressed=true]{background:var(--txy)!important;color:var(--txk)!important;border-color:var(--txy)!important}
+.txmore{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:0 16px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700}
+.txmore::after{content:"▾";transition:transform .2s}#cform.more .txmore::after{transform:rotate(180deg)}
+.txmore i{font-style:normal;margin-inline-start:auto;min-width:22px;height:22px;border-radius:11px;background:var(--txy);color:var(--txk);font-size:12px;display:grid;place-items:center}.txmore i:empty{display:none}
+#cform.taxi:not(.more) #lpnote,#cform.taxi:not(.more) #xcpn,#cform.taxi:not(.more) #xopts{display:none!important}
+#cform.taxi #cblk{order:1}
+#cform.taxi #csend{order:2;background:var(--txy)!important;color:var(--txk)!important;font-weight:800;min-height:60px;font-size:18px;border-radius:20px;box-shadow:0 8px 24px rgba(255,196,0,.4);position:sticky;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:6}
+/* — suivi en direct — */
+#ctrackw.tx{position:relative;margin:0 -16px;border-radius:0 0 28px 28px}
+#ctrackw.tx .map{height:min(58vh,460px);aspect-ratio:auto;max-height:none;border-radius:0 0 28px 28px}
+#ctrackw.tx .oh{position:absolute;inset-inline:12px;bottom:14px;z-index:500;background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-radius:20px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;grid-template-areas:"e d" "e i";align-items:center;column-gap:12px;row-gap:2px;box-shadow:0 10px 28px rgba(0,0,0,.25)}
+#ctrackw.tx .oh>span[data-i]{display:none}
+#ctrackw.tx #ctrackinfo{grid-area:i;font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#ctrackw.tx .txeta{grid-area:e;display:flex;align-items:center;justify-content:center;width:62px;height:62px;border-radius:50%;font-size:17px;font-weight:900;background:var(--txk);color:var(--txy);border:3px solid var(--txy);white-space:nowrap}
+#ctrackw.tx .txeta:empty{display:none}
+#ctrackw.tx .txdrv{grid-area:d;display:flex;align-items:center;gap:8px}#ctrackw.tx .txdrv:empty{display:none}
+.txdrv .av,.txdrv img{width:30px;height:30px;border-radius:50%;flex:none}.txdrv span{display:flex;flex-direction:column;line-height:1.2}.txdrv small{color:var(--mut);font-size:12px}
+/* — carte de la course : véhicule (C), étapes, résumé — */
+.ocard.tx{border:0;border-radius:22px;background:var(--card);box-shadow:inset 4px 0 0 var(--txy)}:root[dir=rtl] .ocard.tx{box-shadow:inset -4px 0 0 var(--txy)}
+.ocard.tx .steps i.on{background:var(--txy)}
+.ocard.tx .txstl{display:flex;gap:4px;justify-content:space-between;font-size:11px;color:var(--mut)}.txstl span{flex:1;text-align:center}.txstl span.on{color:var(--ink);font-weight:800}
+.ocard.tx .txdone{display:flex;flex-direction:column;gap:4px;padding:12px;border-radius:14px;background:var(--txg)}
+.ocard.tx .txcar{display:flex;justify-content:center;align-items:center;position:relative;min-height:96px;background:repeating-linear-gradient(90deg,var(--line) 0 18px,transparent 18px 34px) center 78px/100% 3px no-repeat}
+.ocard.tx .txcar .txveh{display:block;width:130px;height:auto;aspect-ratio:120/56;position:relative;z-index:1}
+.ocard.tx.os0 .txcar::before,.ocard.tx.os0 .txcar::after{content:"";position:absolute;left:50%;top:50%;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;border:2px solid var(--txy);opacity:0}
+@media (prefers-reduced-motion:no-preference){.ocard.tx.os0 .txcar::before{animation:txr 2.4s ease-out infinite}.ocard.tx.os0 .txcar::after{animation:txr 2.4s 1.2s ease-out infinite}.ocard.tx.os2 .txcar{animation:txroad 1s linear infinite}.ocard.tx.os0 .steps i.cur{animation:txp 1.4s ease-in-out infinite}}
+@media (prefers-reduced-motion:reduce){.ocard.tx.os0 .txcar::before{opacity:.5;transform:scale(.8)}}
+@keyframes txr{0%{transform:scale(.45);opacity:.9}100%{transform:scale(1.15);opacity:0}}
+@keyframes txroad{to{background-position:-34px 78px}}
+@keyframes txp{50%{opacity:.35}}
+.vok{color:#16a34a;font-weight:800;font-size:12px}.vcbox .row{flex-wrap:wrap}.vcbox .chk{display:flex;gap:8px;align-items:center;margin:6px 0}

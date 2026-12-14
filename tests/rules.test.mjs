@@ -1085,6 +1085,70 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   // mission déjà acceptée : jamais interrompue (le chauffeur continue sa course après le changement)
   await t('accepted mission continues after revocation', as('wtx').doc('orders/w_wtx_taxi').update({ status: 2 }), true);
 }
+
+// --- fiche véhicule vérifiée (v28) : écrite seulement par Speed Admin, copiée telle quelle par le chauffeur de la course, lue seulement par le client de la course ---
+{ await env.withSecurityRulesDisabled(async c => { const f = c.firestore();
+    await f.doc('admins/vadm').set({ role: 'staff', active: true, perms: { drivers: true } }); await f.doc('admins/vfin').set({ role: 'staff', active: true, perms: { finance: true } });
+    await f.doc('pros/vd1').set({ name: 'Kamal K', status: 'approved' }); await f.doc('private/vd1').set({ role: 'pro', pro: { fn: 'Kamal', ln: 'K', plate: 'PRIV-1', ph: '0933' } });
+    await f.doc('pros/vd2').set({ name: 'Rami R', status: 'approved', fleet: 'vfl', fleetVeh: 'v1' }); await f.doc('pros/vd3').set({ name: 'Nour N', status: 'approved' });
+    await f.doc('pros/vdp').set({ name: 'Pending P', status: 'pending' });
+    for (const [id, o] of Object.entries({ vo1: { pid: 'vd1', status: 1 }, vo2: { pid: 'vd2', status: 1 }, vo3: { pid: 'vd1', status: 0 }, vo4: { pid: 'vd1', status: 1, service: 'food' }, vo5: { pid: 'vd3', status: 1 }, vo6: { pid: 'vd3', status: 2 }, vo7: { pid: 'vd1', status: 3 }, vo8: { pid: 'vdp', status: 1 } }))
+      await f.doc('orders/' + id).set({ cid: 'vcl', service: 'taxi', total: 5, km: 3, ...o }); });
+  const vadm = as('vadm'), vfin = as('vfin'), vd1 = as('vd1'), vd2 = as('vd2'), vd3 = as('vd3'), vcl = as('vcl'), vcl2 = as('vcl2'), vfl = as('vfl'), vdp = as('vdp');
+  const C1 = { uid: 'vd1', name: 'Kamal K', plate: '12-34567', veh: 0, fv: '', model: 'Kia Rio', color: 'أبيض' }, V1 = { c: C1, by: 'vadm', byn: 'Équipe', at: 1 };
+  const C2 = { uid: 'vd2', name: 'Rami R', plate: '45-67890', veh: 0, fv: 'v1', model: 'Hyundai Accent' };
+  await t('ATTACK refused: driver creates his own verified card', vd1.doc('vcard/vd1').set({ c: C1, by: 'vd1', at: 1 }), false);
+  await t('ATTACK refused: client creates a verified card', vcl.doc('vcard/vd1').set({ c: C1, by: 'vcl', at: 1 }), false);
+  await t('ATTACK refused: staff without the drivers right', vfin.doc('vcard/vd1').set({ ...V1, by: 'vfin' }), false);
+  await t('ATTACK refused: fleet owner writes the card of its driver', vfl.doc('vcard/vd2').set({ c: C2, by: 'vfl', at: 1 }), false);
+  await t('ATTACK refused: card for another driver (uid mismatch)', vadm.doc('vcard/vd3').set(V1), false);
+  await t('ATTACK refused: plate too long', vadm.doc('vcard/vd1').set({ ...V1, c: { ...C1, plate: 'X'.repeat(21) } }), false);
+  await t('ATTACK refused: private data in the card (phone)', vadm.doc('vcard/vd1').set({ ...V1, c: { ...C1, ph: '0933' } }), false);
+  await t('ATTACK refused: photo that is not an image', vadm.doc('vcard/vd1').set({ ...V1, c: { ...C1, av: 'https://evil.example/x.png' } }), false);
+  await t('ATTACK refused: card signed by another admin', vadm.doc('vcard/vd1').set({ ...V1, by: 'boss' }), false);
+  await t('Speed Admin (drivers right) validates the card', vadm.doc('vcard/vd1').set(V1), true);
+  await t('owner validates a fleet driver card (vehicle v1)', boss.doc('vcard/vd2').set({ c: C2, by: 'boss', at: 2 }), true);
+  await t('ATTACK refused: driver changes his validated plate', vd1.doc('vcard/vd1').update({ 'c.plate': '99-99999' }), false);
+  await t('ATTACK refused: driver deletes his card', vd1.doc('vcard/vd1').delete(), false);
+  await t('driver reads his own card', vd1.doc('vcard/vd1').get(), true);
+  await t('ATTACK refused: another driver reads the card', vd3.doc('vcard/vd1').get(), false);
+  await t('ATTACK refused: client reads the card directly', vcl.doc('vcard/vd1').get(), false);
+  await t('ATTACK refused: fleet owner reads the card', vfl.doc('vcard/vd2').get(), false);
+  await t('ATTACK refused: client lists the cards', vcl.collection('vcard').get(), false);
+  // copie sur la course
+  await t('driver of the ride copies his verified card', vd1.doc('ocard/vo1').set({ c: C1 }), true);
+  await t('ATTACK refused: copy with a forged plate', vd1.doc('ocard/vo1').set({ c: { ...C1, plate: 'FAKE-1' } }), false);
+  await t('ATTACK refused: copy with a forged model', vd1.doc('ocard/vo1').set({ c: { ...C1, model: 'Mercedes' } }), false);
+  await t('ATTACK refused: extra field next to the card', vd1.doc('ocard/vo1').set({ c: C1, plate2: 'X' }), false);
+  await t('ATTACK refused: card on a ride of another driver', vd1.doc('ocard/vo5').set({ c: C1 }), false);
+  await t('ATTACK refused: card on a ride not yet accepted', vd1.doc('ocard/vo3').set({ c: C1 }), false);
+  await t('ATTACK refused: card on a finished ride', vd1.doc('ocard/vo7').set({ c: C1 }), false);
+  await t('ATTACK refused: card on a food order', vd1.doc('ocard/vo4').set({ c: C1 }), false);
+  await t('ATTACK refused: driver without a verified card copies another card', vd3.doc('ocard/vo5').set({ c: C1 }), false);
+  await t('ATTACK refused: driver without a card writes one himself', vd3.doc('ocard/vo6').set({ c: { ...C1, uid: 'vd3', name: 'Nour N' } }), false);
+  await t('ATTACK refused: driver not approved', vdp.doc('ocard/vo8').set({ c: C1 }), false);
+  await t('ATTACK refused: client writes the card of his ride', vcl.doc('ocard/vo1').set({ c: C1 }), false);
+  await t('fleet driver copies his card (vehicle still v1)', vd2.doc('ocard/vo2').set({ c: C2 }), true);
+  await t('fleet owner assigns another vehicle (v2)', vfl.doc('pros/vd2').update({ fleetVeh: 'v2' }), true);
+  await t('ATTACK refused: old card (vehicle v1) after the change to v2', vd2.doc('ocard/vo2').set({ c: C2 }), false);
+  // lecture
+  await t('client of the ride reads the verified card', vcl.doc('ocard/vo1').get(), true);
+  await t('ATTACK refused: another client reads it', vcl2.doc('ocard/vo1').get(), false);
+  await t('driver reads the card of his ride', vd1.doc('ocard/vo1').get(), true);
+  await t('ATTACK refused: another driver reads it', vd3.doc('ocard/vo1').get(), false);
+  await t('ATTACK refused: fleet owner reads it', vfl.doc('ocard/vo2').get(), false);
+  await t('ATTACK refused: restaurant reads it', res.doc('ocard/vo1').get(), false);
+  await t('ATTACK refused: staff without orders/drivers right reads it', vfin.doc('ocard/vo1').get(), false);
+  await t('Speed Admin (drivers right) reads it', vadm.doc('ocard/vo1').get(), true);
+  await t('ATTACK refused: client lists all ride cards', vcl.collection('ocard').get(), false);
+  await t('ATTACK refused: card of a ride not yet written (other client)', vcl2.doc('ocard/vo3').get(), false);
+  await t('private file still closed to the client', vcl.doc('private/vd1').get(), false);
+  await t('private file still closed to the fleet owner', vfl.doc('private/vd2').get(), false);
+  await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
+  await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
+  await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
+  await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
+}
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

@@ -10,7 +10,7 @@ with sync_playwright() as p:
     G.add_init_script("sessionStorage.setItem('osgo-demo-uid','cx');sessionStorage.setItem('osgo-demo-user','0990000009@t');const K='osgo-demo-db';const d=JSON.parse(localStorage.getItem(K)||'{}');d.private=d.private||{};d.private.cx={role:'client',client:{fn:'A',ln:'B',ph:'0990000009',em:'a@a.a',vil:'soueida-centre'}};localStorage.setItem(K,JSON.stringify(d));")
     G.goto('http://localhost:8766/?app=go'); G.wait_for_timeout(2300); G.click('[data-s="taxi"]'); G.wait_for_timeout(500)
     G.evaluate("(()=>{const s=document.querySelector('#to'); s.value='shahba'; s.dispatchEvent(new Event('input',{bubbles:true})); s.dispatchEvent(new Event('change',{bubbles:true}));})()"); G.wait_for_timeout(700)
-    print('tip visible', G.is_visible('#xtip'), G.inner_text('#xtip').replace('\n',' '))
+    G.evaluate("(()=>{const b=document.querySelector('#txmore');if(b&&!b.hidden&&!document.querySelector('#cform').classList.contains('more'))b.click()})()"); print('tip visible', G.is_visible('#xtip'), G.inner_text('#xtip').replace('\n',' '))
     a=G.inner_text('#ptot').replace('\n',' '); G.click('#xtip [data-tip="10"]'); G.wait_for_timeout(300); print('before', a, '| after', G.inner_text('#ptot').replace('\n',' '))
     G.screenshot(path='/tmp/tip.png')
     G.click('#csend'); G.wait_for_timeout(1500)
