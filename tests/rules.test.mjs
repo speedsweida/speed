@@ -1192,6 +1192,14 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await W(d => d.doc('onb/kres').set({ uid: 'kres', st: 'review' })); await W(d => d.doc('onb/kdrv').set({ uid: 'kdrv', st: 'docsok' }));
   await t('documents locked once submitted', K.kres.doc('pdocs/kres/f/lic').set(pic), false); await t('driver photos locked once approved', K.kdrv.doc('ids/kdrv/photos/id').set(pic), false);
   await W(d => d.doc('onb/kres').update({ st: 'more' })); await t('documents open again when completion is requested', K.kres.doc('pdocs/kres/f/lic').set(pic), true);
+  // compte actif : seul le document demandé par l'équipe se rouvre ; contrat terminé : plus de réactivation directe
+  await W(async d => { await d.doc('onb/kold').set({ uid: 'kold', st: 'active', rst: 'open', redo: ['lic'] }); await d.doc('private/kold').set({ role: 'resto', resto: { fn: 'O' } }); await d.doc('onb/kact').set({ uid: 'kact', st: 'active', rst: 'open', redo: ['reg'] }); });
+  await t('active restaurant: requested document can be replaced', K.kold.doc('pdocs/kold/f/lic').set(pic), true); await t('active restaurant: no other document', K.kold.doc('pdocs/kold/f/id').set(pic), false);
+  await t('active driver: requested document can be replaced', K.kact.doc('ids/kact/photos/reg').set(pic), true); await t('active driver: no other document', K.kact.doc('ids/kact/photos/lic').set(pic), false);
+  await W(d => d.doc('onb/kold').update({ rst: 'review' })); await t('locked again once sent', K.kold.doc('pdocs/kold/f/lic').set(pic), false);
+  await W(async d => { await d.doc('onb/kold').set({ uid: 'kold', st: 'ended', re: true }); await d.doc('restos/kold').update({ status: 'suspended' }); await d.doc('ctrend/e1').set({ uid: 'kold', why: 'x' }); });
+  for (const [n, db] of [['partner', K.kold], ['staff', K.kr], ['owner', boss]]) await t(`ATTACK refused: ${n} reactivates after the contract ended`, db.doc('restos/kold').update({ status: 'approved' }), false);
+  await t('partner reads the decision that ended his contract', K.kold.doc('ctrend/e1').get(), true); await t('another partner cannot', K.kres.doc('ctrend/e1').get(), false); await t('nobody rewrites or deletes it', boss.doc('ctrend/e1').delete(), false);
   // dossier, contrats, signatures : lecture limitée, aucune écriture (propriétaire compris)
   for (const c of ['onb/kres', 'contracts/kc1', 'contracts/kc2', 'ctrsig/kc2', 'ctpl/resto', 'ctrlog/l1', 'ctrcnt/n']) for (const [n, db] of [['partner', K.kres], ['owner', boss]]) {
     await t(`ATTACK refused: ${n} modifies ${c}`, db.doc(c).set({ st: 'signed', uid: 'kres' }, { merge: true }), false); await t(`ATTACK refused: ${n} deletes ${c}`, db.doc(c).delete(), false); }

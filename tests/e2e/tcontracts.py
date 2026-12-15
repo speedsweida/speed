@@ -73,7 +73,7 @@ with sync_playwright() as p:
     # ---------- signature ----------
     R.wait_for_timeout(700); R.reload(); R.wait_for_timeout(2600); R.wait_for_selector('#ctrpad'); assert list(D()['contracts'].values())[0]['st'] == 'viewed'; shot(R, 'contrat')
     with R.expect_download() as dl: R.click('[data-ctr="pdf"]')
-    dl.value.save_as('/tmp/ctr-avant.pdf'); assert R.evaluate('window.__lastCtrPdf.real') >= 2
+    dl.value.save_as('/tmp/ctr-avant.pdf'); assert open('/tmp/ctr-avant.pdf','rb').read(5) == b'%PDF-'
     def draw():
         R.locator('#ctrpad').scroll_into_view_if_needed(); bx = R.locator('#ctrpad').bounding_box(); R.mouse.move(bx['x'] + 40, bx['y'] + 70); R.mouse.down()
         for i in range(30): R.mouse.move(bx['x'] + 40 + i * 8, bx['y'] + 60 + (25 if i % 4 < 2 else -20), steps=3)
@@ -86,10 +86,31 @@ with sync_playwright() as p:
     d = D(); c = list(d['contracts'].values())[0]; assert d['restos']['resN']['status'] == 'approved' and c['st'] == 'signed' and len(d['ctrsig']) == 1 and d['onb']['resN']['st'] == 'active', 'activé par la signature'
     assert 'comm' not in d['restos']['resN'], 'commission jamais modifiée'; shot(R, 'active')
     with R.expect_download() as dl: R.click('#ctrov [data-ctr="pdf"]')
-    dl.value.save_as('/tmp/ctr-signe.pdf'); t = R.evaluate('window.__lastCtrPdf.text'); assert c['hash'] in t and 'غير موقّع' not in t; print('signé, PDF', R.evaluate('window.__lastCtrPdf.real'), 'pages')
+    dl.value.save_as('/tmp/ctr-signe.pdf'); B = open('/tmp/ctr-signe.pdf','rb').read(); assert B[:5] == b'%PDF-' and c['hash'].encode() in B and dl.value.suggested_filename.endswith('-signed.pdf')
+    assert any(x[0] == 'mail' for x in R.evaluate('window.__ctrOut')), 'copie PDF demandée après la signature'; assert c['dur'] == 12 and c['endsAt'] > now + 360 * 86400000
     R.click('[data-ctr="close"]'); R.wait_for_timeout(300); assert not R.query_selector('#ctrov'); R.reload(); R.wait_for_timeout(2500); assert not R.query_selector('#ctrov') and (not R.query_selector('#ctrbar') or R.is_hidden('#ctrbar')); assert R.query_selector('[data-acc] [data-ctr="open"]'), 'contrat signé accessible dans le compte'
     # archive : vérification, altération détectée
     sec(A, 'arc'); assert c['no'] in A.inner_text('.ctradm'); A.click('[data-cta="ver"]'); A.wait_for_timeout(400); assert 'سليم' in A.inner_text('.ctradm'); shot(A, 'archive')
+
+    # ---------- gestion : écart de commission signalé, document à renouveler, demande de fin, fin, nouveau contrat ----------
+    sec(A, 'al'); assert '12 %' in A.inner_text('.ctradm') and '15 %' in A.inner_text('.ctradm'), 'écart de commission en alerte'; shot(A, 'alertes')
+    A.click('[data-cta="mgr"][data-id="resN"]'); A.wait_for_timeout(700); assert c['no'] in A.inner_text('.ctradm')
+    A.click('[data-ctk="redo"] summary'); A.check('[data-ctrd][value="lic"]'); A.fill('[data-ctue="n"]', 'الرخصة الجديدة'); A.click('[data-cta="redo"]'); A.wait_for_timeout(700); assert D()['onb']['resN']['rst'] == 'open' and D()['restos']['resN']['status'] == 'approved'
+    R.reload(); R.wait_for_timeout(2600); R.wait_for_selector('#ctrov [data-ctrf="lic"]', state='attached'); assert len(R.query_selector_all('.ctrdoc')) == 1; shot(R, 'renouveler-document')
+    R.set_input_files('[data-ctrf="lic"]', {'name': 'n.jpg', 'mimeType': 'image/jpeg', 'buffer': jpg((90, 20, 160))}); R.wait_for_timeout(600); R.click('[data-ctr="submit"]'); R.wait_for_timeout(800); assert D()['onb']['resN']['rst'] == 'review'
+    sec(A, 'al'); A.click('[data-cta="mgr"][data-id="resN"]'); A.wait_for_timeout(900); A.fill('[data-ctrx="lic"]', __import__('datetime').date.fromtimestamp(now / 1000 + 20 * 86400).isoformat()); A.click('[data-cta="rdok"]'); A.wait_for_timeout(900)
+    assert D()['onb']['resN']['rst'] == '' and D()['onb']['resN']['dx']['lic'] > now; shot(A, 'gestion'); sec(A, 'al'); assert 'رخصة' in A.inner_text('.ctradm'), 'document qui expire dans 20 jours en alerte'
+    R.reload(); R.wait_for_timeout(2500); R.evaluate("document.querySelector('[data-acc] [data-ctr=\"open\"]').click()"); R.wait_for_selector('#ctrov details'); R.click('#ctrov details summary'); R.fill('#ctrwhy', 'إغلاق المطعم'); shot(R, 'demande-fin'); R.click('[data-ctr="endreq"]'); R.wait_for_timeout(700); assert D()['onb']['resN']['endReq'] and D()['restos']['resN']['status'] == 'approved'
+    A.click('[data-cta="mgr"][data-id="resN"]'); A.wait_for_timeout(700); A.click('[data-ctk="end"] summary'); A.fill('[data-ctue="w"]', 'بطلب من الشريك'); A.click('[data-cta="end"]'); A.wait_for_timeout(300); assert D()['restos']['resN']['status'] == 'approved', 'confirmation demandée'; A.click('[data-cta="end"]'); A.wait_for_timeout(900)
+    d = D(); assert d['restos']['resN']['status'] == 'suspended' and d['onb']['resN']['st'] == 'ended' and len(d['ctrend']) == 1 and d['contracts'][c['id'] if 'id' in c else list(d['contracts'])[0]] == c, 'fin : compte arrêté, contrat signé intact'
+    A.click('[data-asec="restos"]'); A.wait_for_timeout(500); assert not A.query_selector('[data-aa="r-st"][data-s="approved"][data-id="resN"]'), 'contrat terminé : pas de réactivation directe'
+    sec(A, 'ctr'); A.wait_for_timeout(400)
+    if not A.query_selector('[data-ctk="send"]'): A.select_option('[data-ctam]', 'resN'); A.wait_for_timeout(800)
+    if not A.is_visible('[data-cta="prev"]'): A.click('[data-ctk="send"] summary')
+    A.wait_for_timeout(300); A.click('[data-cta="prev"]'); A.wait_for_timeout(400); A.click('[data-cta="send"]'); A.wait_for_timeout(900); assert len(D()['contracts']) == 2 and D()['restos']['resN']['status'] == 'suspended'
+    R.reload(); R.wait_for_timeout(2600); R.wait_for_selector('#ctrpad')
+    for k in ['read', 'terms', 'comm', 'esign']: R.check(f'[data-ack="{k}"]')
+    R.fill('#ctrname', 'سامي الأطرش'); draw(); R.click('[data-ctr="sign"]'); R.wait_for_timeout(1500); assert D()['restos']['resN']['status'] == 'approved' and len(D()['ctrsig']) == 2; print('document renouvelé, fin, nouveau contrat OK')
 
     # ---------- chauffeur : dossier envoyé tout seul ; flotte ; comptes existants intacts ----------
     K = page('drvN', 'driver'); K.wait_for_timeout(800); assert D()['onb']['drvN']['st'] == 'review' and D()['pros']['drvN']['status'] == 'pending'; shot(K, 'chauffeur')

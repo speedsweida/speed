@@ -82,10 +82,10 @@ export function fsdb(env, f) {
 }
 
 // ---------- envoi (noreply@ · « Speed Security ») ----------
-export async function mail(env, deps, to, subject, html) {
+export async function mail(env, deps, to, subject, html, att) {
   if (!env.SMTP_PASS) return { ok: false, err: 'messagerie non configurée (secret SMTP manquant)' };
   try { const from = env.SMTP_USER || 'noreply@speedsweida.com';
-    await sendMail({ connect: deps.connect, host: env.SMTP_HOST || 'ssl0.ovh.net', port: +(env.SMTP_PORT || 465), user: from, pass: env.SMTP_PASS, from, to, data: mime({ from, fromName: env.SENDER_NAME || 'Speed Security', to, subject, html }) });
+    await sendMail({ connect: deps.connect, host: env.SMTP_HOST || 'ssl0.ovh.net', port: +(env.SMTP_PORT || 465), user: from, pass: env.SMTP_PASS, from, to, data: mime({ from, fromName: env.SENDER_NAME || 'Speed Security', to, subject, html, att }) });
     return { ok: true }; } catch (e) { return { ok: false, err: String(e.message || e).slice(0, 200) }; }
 }
 

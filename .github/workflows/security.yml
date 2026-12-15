@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['workers/security/**', 'workers/dispatch/**', 'workers/connect/**', 'workers/push/**', 'workers/invoices/**', 'workers/contracts/**', 'js/ctrcore.js', 'js/account.js', 'js/invcalc.js', 'js/places.js', 'workers/topup/smtp.js', 'workers/topup/mail.js']
+    paths: ['workers/security/**', 'workers/dispatch/**', 'workers/connect/**', 'workers/push/**', 'workers/invoices/**', 'workers/contracts/**', 'js/ctr*.js', 'js/account.js', 'js/invcalc.js', 'js/places.js', 'workers/topup/smtp.js', 'workers/topup/mail.js']
 permissions:
   contents: read
 concurrency:

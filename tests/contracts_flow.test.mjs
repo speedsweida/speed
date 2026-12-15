@@ -1,7 +1,8 @@
 // Contrats électroniques : parcours complet par le vrai code du serveur (Worker), attaques comprises.
 // Avec les émulateurs Firebase (GitHub Actions) ; sans eux, une petite base en mémoire qui respecte les mêmes préconditions.
 import { handle } from '../workers/security/core.js';
-import { strokesPath, hashContract, normName, fill, unknownVars, seenPro, seenParty, guessType } from '../js/ctrcore.js';
+import { runContracts } from '../workers/contracts/contracts.js'; import { contractPdf, runs } from '../js/ctrpdf.js';
+import { addMonths, durText, strokesPath, hashContract, normName, fill, unknownVars, seenPro, seenParty, guessType } from '../js/ctrcore.js';
 import { TPL } from '../js/ctrtpl.js';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x).slice(0, 400)); };
 const PJ = 'speed-test', AU = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com', FS = 'http://127.0.0.1:8080/v1/projects/speed-ctr/databases/(default)/documents';
@@ -18,6 +19,8 @@ const fake = async (u, o = {}) => {
     for (const w of b.writes) { const k = w.update.name.split('/documents/')[1], d = DB.get(k), p = w.currentDocument; if (p && 'exists' in p && p.exists !== !!d) return J(400, { error: { status: 'FAILED_PRECONDITION' } }); if (p && p.updateTime && (!d || d.updateTime !== p.updateTime)) return J(400, { error: { status: 'FAILED_PRECONDITION' } }); }
     for (const w of b.writes) { const k = w.update.name.split('/documents/')[1], d = DB.get(k); DB.set(k, { fields: w.updateMask ? { ...((d && d.fields) || {}), ...w.update.fields } : w.update.fields, updateTime: stamp() }); } return J(200, {});
   }
+  if (u.endsWith(':runQuery')) { const q = b.structuredQuery, c = q.from[0].collectionId + '/', OP = { GREATER_THAN: (a, v) => a > v, LESS_THAN_OR_EQUAL: (a, v) => a <= v };
+    return J(200, [...DB].filter(([k, d]) => k.startsWith(c) && q.where.compositeFilter.filters.every(({ fieldFilter: x }) => { const v = d.fields[x.field.fieldPath]; return v && Object.keys(v)[0] === Object.keys(x.value)[0] && OP[x.op](dec(v), dec(x.value)); })).slice(0, q.limit).map(([, document]) => ({ document }))); }
   const k = decodeURIComponent(u.split('/documents/')[1] || '').split('?')[0]; if (o.method === 'PATCH') { DB.set(k, { fields: b.fields, updateTime: stamp() }); return J(200, {}); }
   const d = DB.get(k); return d ? J(200, d) : J(404, {});
 };
@@ -50,7 +53,7 @@ t('signature: a real drawing is accepted', !!strokesPath(SIG));
 t('signature: empty, a dot, a tiny mark, out of frame, not integers → refused', [[], [[[5, 5]]], [Array.from({ length: 20 }, (_, i) => [100 + i % 3, 100])], [[[0, 0], [9999, 5]]], [[['a', 1]]], null, 'x'].every(s => !strokesPath(s)));
 t('names: accents, case, spaces, Arabic variants ignored; another name is different', normName('  Élias  KHOURY') === normName('elias khoury') && normName('أحمد  الخَطيب') === normName('احمد الخطيب') && normName('Ahmad') !== normName('Samer'));
 t('unknown placeholder detected', unknownVars('a {{company}} {{toto}}').join() === 'toto' && fill('{{company}}', { company: 'S' }).out === 'S');
-t('all default templates: known placeholders, mandatory clauses', Object.values(TPL).length === 6 && Object.values(TPL).every(x => !unknownVars(x.body).length && ['company', 'partner', 'commission', 'terms'].every(k => x.body.includes('{{' + k + '}}'))));
+t('all default templates: known placeholders, mandatory clauses', Object.values(TPL).length === 6 && Object.values(TPL).every(x => !unknownVars(x.body).length && ['company', 'partner', 'commission', 'terms', 'duration'].every(k => x.body.includes('{{' + k + '}}'))));
 t('template proposed by activity', guessType('pro', { skills: ['taxi', 'food'] }) === 'driver' && guessType('pro', { skills: ['taxi'] }) === 'taxi' && guessType('pro', { skills: ['food'] }) === 'delivery');
 
 // ---------- comptes ----------
@@ -101,7 +104,7 @@ for (const k of Object.keys(TPL)) await api(K(OW), 'a/tpl', { type: k, title: TP
 t('a change creates a new version, the old one is kept', is(await api(K(OW), 'a/tpl', { type: 'resto', title: 'عقد ثان', body: TPL.resto.body }), 200) && (await get('ctpl/resto')).v === 2 && (await get('ctpl/resto_v1')).title === TPL.resto.title);
 
 // ---------- envoi ----------
-const S0 = { uid: U(R), type: 'resto', tplv: 2, comm: 12.5, terms: 'دفع أسبوعي', days: 10, seen: await seenOf(R) };
+const S0 = { uid: U(R), type: 'resto', tplv: 2, comm: 12.5, terms: 'دفع أسبوعي', dur: 12, days: 10, seen: await seenOf(R) };
 t('commission out of range / text refused', is(await api(K(OW), 'a/send', { ...S0, comm: 80 }), 422, 'bad_comm') && is(await api(K(OW), 'a/send', { ...S0, comm: '12' }), 422, 'bad_comm'));
 t('wrong category or outdated template refused', is(await api(K(OW), 'a/send', { ...S0, type: 'taxi' }), 400, 'bad_type') && is(await api(K(OW), 'a/send', { ...S0, tplv: 1 }), 409, 'changed'));
 t('party details changed since the preview → refused', is(await api(K(OW), 'a/send', { ...S0, seen: 'x|y|z' }), 409, 'changed'));
@@ -133,8 +136,15 @@ t('valid signature (even sent twice at once) → one signature, account activate
 const r1 = await get('restos/' + U(R)), g1 = await get('ctrsig/' + c1.id); c = await get('contracts/' + c1.id);
 t('restaurant active, no other field touched (commission included)', r1.status === 'approved' && r1.name === 'مطعم سامي' && !('comm' in r1) && r1.open === false, r1);
 t('recorded: date, signer, version, hash, seal; IP only as a fingerprint', c.st === 'signed' && c.signer === 'سامي الأطرش' && Math.abs(c.signedAt - Date.now()) < 60000 && g1.hash === c.hash && g1.rev === 1 && g1.uid === U(R) && /^[0-9a-f]{64}$/.test(g1.seal) && /^[0-9a-f]{32}$/.test(g1.ipH) && !JSON.stringify(g1).includes('10.0.'), g1);
-t('signed copy sent to both parties', mails.some(m => m.to === 'resto@ctr.test') && mails.some(m => m.to === 'societe@ctr.test'), mails.map(m => m.to));
-{ const raw = mails.find(m => m.to === 'resto@ctr.test').raw, b = Buffer.from(raw.split('Content-Transfer-Encoding: base64')[1].split('\r\n--')[0].replace(/\s/g, ''), 'base64').toString(); t('e-mail holds the full text and the proof', b.includes(c.no) && b.includes(c.hash) && b.includes('دفع أسبوعي'), b.slice(0, 200)); }
+// copie PDF par e-mail
+t('copy waiting to be sent, recorded with the signature itself', (await onb(R)).mailq === c1.id && !mails.length);
+t('nobody else can trigger the copy', is(await api(K(D), 'copy', { cid: c1.id }), 404));
+await api(K(R), 'copy', { cid: c1.id });
+t('signed copy sent to both parties, at the account address', mails.length === 2 && mails.some(m => m.to === 'resto@ctr.test') && mails.some(m => m.to === 'societe@ctr.test'), mails.map(m => m.to));
+const pdfOf = m => { const x = m.raw.split(/Content-Disposition: attachment; filename="[\w.-]+\.pdf"\r\n\r\n/)[1]; return x ? Buffer.from(x.split('\r\n--')[0].replace(/\s/g, ''), 'base64') : null; };
+{ const P = pdfOf(mails[0]), same = Buffer.from(contractPdf(await get('contracts/' + c1.id), await get('ctrsig/' + c1.id))); t('PDF attached: valid file, strictly identical to the one downloaded in the app', P && P.subarray(0, 5).toString() === '%PDF-' && P.equals(same), P && P.length); if (process.env.PDF_OUT && P) (await import('node:fs')).writeFileSync(process.env.PDF_OUT, P); }
+await api(K(R), 'copy', { cid: c1.id }); t('copy sent only once', mails.length === 2 && (await onb(R)).mailq === '');
+t('12-month contract: end date computed by the server', c.dur === 12 && c.endsAt === addMonths(g1.at, 12) && (await onb(R)).cEnd === c.endsAt && c.body.includes('لمدة سنة واحدة'));
 t('integrity check OK for the partner and the team', (await api(K(R), 'verify', { cid: c1.id }))[1].valid === true && (await api(K(OW), 'verify', { cid: c1.id }))[1].valid === true && is(await api(K(D), 'verify', { cid: c1.id }), 403));
 
 // ---------- verrou après signature ----------
@@ -175,8 +185,43 @@ t('reopened → under review, still not active', is(await api(K(ST), 'a/review',
 for (const k of ['id', 'creg', 'vehs']) await put(`pdocs/${U(FL)}/f/${k}`, img);
 await api(K(FL), 'submit'); await api(K(OW), 'a/review', { uid: U(FL), act: 'ok', sub: (await onb(FL)).sub, docs: await okAll(FL) });
 let [, jf] = await api(K(OW), 'a/send', { uid: U(FL), type: 'fleet', tplv: 1, comm: 15, days: 5, seen: await seenOf(FL) }); smtpOn = false;
-t('fleet signs; e-mail service down does not block activation', is(await api(K(FL), 'sign', { cid: jf.id, hash: (await get('contracts/' + jf.id)).hash, name: 'Nour Azzam', strokes: SIG, acks: ACK }), 200) && (await get('fleets/' + U(FL))).status === 'approved'); smtpOn = true;
+t('fleet signs; e-mail service down does not block activation', is(await api(K(FL), 'sign', { cid: jf.id, hash: (await get('contracts/' + jf.id)).hash, name: 'Nour Azzam', strokes: SIG, acks: ACK }), 200) && (await get('fleets/' + U(FL))).status === 'approved');
+await api(K(FL), 'copy', { cid: jf.id }); t('failed copy stays in the queue', (await onb(FL)).mailq === jf.id && (await onb(FL)).mqn === 1); smtpOn = true;
+let T0 = Date.now() + 600000; const cron = async at => runContracts(ENV, { fetch: F, connect, sent }, at, true);
+const mq = mails.length; await cron(T0); t('the scheduled task sends it again by itself, with the PDF', mails.slice(mq).filter(m => m.to === 'fleet@ctr.test' && pdfOf(m)).length === 1 && (await onb(FL)).mailq === '', mails.slice(mq).map(m => m.to));
 const m0 = mails.length; t('copy sent again by the team', is(await api(K(OW), 'a/mail', { cid: jf.id }), 200) && mails.length === m0 + 2);
 t('existing active driver: a contract can be sent, it never changes the account', await (async () => { const [st, j] = await api(K(OW), 'a/send', { uid: U(EX), type: 'delivery', tplv: 1, comm: 15, days: 5, seen: await seenOf(EX) }), b0 = JSON.stringify(await get('pros/' + U(EX))); const r = await api(K(EX), 'sign', { cid: j.id, hash: (await get('contracts/' + j.id)).hash, name: 'Karim Nasr', strokes: SIG, acks: ACK }); return st === 200 && is(r, 200) && r[1].activated === false && JSON.stringify(await get('pros/' + U(EX))) === b0; })());
+// ---------- durée, renouvellement, fin, échéances ----------
+t('durations in words; months added without overflow', durText(0) === 'لمدة غير محددة' && durText(6) === 'لمدة 6 أشهر' && durText(18) === 'لمدة 18 شهراً' && new Date(addMonths(Date.UTC(2027, 0, 31), 1)).toISOString().startsWith('2027-02-28'));
+t('PDF text order: Latin words, numbers and dates kept left to right', runs('رقم SPD-2026-00001 — 15/12/2026 من Speed Sweida 12.5 %').filter(x => x.ltr).map(x => x.t).join('|') === 'SPD-2026-00001|15/12/2026|Speed Sweida 12.5' || runs('من Speed Sweida و 12.5 %').filter(x => x.ltr).map(x => x.t).join('|') === 'Speed Sweida|12.5');
+for (const [n, p, x] of [['end', 'a/end', { why: 'xxxx' }], ['end undo', 'a/endcancel', {}], ['documents', 'a/redo', { kinds: ['id'] }]]) t(`ATTACK refused: partner calls « ${n} »`, is(await api(K(D), p, { uid: U(R), ...x }), 403, 'forbidden'));
+t('staff « drivers » cannot end a contract', is(await api(K(ST), 'a/end', { uid: U(D), why: 'xxxx' }), 403, 'forbidden'));
+const day = 86400000, act = async (x, c) => (await get(c + '/' + U(x))).status;
+t('partner asks to end his contract: account still active, team notified', is(await api(K(D), 'endreq', { why: 'سفر' }), 200) && (await onb(D)).rv === true && await act(D, 'pros') === 'approved' && is(await api(K(D), 'endreq', { why: 'سفر' }), 409));
+t('ending needs a reason', is(await api(K(OW), 'a/end', { uid: U(D), why: '' }), 422, 'note_required'));
+const eff = Date.now() + 15 * day; t('end scheduled in 15 days: account still active, recorded', is(await api(K(OW), 'a/end', { uid: U(D), why: 'بطلب من الشريك', eff }), 200) && (await onb(D)).tEnd === eff && await act(D, 'pros') === 'approved');
+t('end undone then scheduled again', is(await api(K(OW), 'a/endcancel', { uid: U(D) }), 200) && (await onb(D)).tEnd === 0 && is(await api(K(OW), 'a/end', { uid: U(D), why: 'بطلب من الشريك', eff }), 200));
+await cron(eff - day); t('day before: nothing stopped', await act(D, 'pros') === 'approved');
+const cd0 = JSON.stringify(await get('contracts/' + jd.id)); await cron(eff + 1000);
+t('end date reached: account stopped by the server, signed contract untouched', await act(D, 'pros') === 'suspended' && (await onb(D)).st === 'ended' && JSON.stringify(await get('contracts/' + jd.id)) === cd0);
+t('partner cannot sign or submit his way back', is(await api(K(D), 'submit'), 409) && is(await api(K(D), 'sign', { cid: jd.id }), 200) && await act(D, 'pros') === 'suspended');
+let [sr, jr] = await api(K(OW), 'a/send', { uid: U(D), type: 'delivery', tplv: 1, comm: 15, dur: 6, days: 5, seen: await seenOf(D) });
+t('renewal after the end: new contract → signature reactivates', sr === 200 && await act(D, 'pros') === 'suspended' && is(await api(K(D), 'sign', { cid: jr.id, hash: (await get('contracts/' + jr.id)).hash, name: 'Karim Nasr', strokes: SIG, acks: ACK }), 200) && await act(D, 'pros') === 'approved' && (await onb(D)).re === false, [sr, jr]);
+// renouvellement anticipé : le compte ne s'arrête jamais
+const e0 = (await onb(R)).cEnd; let [, jn] = await api(K(OW), 'a/send', { ...S0, tplv: 3, dur: 24 });
+t('early renewal signed: new end date, account never interrupted', is(await api(K(R), 'sign', { ...G, cid: jn.id, hash: (await get('contracts/' + jn.id)).hash }), 200) && (await onb(R)).cEnd > Date.now() + 700 * day && await act(R, 'restos') === 'approved' && e0 !== (await onb(R)).cEnd); await api(K(R), 'copy', { cid: jn.id });
+// documents à échéance
+t('document renewal requested: account stays active, only that document reopens', is(await api(K(OW), 'a/redo', { uid: U(R), kinds: ['lic'], note: 'تجديد' }), 200) && (await onb(R)).redo.join() === 'lic' && await act(R, 'restos') === 'approved');
+t('old document not accepted as the new one', is(await api(K(R), 'redosend'), 422, 'docs_same')); await new Promise(r => setTimeout(r, 30)); await put(`pdocs/${U(R)}/f/lic`, { ...img, at: 3 });
+t('new document sent', is(await api(K(R), 'redosend'), 200) && (await onb(R)).rst === 'review'); const ob = await onb(R), x0 = Date.now() + 25 * day;
+t('expired document refused', is(await api(K(OW), 'a/redook', { uid: U(R), sub: ob.rsub, docs: { lic: { s: 'ok', x: 1000 } } }), 422, 'doc_expired'));
+t('document accepted with its expiry date', is(await api(K(OW), 'a/redook', { uid: U(R), sub: ob.rsub, docs: { lic: { s: 'ok', x: x0 } } }), 200) && (o = await onb(R)).dx.lic === x0 && o.nx === x0 && o.rst === '', o);
+const alertsTo = () => mails.filter(m => m.to === 'societe@ctr.test' && !pdfOf(m)).length; let a0 = alertsTo(); smtpOn = false; await cron(Date.now()); smtpOn = true;
+t('alert e-mail that fails is not considered sent', alertsTo() === a0 && !((await onb(R)).al || {}).doclic); await cron(Date.now());
+t('team alerted 30 days before, partner too', alertsTo() === a0 + 1 && sent.some(x => x.uid === U(R) && x.text.includes('صلاحية')), alertsTo());
+await cron(Date.now() + day); t('not repeated the next day', alertsTo() === a0 + 1); await cron(x0 - 6 * day); t('alerted again 7 days before', alertsTo() === a0 + 2); await cron(x0 + 1000); t('…and on the expiry day; the account is not stopped automatically', alertsTo() === a0 + 3 && await act(R, 'restos') === 'approved');
+await upd('config/contracts', { on: false }); const snapAll = JSON.stringify([await onb(R), await onb(D)]); await cron(Date.now() + 900 * day);
+t('switch off: the scheduled task does nothing at all', JSON.stringify([await onb(R), await onb(D)]) === snapAll && is(await api(K(OW), 'a/send', { ...S0, tplv: 3 }), 409, 'off')); await upd('config/contracts', { on: true });
+t('all earlier contracts are still archived and intact', (await Promise.all([c1.id, j4.id, jn.id].map(id => api(K(OW), 'verify', { cid: id })))).every(x => x[1].valid === true));
 t('unknown route', is(await api(K(R), 'activate', {}), 404) && is(await api(K(R), 'constructor', {}), 404));
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

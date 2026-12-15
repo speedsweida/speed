@@ -35,9 +35,13 @@ service cloud.firestore {
     // opération que la signature du contrat. Comptes déjà validés : suspendre puis réactiver reste possible, comme avant.
     // ex = compte non concerné (Speed Pro sans taxi ni repas).
     function ctrGate(ex) { let a = resource.data.get('status', 'pending'); let b = request.resource.data.get('status', 'pending');
-      return a == b || b == 'rejected' || ex || !ctrOn() || b == 'pending' || (a == 'approved' && b == 'suspended') || (a == 'suspended' && b == 'approved'); }
+      return a == b || b == 'rejected' || ex || !ctrOn() || b == 'pending' || (a == 'approved' && b == 'suspended') || (a == 'suspended' && b == 'approved' && !ctrEnded()); }
+    // contrat terminé : réactivation seulement par la signature d'un nouveau contrat
+    function ctrEnded() { return exists(/databases/$(db)/documents/onb/$(resource.id)) && get(/databases/$(db)/documents/onb/$(resource.id)).data.get('re', false) == true; }
     // documents verrouillés dès qu'ils sont envoyés à l'équipe, sauf si elle demande un complément
     function docsOpen(uid) { return !exists(/databases/$(db)/documents/onb/$(uid)) || get(/databases/$(db)/documents/onb/$(uid)).data.st == 'more'; }
+    // compte actif : seulement les documents que l'équipe a demandé de renouveler
+    function docRedo(uid, k) { return exists(/databases/$(db)/documents/onb/$(uid)) && get(/databases/$(db)/documents/onb/$(uid)).data.st == 'active' && get(/databases/$(db)/documents/onb/$(uid)).data.get('rst', '') == 'open' && k in get(/databases/$(db)/documents/onb/$(uid)).data.get('redo', []); }
     // chauffeur / prestataire validé par l'équipe Speed
     function proOk() { return authed() && exists(/databases/$(db)/documents/pros/$(me())) && get(/databases/$(db)/documents/pros/$(me())).data.get('status', '') == 'approved'; }
     // Taxi / Repas (js/svcperm.js) : un chauffeur ne reçoit ni n'accepte un service que si les 3 niveaux l'autorisent :
@@ -678,7 +682,7 @@ service cloud.firestore {
     // Photos d'inscription (identité, selfie, véhicule, carte grise, permis) : la personne (envoi) et l'admin « drivers »
     match /ids/{uid}/photos/{kind} {
       allow read: if authed() && (uid == me() || canR('drivers'));
-      allow create, update: if authed() && uid == me() && (kind == 'check' || (!proOk() && docsOpen(uid))) && kind in ['id', 'selfie', 'car_out', 'car_in', 'reg', 'lic', 'check', 'cert', 'tools']
+      allow create, update: if authed() && uid == me() && (kind == 'check' || (!proOk() && docsOpen(uid)) || docRedo(uid, kind)) && kind in ['id', 'selfie', 'car_out', 'car_in', 'reg', 'lic', 'check', 'cert', 'tools']
                             && request.resource.data.img is string && request.resource.data.img.size() < 900000;
       allow delete: if can('drivers');
     }
@@ -686,9 +690,9 @@ service cloud.firestore {
     match /pdocs/{uid}/f/{kind} {
       function role() { let d = get(/databases/$(db)/documents/private/$(uid)).data; return d.get('role', 'resto' in d ? 'resto' : ''); }
       allow read: if authed() && (uid == me() || (role() == 'resto' && canR('restos')) || (role() == 'fleet' && canR('drivers')));
-      allow create, update: if authed() && uid == me() && docsOpen(uid)
-                    && ((role() == 'resto' && kind in ['id', 'shop', 'lic', 'creg', 'other'] && get(/databases/$(db)/documents/restos/$(uid)).data.get('status', '') == 'pending')
-                        || (role() == 'fleet' && kind in ['id', 'creg', 'vehs', 'other'] && get(/databases/$(db)/documents/fleets/$(uid)).data.get('status', '') == 'pending'))
+      allow create, update: if authed() && uid == me()
+                    && ((role() == 'resto' && kind in ['id', 'shop', 'lic', 'creg', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/restos/$(uid)).data.get('status', '') == 'pending')))
+                        || (role() == 'fleet' && kind in ['id', 'creg', 'vehs', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/fleets/$(uid)).data.get('status', '') == 'pending'))))
                     && request.resource.data.keys().hasOnly(['img', 'at']) && request.resource.data.at is int
                     && request.resource.data.img is string && request.resource.data.img.size() < 900000 && request.resource.data.img.matches('data:image/(jpeg|png|webp);base64,.*');
       allow delete: if isOwner();
@@ -700,6 +704,7 @@ service cloud.firestore {
     match /ctrsig/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
     match /ctpl/{id} { allow read: if canR('contracts'); allow write: if false; }
     match /ctrlog/{id} { allow read: if canR('contracts'); allow write: if false; }
+    match /ctrend/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
     match /ctrcnt/{id} { allow read, write: if false; }
     // Restaurant : visible par tous, mais n'apparaît aux clients qu'après validation (« status » changé par l'admin seulement)
     match /restos/{uid} {
