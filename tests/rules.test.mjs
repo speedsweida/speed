@@ -177,8 +177,20 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       await dst.set(activeProjection);
       t2('fleet atomic lifecycle: interrupted progression changes neither document',
         await rejects(()=>apply({status:2},fleet,fleet,true))&&isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
-      t2('fleet atomic lifecycle: progression succeeds on retry',
-        await apply({status:2},fleet,fleet)==='replace'&&verifyFleetOrderProjection(id,await source(),await projection(),places));
+      t2('fleet atomic lifecycle: accessor patch rejected without writes',
+        await rejects(()=>apply({get status(){return 2;}},fleet,fleet))&&
+        isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      const mutablePatch={status:2};
+      const mutableAction=await db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src){mutablePatch.status=3;mutablePatch.total=999;}return snap;},
+        update:(...args)=>tx.update(...args),set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:places,patch:mutablePatch}));
+      t2('fleet atomic lifecycle: progression uses the validated scalar snapshot after an asynchronous read',
+        mutableAction==='replace'&&mutablePatch.total===999&&
+        isDeepStrictEqual(await source(),{...active,status:2})&&
+        verifyFleetOrderProjection(id,await source(),await projection(),places));
+      t2('fleet atomic lifecycle: mutated financial field never reaches the projection',
+        !Object.hasOwn(await projection(),'total')&&(await source()).total===initial.total);
       t2('fleet atomic lifecycle: completion clears route from projection only',
         await apply({status:3,doneAt:20},fleet,fleet)==='replace'&&
         verifyFleetOrderProjection(id,await source(),await projection(),places)&&
@@ -187,8 +199,14 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       const finished=await source(),finalProjection=await projection();
       t2('fleet atomic lifecycle: completion leaves financial source fields intact',
         ['total','fee','tip','paid'].every(k=>Object.is(finished[k],initial[k])));
+      let replayWrites=0;
+      const replayAction=await db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:ref=>tx.get(ref),update:(...args)=>{replayWrites++;return tx.update(...args);},
+        set:(...args)=>{replayWrites++;return tx.set(...args);}
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:places,patch:{status:3,doneAt:20}}));
       t2('fleet atomic lifecycle: repeated completion is idempotent',
-        await apply({status:3,doneAt:20},fleet,fleet)==='noop'&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+        replayAction==='noop'&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+      t2('fleet atomic lifecycle: repeated completion schedules zero writes',replayWrites===0);
       t2('fleet atomic lifecycle: terminal reopening rejected',
         await rejects(()=>apply({status:1},fleet,fleet))&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
     }catch{t2('fleet atomic lifecycle: emulator integration failed',false);}

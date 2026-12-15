@@ -103,8 +103,17 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
     !tx||typeof tx.get!=='function'||typeof tx.update!=='function'||typeof tx.set!=='function')
     throw new Error('invalid atomic projection transaction scope');
   const allowed=new Set(['fleet','pid','status','from','to','km','doneAt']);
-  if(!patch||Object.getPrototypeOf(patch)!==Object.prototype||!Object.keys(patch).length||
-    Object.keys(patch).some(k=>!allowed.has(k)||patch[k]===undefined||
+  if(!patch||Object.getPrototypeOf(patch)!==Object.prototype)
+    throw new Error('unsupported lifecycle patch');
+  // Capture the validated scalar patch before any asynchronous transaction read.
+  // Never re-read a caller-owned mutable object after the allowlist check.
+  const descriptors=Object.getOwnPropertyDescriptors(patch);
+  const keys=Reflect.ownKeys(descriptors);
+  if(!keys.length||keys.some(k=>typeof k!=='string'||!allowed.has(k)||
+    !descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))
+    throw new Error('unsupported lifecycle patch');
+  patch=Object.freeze(Object.fromEntries(keys.map(k=>[k,descriptors[k].value])));
+  if(Object.keys(patch).some(k=>!allowed.has(k)||patch[k]===undefined||
       (patch[k]!==null&&!['string','number'].includes(typeof patch[k]))||
       (typeof patch[k]==='number'&&!Number.isFinite(patch[k]))))
     throw new Error('unsupported lifecycle patch');
@@ -138,7 +147,8 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
   const plan=planFleetOrderProjection(id,next,current,knownPlaces);
   // All reads above; both writes commit together or neither commits.
   // Never write a source financial field or copy any source field wholesale.
-  tx.update(sourceRef,patch);
+  // Replaying an already applied transition must not even bump updateTime.
+  if(Object.keys(patch).some(k=>!Object.is(original[k],patch[k])))tx.update(sourceRef,patch);
   if(plan.action==='create'||plan.action==='replace')tx.set(projectionRef,plan.data);
   return plan.action;
 }
