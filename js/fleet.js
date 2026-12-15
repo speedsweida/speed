@@ -284,7 +284,7 @@ export function initFleet(ctx) {
     }, () => { if (generation !== fleetEpoch || !scopeCurrent()) return; verifiedStaff = null; syncOrders(); stopFinance(); fposSync(); ctx.rerender(); });
     // For employees the fleet itself must also be server-verified: a retained
     // fstaff document is not proof that the fleet still exists.
-    const fleetWatch = own() ? 'watchDoc' : 'watchVerifiedDoc';
+    const fleetWatch = 'watchVerifiedDoc';
     fleetStop = st()[fleetWatch]('fleets', uid, d => {
       if (generation !== fleetEpoch || !scopeCurrent()) return;
       legacyFinance = !!d && financialKeys.some(k => Object.prototype.hasOwnProperty.call(d, k));
@@ -299,10 +299,10 @@ export function initFleet(ctx) {
     // The map may use the legacy profile location only after a server-confirmed
     // profile snapshot. Non-map features retain their existing profile feed.
     scopedWatch('pros', [['fleet', '==', uid]], (d, verified) => {
-      profilesVerified = verified === true; raw = d;
+      profilesVerified = verified === true; raw = profilesVerified ? (d || []) : [];
       if (!profilesVerified) clearMapMarkers(true);
       mix();
-    }, undefined, () => { profilesVerified = false; clearMapMarkers(true); ctx.rerender(); }, true);
+    }, undefined, () => { profilesVerified = false; raw = []; clearMapMarkers(true); mix(); }, true);
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
     { let ps = null, posEpoch = 0; fposSync = () => {
         const on = ctx.state() === 'ok' && scopeCurrent() && !!F && F.status === 'approved' && ctx.reg() && P('map') && tab === 2 && !document.hidden;
@@ -322,9 +322,9 @@ export function initFleet(ctx) {
       const visibility = inFleetScope(generation, fposSync);
       document.addEventListener('visibilitychange', visibility);
       scopeStops.push(() => { ++posEpoch; if (ps) ps(); ps = null; positionsVerified = false; document.removeEventListener('visibilitychange', visibility); }); fposSync(); }
-    scopedWatch('reviews', [['fleet', '==', uid]], d => { revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
-    scopedDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
-    scopedWatch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
+    scopeStops.push(st().watchVerifiedQuery('reviews', [['fleet', '==', uid]], inFleetScope(generation, d => { revs = (d || []).slice().sort((a, b) => b.at - a.at); ctx.rerender(); }), undefined, inFleetScope(generation, () => { revs = []; ctx.rerender(); })));
+    scopeStops.push(st().watchVerifiedDoc('fleetperm', uid, inFleetScope(generation, d => { FP = d; ctx.rerender(); }), inFleetScope(generation, () => { FP = null; ctx.rerender(); })));
+    scopeStops.push(st().watchVerifiedQuery('fdsvc', [['fleet', '==', uid]], inFleetScope(generation, d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }), undefined, inFleetScope(generation, () => { FDS = {}; ctx.rerender(); })));
   }
   const net = o => financialReady() ? ctx.net(o) : 0;
   const financeMoney = n => financialReady() ? ctx.money(n) : '—';
