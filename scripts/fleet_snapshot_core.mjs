@@ -703,6 +703,15 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
     return {completed:before.completed,total:before.total,pending:0};
   }
   const plan=before.pending[0];
+  // Every existing document must carry a server version. A content-equal
+  // write outside the pair (including a verify-only private record) also
+  // violates the assumed writer freeze. Validate before invoking the writer.
+  const observed=stamp(current.readTime);
+  const beforeVersions=new Map(current.documents.map(d=>{
+    const version=stamp(d.updateTime);
+    if(version>observed)throw Error('document version exceeds pinned snapshot');
+    return [d.name,version];
+  }));
   // Never send separate writes. The callback contract is one Firestore Commit
   // with both writes and the optimistic preconditions from the fresh snapshot.
   // A thrown error or malformed receipt is ambiguous; no additional calls
@@ -715,7 +724,7 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
     throw Error('ambiguous atomic commit receipt; recapture required');
   // A stale receipt or an update without its server-assigned version does not
   // prove this commit. Verify-only writes need not have an updateTime.
-  const committed=stamp(receipt.commitTime), observed=stamp(current.readTime);
+  const committed=stamp(receipt.commitTime);
   if(committed<observed)throw Error('stale atomic commit receipt');
   const versions=new Map();
   for(const [i,write] of plan.writes.entries()){
@@ -735,6 +744,9 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   for(const [name,version] of versions)
     if(stamp(afterByName.get(name)?.updateTime)!==version)
       throw Error('post-commit document version mismatch');
+  for(const [name,version] of beforeVersions)
+    if(!versions.has(name)&&stamp(afterByName.get(name)?.updateTime)!==version)
+      throw Error('unrelated document version changed during migration');
   const remaining=new Set(checked.pending.map(p=>p.fleet));
   if(checked.total!==before.total||checked.completed!==before.completed+1||
      remaining.has(plan.fleet)||before.pending.slice(1).some(p=>!remaining.has(p.fleet)))
@@ -799,6 +811,18 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({captureCurrent:async()=>concurrent}));
   const existing=clone(a);existing.documents.push(d('fleetaccounts/a',{share}));
   assert((await run({original:existing,current:existing,commitAtomic:async()=>({writeResults:[{},{updateTime:later}],commitTime:later}),captureCurrent:async()=>move(existing,'a','share')})).completed===1);
+  const untouched=clone(mid);untouched.readTime='2026-12-14T00:00:00.000003Z';
+  untouched.documents.find(x=>x.name===root+'/orders/o').updateTime=untouched.readTime;
+  await rejects(()=>run({captureCurrent:async()=>untouched}));
+  const pendingChanged=clone(mid);pendingChanged.documents.find(x=>x.name===root+'/fleets/b').updateTime=later;
+  await rejects(()=>run({captureCurrent:async()=>pendingChanged}));
+  const verifyOnlyChanged=move(existing,'a','share');
+  verifyOnlyChanged.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime=later;
+  await rejects(()=>run({original:existing,current:existing,commitAtomic:async()=>({writeResults:[{},{updateTime:later}],commitTime:later}),captureCurrent:async()=>verifyOnlyChanged}));
+  const invalidCurrent=clone(a);delete invalidCurrent.documents.find(x=>x.name===root+'/orders/o').updateTime;
+  const callsBeforeInvalid=calls;
+  await rejects(()=>run({current:invalidCurrent}));
+  assert(calls===callsBeforeInvalid);
   // An ambiguous receipt after a committed transaction is reconciled, not
   // replayed. A new invocation starts from the fresh snapshot.
   assert((await run({current:mid,captureCurrent:async()=>done})).completed===2);
@@ -840,7 +864,7 @@ function retiredFleetSelfTest() {
 
 async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==28)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==33)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
