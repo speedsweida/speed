@@ -166,25 +166,29 @@ export function initFleet(ctx) {
   let F = null, drivers = [], revs = [], tab = 0, map = null, marks = {}, uid = null, fposSync = () => {};
   const st = () => ctx.store();
   // employé de la flotte : seulement les onglets de ses droits ; le propriétaire voit tout
-  const own = () => !(ctx.fstaff && ctx.fstaff());
-  const P = p => own() || ((ctx.fstaff() || {}).perms || []).includes(p);
+  // LocalStorage is a navigation hint, never a proof of current Fleet membership.
+  let scopeUser = null;
+  const scopeCurrent = () => !!uid && !!scopeUser && !!st() && st().uid === scopeUser;
+  const own = () => scopeCurrent() && scopeUser === uid;
+  const staffVerified = () => scopeCurrent() && !own() && !!verifiedStaff &&
+    verifiedStaff.id === scopeUser && verifiedStaff.fleet === uid && Array.isArray(verifiedStaff.perms);
+  const P = p => own() || (staffVerified() && verifiedStaff.perms.includes(p));
   const tabOk = i => i === 0 || (i === 1 && P('drivers')) || (i === 2 && P('map')) || (i === 3 && P('vehicles')) || ((i === 4 || i === 5) && P('accounts')) || (i === 6 && (P('accounts') || P('drivers'))) || (i === 7 && own());
   // Private accounting state is independent of the operational fleet document.
   const financialKeys = ['exp', 'share', 'shares', 'hmax', 'contracts'];
   let A = null, legacyFinance = false, verifiedStaff = null, finStop = null, finKey = '', finEpoch = 0, fleetStop = null, staffStop = null, fleetEpoch = 0;
-  const financeAllowed = () => ctx.state() === 'ok' && !!uid && !!st() &&
-    (st().uid === uid || (verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('accounts')));
+  const financeAllowed = () => ctx.state() === 'ok' && scopeCurrent() && P('accounts');
   const orderMode = () => {
-    if (!F || F.status !== 'approved' || ctx.state() !== 'ok' || !st() || !uid) return null;
+    if (!F || F.status !== 'approved' || ctx.state() !== 'ok' || !scopeCurrent()) return null;
     if (financeAllowed()) return 'finance';
-    return verifiedStaff && verifiedStaff.fleet === uid ? 'ops' : null;
+    return staffVerified() ? 'ops' : null;
   };
   const clearOrderPane = () => { const pane = $('#fpane'); if (pane) pane.innerHTML = ''; };
   const orderFeed = createFleetOrderFeed(ok => { if (!ok) clearOrderPane(); ctx.rerender(); }, id => !!ctx.orderPlaceOk && ctx.orderPlaceOk(id));
   function syncOrders() { const mode = orderMode(); if (orderFeed.sync(mode ? st() : null, uid, mode)) clearOrderPane(); }
   const ordersReady = () => orderFeed.ready(orderMode());
   const financialReady = () => !!F && !legacyFinance && financeAllowed() && A !== null && orderFeed.ready('finance');
-  const operationalReportsAllowed = () => ctx.state() === 'ok' && !!F && F.status === 'approved' && !!verifiedStaff && verifiedStaff.fleet === uid && (verifiedStaff.perms || []).includes('drivers') && orderFeed.ready('ops');
+  const operationalReportsAllowed = () => ctx.state() === 'ok' && !!F && F.status === 'approved' && staffVerified() && P('drivers') && orderFeed.ready('ops');
   const clearPrivate = () => {
     stopLogs();
     if (A !== null) { A = null; const b = $('#fleetbody'); if (b) { b.dataset.k = ''; b.innerHTML = ''; } }
@@ -238,7 +242,7 @@ export function initFleet(ctx) {
     });
   }
   let scopeStops = [];
-  const inFleetScope = (generation, cb) => (...args) => { if (generation === fleetEpoch) cb(...args); };
+  const inFleetScope = (generation, cb) => (...args) => { if (generation === fleetEpoch && scopeCurrent()) cb(...args); };
   function scopedWatch(c, filters, cb, lim, onErr) {
     const generation = fleetEpoch;
     scopeStops.push(st().watch(c, filters, inFleetScope(generation, cb), lim, onErr && inFleetScope(generation, onErr)));
@@ -267,25 +271,28 @@ export function initFleet(ctx) {
     drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
     if (map) { map.remove(); map = null; marks = {}; }
     const box = $('#fleetbody'); if (box) { box.dataset.k = ''; box.innerHTML = ''; }
-    uid = id;
-    if (st().uid !== uid) staffStop = st().watchVerifiedDoc('fstaff', st().uid, d => {
-      if (generation !== fleetEpoch) return;
-      verifiedStaff = d; syncOrders(); syncFinance(); ctx.rerender();
-    }, () => { if (generation !== fleetEpoch) return; verifiedStaff = null; syncOrders(); stopFinance(); ctx.rerender(); });
-    fleetStop = st().watchDoc('fleets', uid, d => {
-      if (generation !== fleetEpoch) return;
+    uid = id; scopeUser = st().uid;
+    if (!own()) staffStop = st().watchVerifiedDoc('fstaff', scopeUser, d => {
+      if (generation !== fleetEpoch || !scopeCurrent()) return;
+      verifiedStaff = d; syncOrders(); syncFinance(); fposSync(); ctx.rerender();
+    }, () => { if (generation !== fleetEpoch || !scopeCurrent()) return; verifiedStaff = null; syncOrders(); stopFinance(); fposSync(); ctx.rerender(); });
+    // For employees the fleet itself must also be server-verified: a retained
+    // fstaff document is not proof that the fleet still exists.
+    const fleetWatch = own() ? 'watchDoc' : 'watchVerifiedDoc';
+    fleetStop = st()[fleetWatch]('fleets', uid, d => {
+      if (generation !== fleetEpoch || !scopeCurrent()) return;
       legacyFinance = !!d && financialKeys.some(k => Object.prototype.hasOwnProperty.call(d, k));
       F = d ? Object.fromEntries(Object.entries(d).filter(([k]) => !financialKeys.includes(k))) : null;
-      syncOrders(); syncFinance(); ctx.rerender();
+      syncOrders(); syncFinance(); fposSync(); ctx.rerender();
     }, () => {
-      if (generation !== fleetEpoch) return;
-      F = null; syncOrders(); stopFinance(); ctx.rerender();
+      if (generation !== fleetEpoch || !scopeCurrent()) return;
+      F = null; syncOrders(); stopFinance(); fposSync(); ctx.rerender();
     });
     if (own()) { scopedWatch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); scopedWatch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
     let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     scopedWatch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
-    if (P('map')) { let ps = null, posEpoch = 0; fposSync = () => { const on = tab === 2 && !document.hidden;
+    { let ps = null, posEpoch = 0; fposSync = () => { const on = scopeCurrent() && !!F && F.status === 'approved' && P('map') && tab === 2 && !document.hidden;
         if (on && !ps) { const seq = ++posEpoch; ps = st().watch('pos', [['fleet', '==', uid]], inFleetScope(generation, d => { if (seq !== posEpoch) return; POS = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); })); }
         if (!on && ps) { ++posEpoch; ps(); ps = null; POS = {}; mix(); } };
       const visibility = inFleetScope(generation, fposSync);
@@ -447,17 +454,28 @@ export function initFleet(ctx) {
       if (box.dataset.k !== key) { box.innerHTML = (ctx.native ? '' : pitch()) + `<section class="fpanel fauth" id="freg">${S === 'auth' ? `<p class="note fstp">${esc(f('authS'))}</p>` : ''}<div class="reg" id="reg-fleet" data-amode="${am}">${S === 'auth' ? ctx.authHtml(am) : ctx.wrongHtml()}</div></section>`; box.dataset.k = key; }
       return;
     }
+    if (uid && (!scopeCurrent() || (!own() && (!staffVerified() || !F)))) {
+      fposSync();
+      key = 'fleet-access-unverified-' + ctx.lang();
+      if (box.dataset.k !== key) {
+        const msg = ({fr:'Accès à la flotte indisponible ou en cours de vérification.', ar:'الوصول إلى الأسطول غير متاح أو قيد التحقق.', en:'Fleet access unavailable or being verified.'})[ctx.lang()];
+        box.innerHTML = '<section class="fpanel"><p class="note">' + esc(msg || 'Fleet access unavailable') + '</p><button class="fghost fout" data-acc-out>' + esc(f('out')) + '</button></section>';
+        box.dataset.k = key;
+      }
+      return;
+    }
     if (!F || !ctx.reg()) { key = 'form' + ctx.lang() + (F ? F.status : ''); if (box.dataset.k !== key) { box.innerHTML = F ? pend(f('pendT'), f('pendS')) : regForm(); box.dataset.k = key; } return; }
     if (F.status !== 'approved') { key = 'st' + F.status + ctx.lang(); if (box.dataset.k !== key) { box.innerHTML = F.status === 'pending' ? pend(f('pendT'), f('pendS')) : pend(f('rejT'), f('rejS'), true); box.dataset.k = key; } return; }
     // tableau de bord (redessiné sauf la carte et les champs en cours de saisie)
-    if (box.dataset.k !== 'dash' + ctx.lang() + (own() ? '' : (ctx.fstaff().perms || []).join())) {
+    const dashKey = 'dash' + ctx.lang() + (own() ? '' : verifiedStaff.perms.join(','));
+    if (box.dataset.k !== dashKey) {
       const TI = ['grid', 'users', 'map', 'car', 'doc', 'key', 'doc', 'users'];
       box.innerHTML = `<div class="fcon"><aside class="fside"><div class="fsn"><img src="icons/fleet.svg" alt="" width="30" height="30"><b>Speed <i>Fleet</i></b><span>${esc(F.name || '')}</span></div>
         <nav class="ftabs">${f('tabs').map((x, i) => tabOk(i) ? `<button data-ft="${i}" class="${i === tab ? 'on' : ''}">${fi(TI[i], 18)}<span>${esc(x)}</span></button>` : '').join('')}</nav>
         <button class="fghost fout" data-acc-out>${fi('out', 18)} <span>${esc(f('out'))}</span></button></aside>
-        <main class="fmain"><header class="fdash"><div><span class="fpt">${esc(F.name || '')}${own() ? '' : ' · ' + esc((ctx.fstaff() || {}).name || '')}</span><h1 id="fttl"></h1></div><button class="fghost fout" data-acc-out title="${esc(f('out'))}">${fi('out', 18)}</button></header>
+        <main class="fmain"><header class="fdash"><div><span class="fpt">${esc(F.name || '')}${own() ? '' : ' · ' + esc(verifiedStaff.name || '')}</span><h1 id="fttl"></h1></div><button class="fghost fout" data-acc-out title="${esc(f('out'))}">${fi('out', 18)}</button></header>
         <div id="fsvcf"></div><div id="fpane" class="fpane"></div><div id="fmapw" class="fpanel" hidden><div id="fmap"></div><p class="note" id="fmapn"></p></div></main></div>`;
-      box.dataset.k = 'dash' + ctx.lang() + (own() ? '' : (ctx.fstaff().perms || []).join());
+      box.dataset.k = dashKey;
     }
     if (!tabOk(tab)) tab = 0; try { fposSync(); } catch (e) {}
     { const h = $('#fttl'); if (h) h.textContent = f('tabs')[tab] || ''; }

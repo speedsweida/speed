@@ -51,6 +51,42 @@ with sync_playwright() as p:
       return {before,allStopped,staleIgnored:renders===n && app.fleet()?.name==='B'};
     }""")
     assert all(scope.values()), scope
+    # Simulated server-verified membership (no real Firebase data). A cached
+    # fstaff navigation hint alone must never expose the Fleet dashboard.
+    access=E.evaluate("""async () => {
+      const {initFleet}=await import('/js/fleet.js?v=__V__');
+      const box=document.querySelector('#fleetbody'), calls=[];
+      const watch=(kind,key,cb,err,verified=false)=>{
+        const x={kind,key,cb,err,verified,stopped:false};calls.push(x);
+        return ()=>{x.stopped=true;};
+      };
+      const st={uid:'employee',watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
+        watchDoc:(c,id,cb,err)=>watch(c,id,cb,err),
+        watchVerifiedDoc:(c,id,cb,err)=>watch(c,id,cb,err,true)};
+      const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,reg:()=>true,
+        fstaff:()=>({fleet:'fleet1',perms:['map','accounts']}),native:true,
+        $:s=>document.querySelector(s),esc:String,rerender:()=>{}});
+      const denied=()=>box.dataset.k.startsWith('fleet-access-unverified-') &&
+        !!box.querySelector('[data-acc-out]') && !box.querySelector('[data-ft]');
+      app.start('fleet1'); app.render();
+      const f=calls.find(x=>x.kind==='fleets'), s=calls.find(x=>x.kind==='fstaff');
+      const checks=[denied(),f.verified&&s.verified];
+      f.cb({status:'pending',name:'Fleet1'});app.render();checks.push(denied());
+      s.cb({id:'other',fleet:'fleet1',perms:['accounts']});app.render();checks.push(denied());
+      s.cb({id:'employee',fleet:'other',perms:['accounts']});app.render();checks.push(denied());
+      s.cb({id:'employee',fleet:'fleet1',perms:['map']});app.render();
+      checks.push(!!box.querySelector('.fpend')&&!denied());
+      s.err();app.render();checks.push(denied());
+      s.cb({id:'employee',fleet:'fleet1',perms:['map']});app.render();
+      checks.push(!!box.querySelector('.fpend'));
+      f.err();app.render();checks.push(denied());
+      f.cb({status:'pending',name:'Fleet1'});app.render();checks.push(!!box.querySelector('.fpend'));
+      st.uid='different';app.render();checks.push(denied());
+      app.start('fleet2');s.cb({id:'employee',fleet:'fleet1',perms:['accounts']});app.render();
+      checks.push(denied()&&f.stopped&&s.stopped);
+      return checks;
+    }""")
+    assert len(access)==12 and all(access), access
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
       const {verifiedQueryRows}=await import('/js/store.js?v=__V__');
