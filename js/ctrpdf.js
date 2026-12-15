@@ -55,7 +55,7 @@ export function contractPdf(c, s, o = {}) {
     for (const v of V) { for (const k of v.m) P.push(`1 0 0 1 ${n2(x + k.x * z / 1000)} ${n2(Y + k.y * z / 1000)} Tm <${hex({ ...k, w: 0 })}> Tj`); x += v.w * z / 1000; } P.push('ET'); };
   const room = h => { if (y + h > PH - BOT) page(); };
   const para = (t, z, lh, x = {}) => { const L = wrap(t, z, W); L.forEach((l, i) => { room(i === 0 && x.keep ? lh * x.keep : lh); text(l, x.al === 'c' ? PW / 2 : PW - M, y, z, x); y += lh; }); y += x.after ?? 3; };
-  page(); if (o.mark) para(o.mark, 10, 15, { al: 'c', bold: true, col: '0.7 0.14 0.09', after: 4 });
+  page(); if (o.mark) para(o.mark, 10, 15, { al: 'c', bold: true, col: '0.7 0.14 0.09', after: 12 });
   para(c.title, 17, 26, { al: 'c', bold: true, after: 6 });
   for (const l of c.body.split('\n')) { if (!l.trim()) continue; if (/^المادة\s/.test(l)) { y += 6; para(l.trim(), 12, 18, { bold: true, keep: 3, after: 1 }); } else para(l.trim(), 10.8, 17); }
   // signatures et preuve : jamais coupées entre deux pages
