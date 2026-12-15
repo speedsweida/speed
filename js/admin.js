@@ -960,7 +960,7 @@ export function initAdmin(ctx) {
     if (can('marketing') || canR('finance')) st.watch('coupons', [], d => { S.cpns = d || []; ctx.rerender(); });
     if (can('orders')) st.watch('sos', [], d => { S.sos = d || []; ctx.rerender(); });
     // Smart Dispatch : décisions de la simulation et compteurs du jour
-    if (canR('orders') || canR('settings')) { st.watch('dsim', [], d => { S.dsim = d || []; if (S.sec === 'dispatch' || S.sec === 'profit') ctx.rerender(); }, 200); st.watch('dstat', [], d => { S.dstat = d || []; }, 60); }
+    if (canR('orders') || canR('settings')) { st.watch('dsim', [['at', '>=', Date.now() - 2 * 864e5]], d => { S.dsim = d || []; if (S.sec === 'dispatch' || S.sec === 'profit') ctx.rerender(); }, 200); st.watch('dstat', [['day', '>=', new Date(Date.now() - 32 * 864e5).toISOString().slice(0, 10)]], d => { S.dstat = d || []; if (S.sec === 'dispatch') ctx.rerender(); }, 60); }
     // Speed Support : employés disponibles et commandes accompagnées
     if (can('support') || can('orders') || can('clients')) { st.watch('agents', [], d => { S.agents = d || []; if (S.sec === 'support') ctx.rerender(); }); st.watch('assist', [], d => { S.assist = d || []; if (S.sec === 'support') ctx.rerender(); }, 200); }
     if (canR('finance') && ctx.inv) { ctx.inv().startAdmin(); st.watch('refresp', [], d => { S.resp = d || []; ctx.rerender(); }); }
