@@ -1578,3 +1578,12 @@ html.cxopen,html.cxopen body{overflow:hidden}
 @keyframes txroad{to{background-position:-34px 78px}}
 @keyframes txp{50%{opacity:.35}}
 .vok{color:#16a34a;font-weight:800;font-size:12px}.vcbox .row{flex-wrap:wrap}.vcbox .chk{display:flex;gap:8px;align-items:center;margin:6px 0}
+
+/* Speed Driver : offres groupées de Smart Dispatch V2 (mêmes couleurs que l'offre actuelle ; retraits en bleu, livraisons en vert) */
+.of2.add .ofamt{color:#3ddcff}.of2 .ofeta b{white-space:nowrap}
+.of2r{display:flex;flex-direction:column;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.of2r>div{display:flex;align-items:center;gap:10px}.of2r i{flex:none;width:12px;height:12px;border-radius:50%;background:#1e88ff}
+.of2r b{flex:1;min-width:0;font-size:17px;overflow-wrap:anywhere}.of2r b small{color:var(--mut);font-weight:600;font-size:13px}.of2r span{font-size:13px;font-weight:700;color:#ffcf5a;white-space:nowrap}.of2r span.ok{color:#3ddc84}
+.of2s{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 0 8px}.of2s small{color:var(--mut);margin-inline-end:6px;font-size:13px}
+.of2s i{font-style:normal;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:14px;background:#1e88ff}.of2s i.c{background:#22c55e}.of2s em{width:10px;height:2px;background:var(--line)}
+.of2k{margin:0}
