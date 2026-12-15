@@ -62,6 +62,9 @@ async function firebaseStore() {
   if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); } catch (e) {} }
   return {
     mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
+    // Live Firebase identity, unlike the boot-time uid. No extra Firestore reads.
+    currentUid() { return auth.currentUser?.uid || null; },
+    watchAuthUid(cb) { return A.onAuthStateChanged(auth, u => cb(u?.uid || null)); },
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
     async token() { return auth.currentUser ? auth.currentUser.getIdToken() : ''; },
     curEmail() { return (auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.email) || ''; },
