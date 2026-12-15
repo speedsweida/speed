@@ -61,7 +61,8 @@ with sync_playwright() as p:
         const x={kind,key,cb,err,verified,stopped:false};calls.push(x);
         return ()=>{x.stopped=true;};
       };
-      const st={uid:'employee',watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
+      let live='employee', authCb, authStopped=false;
+      const st={uid:'employee',currentUid:()=>live,watchAuthUid:cb=>{authCb=cb;return ()=>{authStopped=true}},watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
         watchDoc:(c,id,cb,err)=>watch(c,id,cb,err),
         watchVerifiedDoc:(c,id,cb,err)=>watch(c,id,cb,err,true),
         watchVerifiedQuery:(c,f,cb,lim,err)=>watch(c,f[0]?.[2],cb,err,true)};
@@ -83,12 +84,14 @@ with sync_playwright() as p:
       checks.push(!!box.querySelector('.fpend'));
       f.err();app.render();checks.push(denied());
       f.cb({status:'pending',name:'Fleet1'});app.render();checks.push(!!box.querySelector('.fpend'));
-      st.uid='different';app.render();checks.push(denied());
-      app.start('fleet2');s.cb({id:'employee',fleet:'fleet1',perms:['accounts']});app.render();
+      live='different';app.render();checks.push(denied()); // live UID differs, boot UID unchanged
+      authCb(live);app.render();checks.push(denied()&&authStopped&&f.stopped&&s.stopped);
+      const n=calls.length;app.start('fleet1');checks.push(calls.length===n); // no stale resubscription
+      st.uid=live;app.start('fleet2');s.cb({id:'employee',fleet:'fleet1',perms:['accounts']});app.render();
       checks.push(denied()&&f.stopped&&s.stopped);
       return checks;
     }""")
-    assert len(access)==12 and all(access), access
+    assert len(access)==14 and all(access), access
     # Isolated synthetic map lifecycle; no GPS data, tiles, or Firebase network.
     M=ctx.new_page(); route(M); M.goto('http://localhost:8766/legal.html')
     maps=M.evaluate("""async () => {
