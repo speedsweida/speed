@@ -551,6 +551,24 @@ service cloud.firestore {
         && get(/databases/$(db)/documents/fleetPrivacy/state).data.get('complete', false) == true;
     }
     match /fleetPrivacy/{id} { allow read, write: if false; }
+    // Candidat seulement : le marqueur distinct reste absent jusqu'à la
+    // validation du backfill ET de tous les writers atomiques de confiance.
+    // Les clients ne peuvent ni activer la collection ni écrire une projection.
+    function fleetOrderOpsReady() {
+      return fleetPrivacyReady()
+        && exists(/databases/$(db)/documents/fleetPrivacy/orderops)
+        && get(/databases/$(db)/documents/fleetPrivacy/orderops).data.get('complete', false) == true
+        && get(/databases/$(db)/documents/fleetPrivacy/orderops).data.get('schema', 0) == 1;
+    }
+    match /fleetorderops/{id} {
+      // Une requête doit être contrainte à une flotte autorisée. Une projection
+      // n'est pas une source de vérité pour la facturation. L'allowlist de contenu
+      // et la cohérence avec orders sont des invariants du writer privilégié,
+      // PAS une garantie de cette règle de lecture (les règles ne filtrent pas).
+      allow read: if authed() && fleetOrderOpsReady()
+        && ((resource.data.fleet == me() && fleetPresent(me())) || fsm(resource.data.fleet));
+      allow write: if false;
+    }
     match /fleets/{uid} {
       // Un document ancien contenant des finances n'est jamais livré à un employé non comptable.
       allow get: if authed() && (uid == me() || fleetFinanceAdmin() || fstf(uid, 'accounts')

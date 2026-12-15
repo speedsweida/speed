@@ -1347,6 +1347,68 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet retirement: accidental privileged restore cannot revive old order access', staff.doc('orders/retired-order').get(), false);
   await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/'+uid).delete());
 }
+// --- projection opérationnelle Fleet : accès conditionnel sur émulateur seulement ---
+{
+  const fid='ops-fixture', other='ops-other', oid='ops-order', oid2='ops-other-order';
+  const owner=as(fid), acc=as('ops-acc'), dr=as('ops-dr'), map=as('ops-map'),
+    veh=as('ops-veh'), out=as('ops-out'), boss=as('boss');
+  const op={id:oid,fleet:fid,pid:'ops-driver',status:1,service:'taxi',from:'soueida-centre',createdAt:10};
+  const get=(db,id=oid)=>db.doc('fleetorderops/'+id).get();
+  const query=(db,fleet=fid)=>db.collection('fleetorderops').where('fleet','==',fleet).get();
+  const setMarker=(path,value)=>env.withSecurityRulesDisabled(c=>c.firestore().doc('fleetPrivacy/'+path).set(value));
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    await db.doc('fleetPrivacy/state').delete();
+    await db.doc('fleetPrivacy/orderops').delete();
+    await db.doc('fleets/'+fid).set({status:'approved'});
+    await db.doc('fleets/'+other).set({status:'approved'});
+    for(const [u,f,p] of [['ops-acc',fid,'accounts'],['ops-dr',fid,'drivers'],['ops-map',fid,'map'],['ops-veh',fid,'vehicles'],['ops-out',other,'accounts']])
+      await db.doc('fstaff/'+u).set({fleet:f,perms:[p]});
+    await db.doc('orders/'+oid).set({fleet:fid,pid:'ops-driver',status:1,service:'taxi',from:'soueida-centre',createdAt:10,total:99,fee:8});
+    await db.doc('fleetorderops/'+oid).set(op);
+    await db.doc('fleetorderops/'+oid2).set({...op,id:oid2,fleet:other});
+  });
+  await t('fleet order ops: absent gates deny direct read',get(dr),false);
+  await t('fleet order ops: absent gates deny filtered query',query(dr),false);
+  await setMarker('state',{complete:true});
+  await t('fleet order ops: accounting migration alone never enables projections',get(dr),false);
+  await t('fleet order ops: even owner cannot set projection gate',owner.doc('fleetPrivacy/orderops').set({complete:true,schema:1}),false);
+  await t('fleet order ops: even Speed owner cannot set projection gate',boss.doc('fleetPrivacy/orderops').set({complete:true,schema:1}),false);
+  await setMarker('orderops',{complete:true,schema:2});
+  await t('fleet order ops: unknown schema stays closed',get(dr),false);
+  await setMarker('orderops',{complete:true,schema:1});
+  for(const [label,db] of [['owner',owner],['accounts',acc],['drivers',dr],['map',map],['vehicles',veh]]){
+    await t('fleet order ops: '+label+' direct read',get(db),true);
+    await t('fleet order ops: '+label+' filtered query',query(db),true);
+  }
+  await t('fleet order ops: other fleet denied direct read',get(out),false);
+  await t('fleet order ops: other fleet denied query',query(out),false);
+  await t('fleet order ops: member cannot read second fleet',get(dr,oid2),false);
+  await t('fleet order ops: unfiltered collection denied',dr.collection('fleetorderops').get(),false);
+  await t('fleet order ops: owner cannot create projection',owner.doc('fleetorderops/new-fixture').set(op),false);
+  await t('fleet order ops: accounts cannot add finances',acc.doc('fleetorderops/'+oid).update({total:99}),false);
+  await t('fleet order ops: drivers cannot change assignment',dr.doc('fleetorderops/'+oid).update({fleet:other}),false);
+  await t('fleet order ops: Speed owner client cannot write projection',boss.doc('fleetorderops/'+oid).update({status:2}),false);
+  await t('fleet order ops: owner cannot delete projection',owner.doc('fleetorderops/'+oid).delete(),false);
+  const projected=(await get(dr)).data();
+  t2('fleet order ops: projection returns only staged operational fields',isDeepStrictEqual(projected,op)&&!('total' in projected)&&!('fee' in projected));
+  await t('fleet order ops: accounts downgrade to drivers',owner.doc('fstaff/ops-acc').update({perms:['drivers']}),true);
+  await t('fleet order ops: legitimate operational read survives downgrade',query(acc),true);
+  await t('fleet order ops: owner revokes membership',owner.doc('fstaff/ops-acc').delete(),true);
+  await t('fleet order ops: revoked employee denied direct read',get(acc),false);
+  await t('fleet order ops: revoked employee denied query',query(acc),false);
+  await setMarker('orderops',{complete:false,schema:1});
+  await t('fleet order ops: closing gate denies existing members',get(dr),false);
+  await t('fleet order ops: closing gate denies filtered query',query(dr),false);
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    t2('fleet order ops: financial source never changed',(await db.doc('orders/'+oid).get()).data().total===99&&(await db.doc('orders/'+oid).get()).data().fee===8);
+    await db.doc('fleetPrivacy/orderops').delete();
+    await db.doc('fleetPrivacy/state').delete();
+    for(const p of ['fleetorderops/'+oid,'fleetorderops/'+oid2,'orders/'+oid,'fleets/'+fid,'fleets/'+other,'fstaff/ops-dr','fstaff/ops-map','fstaff/ops-veh','fstaff/ops-out'])
+      await db.doc(p).delete();
+  });
+}
 // --- confidentialité du document financier Fleet : données entièrement fictives ---
 {
   await env.withSecurityRulesDisabled(async c => {
