@@ -250,9 +250,29 @@ with sync_playwright() as p:
       fifth.cb([{...op,fleet:'fleet2',status:3,from:'soueida-centre'}]); checks.push(!feed.ready('ops'));
       const completed={id:'order1',fleet:'fleet2',pid:'driver1',status:3,service:'taxi',doneAt:2};
       fifth.cb([completed]); checks.push(feed.ready('ops') && feed.rows('ops')[0].status===3);
+      feed.reset();
+      // Firebase Auth may change independently of the boot-time store.uid.
+      let live='employee';
+      const liveStore={...store,uid:'employee',currentUid:()=>live};
+      feed.sync(liveStore,'fleet1','finance'); const beforeLogout=calls.at(-1);
+      beforeLogout.cb([raw]); checks.push(feed.ready('finance') && feed.rows('finance')[0].total===123);
+      live=null;
+      checks.push(!feed.ready('finance') && beforeLogout.stopped && feed.rows('finance').length===0);
+      live='employee'; beforeLogout.cb([raw]);
+      checks.push(!feed.ready('finance') && feed.rows('finance').length===0);
+      live='other'; const count=calls.length;
+      feed.sync(liveStore,'fleet1','finance'); checks.push(calls.length===count && !feed.ready('finance'));
+      live='employee'; feed.sync(liveStore,'fleet1','finance'); const afterLogin=calls.at(-1);
+      checks.push(afterLogin!==beforeLogout && !feed.ready('finance'));
+      afterLogin.cb([raw]); checks.push(feed.ready('finance'));
+      live='other'; afterLogin.cb([raw]);
+      checks.push(afterLogin.stopped && !feed.ready('finance'));
+      live='employee'; afterLogin.cb([raw]); checks.push(!feed.ready('finance'));
+      feed.sync(liveStore,'fleet1','finance'); const fresh=calls.at(-1);
+      fresh.cb([raw]); checks.push(fresh!==afterLogin && feed.ready('finance'));
       feed.reset(); return checks;
     }""")
-    assert len(feeds)==15 and all(feeds), feeds
+    assert len(feeds)==24 and all(feeds), feeds
     E.close()
     F=page('flX','http://localhost:8766/?app=fleet')
     F.click('[data-ft="7"]'); F.wait_for_timeout(300); F.fill('#fsin','Sami'); F.check('[data-fip="map"]'); F.click('[data-fac="inv"]'); F.wait_for_timeout(600)
