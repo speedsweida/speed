@@ -207,7 +207,17 @@ function planSelfTest() {
 function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
   checkRoot(root);
   const allowed=new Set(checkScope(scope));
+  // Compare exact instants, preserving sub-millisecond precision. The
+  // requested point-in-time must be echoed by every response row; a
+  // different instant cannot certify a multi-page, multi-collection backup.
+  const instant=t=>{
+    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
+      throw Error('invalid query read time');
+    const [whole,fraction='']=t.slice(0,-1).split('.');
+    return whole+'.'+fraction.padEnd(9,'0');
+  };
   if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(readTime)||typeof runQuery!=='function'||!Number.isInteger(pageSize)||pageSize<1||pageSize>500) throw new Error('invalid pinned reader configuration');
+  const expectedInstant=instant(readTime);
   return async ({root:requestedRoot,collection,pageToken,readTime:pin})=>{
     if(requestedRoot!==root||!allowed.has(collection)||pin!==readTime||typeof pageToken!=='string')throw new Error('unexpected snapshot scope or pin');
     const prefix=root+'/'+collection+'/';
@@ -223,7 +233,7 @@ function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
     const responseKeys=new Set(['document','readTime','skippedResults','done']);
     for(const row of rows){
       if(Object.keys(row).some(k=>!responseKeys.has(k))||
-         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(row.readTime)||
+         instant(row.readTime)!==expectedInstant||
          (Object.hasOwn(row,'skippedResults')&&row.skippedResults!==0)||
          (Object.hasOwn(row,'done')&&typeof row.done!=='boolean'))
         throw new Error('unexpected pinned query response');
@@ -277,6 +287,11 @@ async function pinnedReaderSelfTest(){
   rows=[{readTime,transaction:'unexpected'}];await rejects(()=>read(args));
   rows=[{readTime:'invalid'}];await rejects(()=>read(args));
   rows=[{readTime,skippedResults:0,done:true}];assert((await read(args)).documents.length===0);
+  rows=[{...row('a'),readTime:'2026-12-13T12:00:00.123455Z'}];await rejects(()=>read(args));
+  rows=[{...row('a'),readTime:'2026-12-13T12:00:00.123457Z'}];await rejects(()=>read(args));
+  rows=[row('a'),{...row('b'),readTime:'2026-12-13T12:00:00.123457Z'}];await rejects(()=>read(args));
+  rows=[{readTime:'2026-12-13T12:00:01.123456Z'}];await rejects(()=>read({...args,pageToken:name('b')}));
+  rows=[{...row('a'),readTime:'2026-12-13T12:00:00.123456000Z'}];assert((await read(args)).documents.length===1);
   return checks;
 }
 
@@ -871,7 +886,7 @@ async function selfTest() {
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
-  if (await pinnedReaderSelfTest() !== 22) throw new Error('pinned reader checks failed');
+  if (await pinnedReaderSelfTest() !== 27) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
