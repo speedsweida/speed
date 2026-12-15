@@ -2992,7 +2992,7 @@ window.speedForceUpdate = forceUpdate;
 let updAt = 0;
 const updBusy = () => { const a = document.activeElement; return !!document.getElementById('lchat') || !!document.querySelector('.chatm:not([hidden])') || !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); };
 function checkUpd(force) {
-  if (!APPV_NOW || APPV_NOW === '__' + 'V__' || /localhost|127\.0\.0\.1/.test(location.hostname)) return;
+  if (!APPV_NOW || /^_{2}V_{2}$/.test(APPV_NOW) || /localhost|127\.0\.0\.1/.test(location.hostname)) return;
   const now = Date.now(); if (!force && now - updAt < 10 * 60e3) return; updAt = now;
   fetch('v.json?d=' + now, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
     if (!j || !j.v) return; const jv = j.a || j.v; if (jv === APPV_NOW) return; if (sessionStorage.getItem('osgo-upd') === jv) return; // « a » : version de app.js (empreinte de son contenu)
@@ -3001,6 +3001,8 @@ function checkUpd(force) {
   }).catch(() => {});
 }
 setTimeout(() => checkUpd(true), 3000);
+// le service worker a reçu un fichier plus récent que celui demandé (publication pendant que l'appli est ouverte) : contrôle de version tout de suite
+try { navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'osgo-newer') checkUpd(true); }); } catch (e) {}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpd(); });
 setInterval(() => { if (!document.hidden) checkUpd(true); }, 30 * 60e3);
 

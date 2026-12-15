@@ -9,12 +9,21 @@ self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.add
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => /^osgo-/.test(x) && x !== V && x !== A).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 // une seule version par fichier dans la réserve : la nouvelle remplace l'ancienne
 const putAsset = (req, res) => caches.open(A).then(c => c.keys().then(ks => { const u = new URL(req.url); return Promise.all(ks.filter(k => { const x = new URL(k.url); return x.pathname === u.pathname && x.search !== u.search; }).map(k => c.delete(k))); }).then(() => c.put(req, res)));
+// Contrôle d'intégrité : l'empreinte ?v=… (10 caractères) = début du SHA-1 du contenu du fichier publié.
+// Si le serveur renvoie un AUTRE contenu (nouvelle publication pendant que l'appli est ouverte), il n'est pas gardé sous l'ancienne
+// empreinte (sinon l'ancienne appli le relirait pour toujours) et l'appli est prévenue pour se mettre à jour.
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const keepIfSame = (e, v, r) => { if (!/^[0-9a-f]{10}$/.test(v || '') || !(self.crypto && crypto.subtle)) { putAsset(e.request, r); return; }
+  e.waitUntil(r.clone().arrayBuffer().then(b => crypto.subtle.digest('SHA-1', b)).then(d => {
+    if (hex(d).slice(0, 10) === v) return putAsset(e.request, r);
+    return self.clients.matchAll({ type: 'window' }).then(L => L.forEach(c => c.postMessage('osgo-newer')));
+  }).catch(() => {})); };
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return; // cartes, Firebase, itinéraires : toujours en ligne
   // fichiers versionnés (?v=empreinte) : depuis le téléphone tout de suite (réseau lent en Syrie), jamais modifiés
   if (u.searchParams.has('v')) {
-    e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) putAsset(e.request, r.clone()); return r; })));
+    e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) keepIfSame(e, u.searchParams.get('v'), r.clone()); return r; })));
     return;
   }
   // bibliothèques, polices, sons, icônes, images : depuis le téléphone tout de suite ; la réserve est renouvelée

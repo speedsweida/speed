@@ -29,7 +29,7 @@ st2, _, vb2, _, _ = get(GH + '/v.json?d=%d' % time.time()); V2 = json.loads(vb2)
 print(f'Version : speedsweida.com {V2} · speedsweida.pages.dev {V}'); mark(V and V == V2, 'les deux hébergements servent la même version')
 paths = ['/', '/index.html', '/driver/', '/store/', '/fleet/', '/pro/', '/support.html', '/legal.html', '/diag.html', '/share.html', '/rules.html', '/firestore.rules',
          '/sw.js', '/v.json', '/manifest.webmanifest', '/manifest-driver.webmanifest', '/manifest-store.webmanifest', '/manifest-fleet.webmanifest', '/manifest-pro.webmanifest',
-         f'/js/app.js?v={V}', f'/js/store.js?v={V}', f'/js/admin.js?v={V}', f'/js/connect.js?v={V}', '/css/app.css', '/icons/icon-192.png', '/apk/version.json', '/js/vendor/firebase/firebase-app.js', '/404.html']
+         f'/js/app.js?v={V}', f'/js/store.js?v={V}', f'/js/admin.js?v={V}', f'/js/connect.js?v={V}', '/css/app.css?d=%d' % time.time(), '/icons/icon-192.png', '/apk/version.json', '/js/vendor/firebase/firebase-app.js', '/404.html']
 # fichiers JS/CSS réellement référencés par la page (au cas où la liste ci-dessus serait incomplète)
 _, _, page, _, _ = get(CF + '/')
 for m in re.findall(r'(?:src|href)="([^"]+\.(?:js|css)(?:\?v=[^"]*)?)"', page.decode('utf-8', 'ignore')):
@@ -51,6 +51,16 @@ for p in paths:
             diff.extend('   ' + l[:220] for l in d[:8])
     ta, tb = (a[1].get('Content-Type') or '').split(';')[0], (b[1].get('Content-Type') or '').split(';')[0]
     if ta != tb and not (p.endswith('.rules') or p.endswith('.webmanifest')): diff.append(f'{p} : type speedsweida.com {ta} · pages.dev {tb}')
+# Intégrité : chaque fichier versionné (?v=empreinte de 10 caractères) doit avoir exactement ce contenu sur les deux hébergements
+# (l'empreinte = début du SHA-1 du fichier publié). Une copie ancienne gardée sous la même empreinte serait détectée ici.
+_integ, _nv = [], 0
+for p in paths:
+    m = re.search(r'\?v=([0-9a-f]{10})$', p)
+    if not m: continue
+    for host in (GH, CF):
+        r = get(host + p); _nv += 1
+        if r[0] != 200 or hashlib.sha1(r[2]).hexdigest()[:10] != m.group(1): _integ.append(f'{host.split("//")[1]}{p} : contenu ≠ empreinte (HTTP {r[0]})')
+mark(not _integ, f'empreintes vérifiées : {_nv} fichiers servis = leur contenu' if not _integ else 'empreintes fausses :\n      ' + '\n      '.join(_integ))
 mark(not diff, 'contenu identique sur les deux hébergements' if not diff else 'différences :\n      ' + '\n      '.join(diff))
 for p in ['/js/app.js?v=' + V, '/', '/sw.js']:
     h = get(CF + p)[1]; print(f'  Cloudflare {p} → Cache-Control: {h.get("Cache-Control", "—")}')
