@@ -77,6 +77,9 @@ async function reconcileFleetOrderInTransaction(tx, {sourceRef, projectionRef, i
       projectionRef?.path !== 'fleetorderops/'+id || sourceRef.firestore !== projectionRef.firestore ||
       !tx || typeof tx.get !== 'function' || typeof tx.set !== 'function')
     throw new Error('invalid reconciliation transaction scope');
+  // Pin the caller's trusted locality catalog before asynchronous reads.
+  // Late changes must not turn a free-text source field into an allowed label.
+  knownPlaces = new Set(knownPlaces);
   const source = await tx.get(sourceRef);
   const projection = await tx.get(projectionRef);
   const data = source.exists ? source.data() : null;
@@ -124,6 +127,8 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
     (Object.hasOwn(patch,'doneAt')&&patch.doneAt!==null&&(!Number.isSafeInteger(patch.doneAt)||patch.doneAt<0))||
     ['from','to'].some(k=>Object.hasOwn(patch,k)&&patch[k]!==null&&typeof patch[k]!=='string'))
     throw new Error('invalid lifecycle patch value');
+  // Use one stable catalog for both old and new projections in this invocation.
+  knownPlaces = new Set(knownPlaces);
   const source=await tx.get(sourceRef), projection=await tx.get(projectionRef);
   if(!source.exists)throw new Error('source order missing');
   const original=source.data(), next={...original,...patch};

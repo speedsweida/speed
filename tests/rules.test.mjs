@@ -46,6 +46,19 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
         await rejects(()=>reconcile(source.fleet,true)) && !(await dst.get()).exists && isDeepStrictEqual((await src.get()).data(),source));
       t2('fleet projection transaction: unverified attribution cannot create projection',
         await rejects(()=>reconcile('fixture-other')) && !(await dst.get()).exists);
+      // A caller-side catalog mutation during a read must not allow free text
+      // into a projection. The original source is not repaired or overwritten.
+      const unknown='fixture-untrusted-locality', latePlaces=new Set(places);
+      const untrusted={...source,from:unknown};
+      await src.set(untrusted);
+      const lateReconcile=()=>db.runTransaction(tx=>reconcileFleetOrderInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src)latePlaces.add(unknown);return snap;},
+        set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleet:source.fleet,knownPlaces:latePlaces}));
+      t2('fleet projection transaction: late catalog addition cannot admit a free-text origin',
+        await rejects(lateReconcile)&&latePlaces.has(unknown)&&!(await dst.get()).exists&&
+        isDeepStrictEqual((await src.get()).data(),untrusted));
+      await src.set(source);
       const outcomes=await Promise.all([reconcile(source.fleet),reconcile(source.fleet)]);
       const active=(await dst.get()).data();
       t2('fleet projection transaction: concurrent retries create one exact projection',
@@ -180,6 +193,14 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
       t2('fleet atomic lifecycle: accessor patch rejected without writes',
         await rejects(()=>apply({get status(){return 2;}},fleet,fleet))&&
         isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      const unknown='fixture-untrusted-locality', latePlaces=new Set(places);
+      const lateApply=()=>db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src)latePlaces.add(unknown);return snap;},
+        update:(...args)=>tx.update(...args),set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:latePlaces,patch:{to:unknown}}));
+      t2('fleet atomic lifecycle: late catalog addition cannot admit a free-text destination',
+        await rejects(lateApply)&&latePlaces.has(unknown)&&isDeepStrictEqual(await source(),active)&&
+        isDeepStrictEqual(await projection(),activeProjection));
       const mutablePatch={status:2};
       const mutableAction=await db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
         get:async ref=>{const snap=await tx.get(ref);if(ref===src){mutablePatch.status=3;mutablePatch.total=999;}return snap;},
