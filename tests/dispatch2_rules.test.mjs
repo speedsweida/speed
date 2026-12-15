@@ -11,7 +11,10 @@ const reset = () => W(async d => { for (const u of ['d1', 'd2']) { await d.doc('
 const take = (u, ids) => { const d = A(u), b = d.batch(); ids.forEach(i => b.set(d.doc('orders/' + i), { status: 1, pid: u, pname: u, pveh: 0, pav: '', ts: { s1: now }, ...(i !== 'g1' ? { stack: true, stackPct: 25 } : {}) }, { merge: true })); return b.commit(); }, G = ['g1', 'g2', 'g3', 'g4', 'g5'];
 await reset(); await t('un autre chauffeur ne peut pas prendre le groupe', assertFails(take('d2', G)));
 await t('le chauffeur choisi accepte 5 commandes en une seule écriture', assertSucceeds(take('d1', G)));
-await t('deuxième acceptation refusée', assertFails(take('d1', G)));
+// après l'acceptation : un autre chauffeur ne peut plus rien prendre ; la même écriture répétée par le même chauffeur ne change rien (écriture identique)
+await t('deuxième acceptation par un autre chauffeur refusée', assertFails(take('d2', G)));
+await W(async d => { for (const i of G) { const x = (await d.doc('orders/' + i).get()).data(); if (x.pid !== 'd1' || x.status !== 1) { fail++; console.log('✗ groupe modifié après acceptation', i, x.pid, x.status); } } });
+await t('le chauffeur ne peut pas changer sa paie en « réacceptant »', assertFails(A('d1').doc('orders/g2').update({ stackPct: 100 })));
 await reset(); await W(d => d.doc('orders/g3').update({ status: -1 })); await t('une commande annulée : tout le groupe est refusé', assertFails(take('d1', G)));
 await W(async d => { if ((await d.doc('orders/g1').get()).data().status !== 0) { fail++; console.log('✗ groupe à moitié pris'); } });
 await reset(); await t('refus d’une commande en plus', assertSucceeds(A('d1').doc('orders/g2').update({ disp: null, tried: ['d1'] })));
