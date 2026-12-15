@@ -36,7 +36,8 @@ with sync_playwright() as p:
       const entries=[]; let renders=0;
       const watch=(kind,key,cb)=>{const entry={kind,key,cb,stopped:false};entries.push(entry);return ()=>{entry.stopped=true;};};
       const st={uid:'a',watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
-        watchDoc:(c,id,cb)=>watch(c,id,cb),watchVerifiedDoc:(c,id,cb)=>watch(c,id,cb)};
+        watchDoc:(c,id,cb)=>watch(c,id,cb),watchVerifiedDoc:(c,id,cb)=>watch(c,id,cb),
+        watchVerifiedQuery:(c,f,cb)=>watch(c,f[0]?.[2],cb)};
       const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,
         fstaff:()=>null,$:s=>document.querySelector(s),esc:String,rerender:()=>renders++});
       app.start('a');
@@ -62,7 +63,8 @@ with sync_playwright() as p:
       };
       const st={uid:'employee',watch:(c,f,cb)=>watch(c,f[0]?.[2],cb),
         watchDoc:(c,id,cb,err)=>watch(c,id,cb,err),
-        watchVerifiedDoc:(c,id,cb,err)=>watch(c,id,cb,err,true)};
+        watchVerifiedDoc:(c,id,cb,err)=>watch(c,id,cb,err,true),
+        watchVerifiedQuery:(c,f,cb,lim,err)=>watch(c,f[0]?.[2],cb,err,true)};
       const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,reg:()=>true,
         fstaff:()=>({fleet:'fleet1',perms:['map','accounts']}),native:true,
         $:s=>document.querySelector(s),esc:String,rerender:()=>{}});
