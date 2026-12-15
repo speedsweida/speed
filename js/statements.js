@@ -1,6 +1,7 @@
 // Relevés hebdomadaires automatiques (lundi 00:00 → dimanche 24:00, heure de Syrie) :
 // pour chaque chauffeur et restaurant : brut, commission Speed, net ; espèces (commission à verser à Speed) et solde Speed (déjà crédité).
 // PDF généré dans le navigateur (le texte arabe est rendu par le navigateur puis mis en page en PDF).
+import { split } from './money.js?v=__V__'; // formule unique de l'argent
 const TX = {
   fr: { title: 'Relevé hebdomadaire', list: 'Relevés hebdomadaires (automatiques, chaque semaine)', week: (a, b) => `Semaine du ${a} au ${b}`, cur: 'en cours', pdf: 'PDF', none: 'Aucune course terminée pour le moment.',
     drv: 'Chauffeur / prestataire', rst: 'Restaurant / commerce', date: 'Date', no: 'N°', svc: 'Service', gross: 'Montant', comm: 'Commission Speed', net: 'Net', mode: 'Paiement', cash: 'Espèces', wal: 'Solde Speed',
@@ -35,8 +36,7 @@ export function initStatements(ctx) {
       const food = o.service === 'food' && o.fee != null;
       // commande téléphone / WhatsApp envoyée par le restaurant : pas de commission sur son montant, seulement sur la livraison (chauffeur)
       const gross = role === 'resto' ? (o.src === 'store' ? 0 : +o.sub || 0) : food ? +o.fee || 0 : (+o.total || 0) + (+o.cdisc || 0) - Math.max(0, +o.tip || 0), tip = role === 'resto' ? 0 : Math.max(0, +o.tip || 0);
-      const f = role !== 'resto' && o.stack ? Math.min(1, (+o.stackPct || 50) / 100) : 1;
-      const rcx = role === 'resto' && ctx.restoComm ? ctx.restoComm(uid) : null, cm = r2(gross - (gross - gross * (role === 'resto' ? (rcx != null ? rcx : rc) : c) / 100) * f);
+      const rcx = role === 'resto' && ctx.restoComm ? ctx.restoComm(uid) : null, cm = role === 'resto' ? r2(gross * (rcx != null ? rcx : rc) / 100) : split(o, c).speed;
       return { at: o.doneAt, no: o.no || '', svc: o.service, gross: r2(gross + tip), comm: cm, net: r2(gross + tip - cm), wal: o.paid === 'wallet' };
     });
     const sum = f => r2(lines.reduce((a, l) => a + f(l), 0));
