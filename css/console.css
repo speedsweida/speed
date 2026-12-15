@@ -555,3 +555,6 @@
 .ffile .gal{margin-top:10px}
 tr.ffrow td{background:var(--bg)}
 .fsvcadm{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:8px 0}.fsvcadm label{display:flex;flex-direction:column;gap:4px;min-width:220px}
+
+/* Smart Dispatch V2 : raisons du non-regroupement */
+#as-dispatch [hidden]{display:none!important}#as-dispatch h4{margin:6px 0 0;font-size:14px}.dp2w{display:flex;flex-direction:column;gap:6px}.dp2w>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
