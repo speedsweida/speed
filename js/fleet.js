@@ -128,9 +128,16 @@ export function createFleetOrderFeed(onChange, placeOk) {
     const old = stop; scope = null; rows = null; stop = null;
     if (old) old();
   };
-  const current = s => scope === s && s && s.store.uid === s.actor;
+  // A boot-time UID may survive a Firebase Auth change in another tab.
+  // Invalidate the entire feed, not just the callback, when live identity differs.
+  const liveActor = store => typeof store.currentUid === 'function' ? store.currentUid() : store.uid;
+  const current = s => {
+    if (!s || scope !== s) return false;
+    if (s.store.uid !== s.actor || liveActor(s.store) !== s.actor) { reset(); return false; }
+    return true;
+  };
   function sync(store, fleet, mode) {
-    if (!store || !fleet || !['finance','ops'].includes(mode)) {
+    if (!store || !store.uid || liveActor(store) !== store.uid || !fleet || !['finance','ops'].includes(mode)) {
       if (!scope) return false;
       reset(); return true;
     }
