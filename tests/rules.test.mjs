@@ -1258,6 +1258,37 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet employee cannot join with more rights than invited', join(fs, 'fs', ['drivers', 'accounts']), false);
   await t('fleet employee joins with the code', join(fs, 'fs', ['drivers']), true);
   await t('a used fleet code cannot be reused', join(fx, 'fx', ['drivers']), false);
+  // A legacy invitation may already contain usedBy while still unused.
+  // Such a document must never authorize a standalone staff creation or replay.
+  {
+    const uid = 'fixture-fleet-legacy-invite', code = 'FLTLEG01', legacy = as(uid);
+    const dirty = { fleet:'fo', name:'Fixture', perms:['accounts'], used:false, usedBy:uid, at:1, until:Date.now()+86400000 };
+    const staff = { fleet:'fo', perms:['accounts'], name:'Fixture', code, at:1 };
+    await t('fleet invitation cannot prefill the consuming identity', fo.doc('fsinv/FLTLEG02').set(dirty), false);
+    await t('fleet invitation cannot prefill consumption date', fo.doc('fsinv/FLTLEG03').set({fleet:'fo',name:'Fixture',perms:['accounts'],used:false,usedAt:1,at:1,until:Date.now()+86400000}), false);
+    await env.withSecurityRulesDisabled(async c => {
+      const db=c.firestore();
+      await db.doc('fsinv/'+code).set(dirty);
+      await db.doc('private/'+uid).set({role:'fleet'});
+    });
+    try {
+      await t('legacy fleet invitation must be consumed atomically', legacy.doc('fstaff/'+uid).set(staff), false);
+      const b=legacy.batch();
+      b.set(legacy.doc('private/'+uid),{role:'fstaff',fstaff:{fleet:'fo'}},{merge:true});
+      b.set(legacy.doc('fstaff/'+uid),staff);
+      b.set(legacy.doc('fsinv/'+code),{used:true,usedBy:uid,usedAt:1},{merge:true});
+      await t('legacy fleet invitation remains usable in proper atomic join',b.commit(),true);
+      await t('owner revokes legacy invite employee',fo.doc('fstaff/'+uid).delete(),true);
+      await t('revoked employee cannot recreate membership from consumed legacy invitation',legacy.doc('fstaff/'+uid).set(staff),false);
+    } finally {
+      await env.withSecurityRulesDisabled(async c=>{
+        const db=c.firestore();
+        await db.doc('fstaff/'+uid).delete();
+        await db.doc('private/'+uid).delete();
+        await db.doc('fsinv/'+code).delete();
+      });
+    }
+  }
   await t('fleet employee cannot raise his own rights', fs.doc('fstaff/fs').update({ perms: ['drivers', 'accounts', 'map'] }), false);
   await t('fleet employee reads the fleet', fs.doc('fleets/fo').get(), true);
   await t('fleet employee (drivers) assigns a vehicle', fs.doc('pros/fd').update({ fleetVeh: 'v1' }), true);

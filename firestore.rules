@@ -588,6 +588,7 @@ service cloud.firestore {
       allow get: if authed();
       allow list: if authed() && resource.data.fleet == me();
       allow create: if authed() && request.resource.data.fleet == me() && request.resource.data.used == false
+                    && !request.resource.data.keys().hasAny(['usedBy', 'usedAt'])
                     && get(/databases/$(db)/documents/fleets/$(me())).data.get('status', '') == 'approved'
                     && request.resource.data.perms is list && request.resource.data.perms.size() >= 1 && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts'])
                     && request.resource.data.until is int && request.resource.data.until <= request.time.toMillis() + 8 * 86400000;
@@ -606,6 +607,8 @@ service cloud.firestore {
                     && request.resource.data.fleet == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.fleet
                     && fleetPresent(request.resource.data.fleet)
                     && request.resource.data.perms == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.perms
+                    // Require actual consumption in this atomic write, including legacy invitations.
+                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == true
                     && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me();
       allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
       allow delete: if authed() && (resource.data.fleet == me() || uid == me() || can('drivers'));
