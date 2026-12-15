@@ -35,7 +35,9 @@ jobs:
       - name: Clé des codes (créée une seule fois, jamais affichée)
         working-directory: workers/security
         run: |
-          if npx --yes wrangler@3 secret list 2>/dev/null | grep -q '"CODE_KEY"'; then echo "clé déjà présente ✔"; else
+          # liste illisible (panne réseau) = arrêt : ne JAMAIS remplacer une clé existante, elle scelle les contrats signés
+          L=$(npx --yes wrangler@3 secret list) || { echo "::error::liste des secrets illisible, clé non touchée"; exit 1; }
+          if printf '%s' "$L" | grep -q '"CODE_KEY"'; then echo "clé déjà présente ✔"; else
             K=$(openssl rand -base64 32); echo "::add-mask::$K"; printf '%s' "$K" | npx --yes wrangler@3 secret put CODE_KEY > /dev/null && echo "clé créée ✔"; fi
       - name: Canal ntfy de la facturation (copié du secret GitHub NTFY_TOPIC, jamais affiché)
         working-directory: workers/security
