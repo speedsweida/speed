@@ -713,10 +713,28 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
      receipt.writeResults.some(x=>!x||typeof x!=='object'||Array.isArray(x))||
      typeof receipt.commitTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(receipt.commitTime))
     throw Error('ambiguous atomic commit receipt; recapture required');
+  // A stale receipt or an update without its server-assigned version does not
+  // prove this commit. Verify-only writes need not have an updateTime.
+  const committed=stamp(receipt.commitTime), observed=stamp(current.readTime);
+  if(committed<observed)throw Error('stale atomic commit receipt');
+  const versions=new Map();
+  for(const [i,write] of plan.writes.entries()){
+    if(!write.update)continue;
+    const version=stamp(receipt.writeResults[i].updateTime);
+    if(version<observed||version>committed)throw Error('invalid committed document version');
+    versions.set(write.update.name,version);
+  }
   const after=await captureCurrent();
   if(!after||stamp(after.readTime)<stamp(receipt.commitTime)||stamp(after.readTime)<stamp(current.readTime))
     throw Error('stale post-commit snapshot');
   const checked=planFleetHierarchyResume(original,after);
+  // The exact committed versions must still be visible in the pinned snapshot.
+  // Even an intervening write restoring identical field values violates the
+  // writer freeze and must stop this demo migration rather than certify it.
+  const afterByName=new Map(after.documents.map(d=>[d.name,d]));
+  for(const [name,version] of versions)
+    if(stamp(afterByName.get(name)?.updateTime)!==version)
+      throw Error('post-commit document version mismatch');
   const remaining=new Set(checked.pending.map(p=>p.fleet));
   if(checked.total!==before.total||checked.completed!==before.completed+1||
      remaining.has(plan.fleet)||before.pending.slice(1).some(p=>!remaining.has(p.fleet)))
@@ -734,9 +752,11 @@ async function demoMigrationStepSelfTest(){
     d('fleets/a',{share}),d('fleets/b',{exp}),d('orders/o',{total})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
   const move=(s,id,key)=>{const b=clone(s),p=b.documents.find(x=>x.name===root+'/fleets/'+id);
-    b.documents.push(d('fleetaccounts/'+id,{[key]:p.fields[key]}));delete p.fields[key];b.readTime=later;return b;};
+    if(!b.documents.some(x=>x.name===root+'/fleetaccounts/'+id))
+      b.documents.push({...d('fleetaccounts/'+id,{[key]:p.fields[key]}),updateTime:later});
+    delete p.fields[key];p.updateTime=later;b.readTime=later;return b;};
   const mid=move(a,'a','share'),done=move(mid,'b','exp');
-  const receipt={writeResults:[{},{}],commitTime:later};
+  const receipt={writeResults:[{updateTime:later},{updateTime:later}],commitTime:later};
   let checks=0,calls=0,reads=0,last;
   const assert=x=>{if(!x)throw Error('demo migration step fixture failed');checks++;};
   const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed);};
@@ -760,6 +780,9 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({commitAtomic:async()=>{throw Error('timeout');}}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{}],commitTime:later})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:'invalid'})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:later})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:later},{updateTime:later}],commitTime:at})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:at},{updateTime:at}],commitTime:'2026-12-13T23:59:59Z'})}));
   assert(reads===oldReads);
   await rejects(()=>run({captureCurrent:async()=>({...mid,readTime:at})}));
   await rejects(()=>run({captureCurrent:async()=>({...a,readTime:later})}));
@@ -767,6 +790,15 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({captureCurrent:async()=>move(a,'b','exp')}));
   const tampered=clone(mid);tampered.documents.find(x=>x.name===root+'/orders/o').fields.total={integerValue:'1'};
   await rejects(()=>run({captureCurrent:async()=>tampered}));
+  const wrongVersion=clone(mid);wrongVersion.documents.find(x=>x.name===root+'/fleets/a').updateTime=at;
+  await rejects(()=>run({captureCurrent:async()=>wrongVersion}));
+  const missingVersion=clone(mid);delete missingVersion.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime;
+  await rejects(()=>run({captureCurrent:async()=>missingVersion}));
+  const concurrent=clone(mid);concurrent.readTime='2026-12-14T00:00:00.000003Z';
+  concurrent.documents.find(x=>x.name===root+'/fleets/a').updateTime=concurrent.readTime;
+  await rejects(()=>run({captureCurrent:async()=>concurrent}));
+  const existing=clone(a);existing.documents.push(d('fleetaccounts/a',{share}));
+  assert((await run({original:existing,current:existing,commitAtomic:async()=>({writeResults:[{},{updateTime:later}],commitTime:later}),captureCurrent:async()=>move(existing,'a','share')})).completed===1);
   // An ambiguous receipt after a committed transaction is reconciled, not
   // replayed. A new invocation starts from the fresh snapshot.
   assert((await run({current:mid,captureCurrent:async()=>done})).completed===2);
@@ -808,7 +840,7 @@ function retiredFleetSelfTest() {
 
 async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==21)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==28)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
