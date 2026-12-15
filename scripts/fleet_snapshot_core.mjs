@@ -728,20 +728,27 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   };
   if(stamp(current.readTime)<stamp(original.readTime))throw Error('migration snapshot precedes backup');
   const before=planFleetHierarchyResume(original,current);
+  // Validate both inventories, even when resuming an already completed split.
+  // Content equality alone must not certify a snapshot with missing versions
+  // or documents whose server version is later than the pinned read time.
+  const snapshotVersions=snapshot=>{
+    const observed=stamp(snapshot.readTime);
+    return new Map(snapshot.documents.map(d=>{
+      const version=stamp(d.updateTime);
+      if(version>observed)throw Error('document version exceeds pinned snapshot');
+      return [d.name,version];
+    }));
+  };
+  snapshotVersions(original);
+  const observed=stamp(current.readTime);
+  const beforeVersions=snapshotVersions(current);
   if(!before.pending.length){
     if(!verifyFleetHierarchySplit(original,current))throw Error('final migration verification failed');
     return {completed:before.completed,total:before.total,pending:0};
   }
   const plan=before.pending[0];
-  // Every existing document must carry a server version. A content-equal
-  // write outside the pair (including a verify-only private record) also
-  // violates the assumed writer freeze. Validate before invoking the writer.
-  const observed=stamp(current.readTime);
-  const beforeVersions=new Map(current.documents.map(d=>{
-    const version=stamp(d.updateTime);
-    if(version>observed)throw Error('document version exceeds pinned snapshot');
-    return [d.name,version];
-  }));
+  // A content-equal write outside the pair (including a verify-only private
+  // record) also violates the assumed writer freeze. Compare versions below.
   // Never send separate writes. The callback contract is one Firestore Commit
   // with both writes and the optimistic preconditions from the fresh snapshot.
   // A thrown error or malformed receipt is ambiguous; no additional calls
@@ -813,6 +820,14 @@ async function demoMigrationStepSelfTest(){
   assert((await run({current:mid,captureCurrent:async()=>done})).pending===0);
   const oldCalls=calls,oldReads=reads;
   assert((await run({current:done})).completed===2&&calls===oldCalls&&reads===oldReads);
+  const doneNoVersion=clone(done);delete doneNoVersion.documents.find(x=>x.name===root+'/orders/o').updateTime;
+  await rejects(()=>run({current:doneNoVersion}));
+  const doneFutureVersion=clone(done);doneFutureVersion.documents.find(x=>x.name===root+'/orders/o').updateTime='2026-12-14T00:00:00.000003Z';
+  await rejects(()=>run({current:doneFutureVersion}));
+  const badBackup=clone(a);delete badBackup.documents.find(x=>x.name===root+'/orders/o').updateTime;
+  await rejects(()=>run({original:badBackup,current:done}));
+  await rejects(()=>run({original:badBackup,current:a}));
+  assert(calls===oldCalls&&reads===oldReads);
   await rejects(()=>run({original:{...a,root:'projects/real/databases/(default)/documents'}}));
   await rejects(()=>run({current:{...a,root:'projects/demo-other/databases/(default)/documents'}}));
   const beforeBad=calls;
@@ -894,7 +909,7 @@ function retiredFleetSelfTest() {
 
 async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==33)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==38)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
