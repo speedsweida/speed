@@ -1,5 +1,5 @@
 // Smart Dispatch V2 : moteur (règles de qualité, argent, capacité), serveur (fausse base en mémoire, aucun réseau) et simulation courte.
-import { planV2, cleanCfg, repairPay, roadKm, kmToMin, isPeak } from '../workers/dispatch/v2.js';
+import { planV2, cleanCfg, repairPay, roadKm, kmToMin, isPeak, V2_DEFAULTS } from '../workers/dispatch/v2.js';
 import { runDispatch } from '../workers/dispatch/run.js';
 import { resetMem, roadMatrix } from '../workers/dispatch/run2.js';
 import { makeDay, simulate, rng } from './sim/sim.mjs';
@@ -31,7 +31,7 @@ R = plan([cur, food('n', at(2, 0), at(8.4, .2))], [drv('d1', at(.5, 0), { active
 t('commande ajoutée à une tournée en cours', R.offers.length === 1 && R.offers[0].kind === 'add' && R.offers[0].pid === 'd1' && R.offers[0].with[0] === 'x', R.offers);
 t('la commande déjà récupérée n’a plus de retrait', !R.offers[0].seq.includes('p:x') && R.offers[0].seq.includes('d:x'), R.offers[0].seq);
 R = plan([cur, food('n', at(2, 0), at(8.1, 0), { rid: 'Z' }), food('m', at(2, 0), at(8.3, .1), { rid: 'Z' })], [drv('d1', at(.5, 0), { active: ['x'] })]); t('deux commandes ajoutées d’un coup', R.offers[0]?.oids.length === 2 && R.offers[0].kind === 'add', R.offers);
-R = plan([{ ...cur, toPos: at(3, 0) }, food('n', at(3.1, 0), at(0, .3))], [drv('d1', at(2, 0), { active: ['x'] })]); t('livraison avant un nouveau retrait, sur le chemin du retour', R.offers[0]?.seq.join() === 'd:x,p:n,d:n', R.offers);
+R = plan([{ ...cur, toPos: at(3, 0) }, food('n', at(3.1, 0), at(0, .3))], [drv('d1', at(2, 0), { active: ['x'] })], { minExtra: 3000, payKm: 1500, payMin: 75 }); t('livraison avant un nouveau retrait, sur le chemin du retour', R.offers[0]?.seq.join() === 'd:x,p:n,d:n', R.offers);
 // 4) taxi, préférences, GPS, refus
 const taxi = { id: 'tx', service: 'taxi', status: 1, pid: 'd1', fromPos: at(0, 0), toPos: at(5, 0), fee: null, total: 2 };
 R = plan([taxi, food('n', at(0, 0), at(5, 0))], [drv('d1', at(0, 0), { active: ['tx'] })]); t('jamais un repas pendant une course de taxi', !R.offers.length && R.decisions[0].reason === 'nodriver', R);
@@ -52,7 +52,7 @@ R = plan([food('n', at(0, 0), at(5, 0), { rstatus: 'accepted', prepAt: now, prep
       const all = [...f.oids, ...f.with]; if (all.length > ({ 0: 5, 1: 3, 2: 2 })[DR.find(d => d.id === f.pid).veh]) bad.push(['capacité', k]);
       for (const i of all) { const p = f.seq.indexOf('p:' + i), d = f.seq.indexOf('d:' + i); if (d < 0 || (f.oids.includes(i) && (p < 0 || p > d))) bad.push(['ordre', k, f.seq]); }
       if (f.kind !== 'single') { // argent
-        const ex = f.oids.filter(i => i !== f.primary); for (const i of ex) { const v = net(O.find(o => o.id === i)) * f.sp[i] / 100; if (v < Math.min(3000, net(O.find(o => o.id === i))) - 1) bad.push(['minimum', k, v]); if (f.sp[i] < 10 || f.sp[i] > 100) bad.push(['pourcentage', k]); }
+        const ex = f.oids.filter(i => i !== f.primary); for (const i of ex) { const v = net(O.find(o => o.id === i)) * f.sp[i] / 100; if (v < Math.min(V2_DEFAULTS.minExtra, net(O.find(o => o.id === i))) - 1) bad.push(['minimum', k, v]); if (f.sp[i] < 10 || f.sp[i] > 100) bad.push(['pourcentage', k]); }
         if (f.pay > f.separate) bad.push(['plus cher', k, f]); if (f.primary && f.sp[f.primary] != null) bad.push(['principale réduite', k]);
         // qualité : aucun client d'un groupe au-delà de la limite (sauf si même seul il y serait déjà)
         for (const i of all) { const o = [...O, a].find(x => x.id === i), rdy = Math.max(0, (o.prepAt + o.prep * min - now) / min), lim = rdy + 4 + kmToMin(roadKm(o.fromPos, o.toPos)) + cfg.maxDelayMin, d0 = DR.find(d => d.id === f.pid), solo = o.status === 2 ? kmToMin(roadKm(d0, o.toPos)) + 2 : Math.max(rdy, 1 + kmToMin(roadKm(d0, o.fromPos))) + 4 + kmToMin(roadKm(o.fromPos, o.toPos)) + cfg.maxDelayMin * .35; if (f.eta[i] > Math.max(lim, solo) + 2.1) bad.push(['retard', k, f.eta[i], lim, solo, f.kind]); } } } }

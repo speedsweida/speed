@@ -16,9 +16,9 @@ export const V2_DEFAULTS = {
   maxDelayMin: 10,     // retard accepté pour un client par rapport à une livraison directe idéale (min)
   maxBagMin: 40,       // durée maximale du repas dans le sac (min) ; trajet direct plus long : trajet direct + maxDelayMin
   searchMin: 3,        // attente maximale d'une commande seule pour lui trouver une partenaire (min)
-  minExtra: 3000,      // supplément minimal du chauffeur par commande ajoutée (anciennes livres)
-  payKm: 1500,         // supplément par km ajouté (anciennes livres)
-  payMin: 75,          // supplément par minute ajoutée, attente au restaurant comprise (anciennes livres)
+  minExtra: 5000,      // supplément minimal du chauffeur par commande ajoutée (anciennes livres)
+  payKm: 2500,         // supplément par km ajouté (anciennes livres)
+  payMin: 125,         // supplément par minute ajoutée, attente au restaurant comprise (anciennes livres)
   costKm: 1000,        // valeur d'un km à vide évité, utilisée pour CHOISIR (anciennes livres) — jamais payée ni facturée
   minSave: 5,          // économie minimale pour regrouper (% du coût d'une livraison séparée)
   radius: 10,          // distance maximale d'un chauffeur libre jusqu'au premier restaurant (km, par la route)
