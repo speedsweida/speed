@@ -1364,10 +1364,20 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
     await db.doc('fleets/'+other).set({status:'approved'});
     for(const [u,f,p] of [['ops-acc',fid,'accounts'],['ops-dr',fid,'drivers'],['ops-map',fid,'map'],['ops-veh',fid,'vehicles'],['ops-out',other,'accounts']])
       await db.doc('fstaff/'+u).set({fleet:f,perms:[p]});
-    await db.doc('orders/'+oid).set({fleet:fid,pid:'ops-driver',status:1,service:'taxi',from:'soueida-centre',createdAt:10,total:99,fee:8});
+    await db.doc('orders/'+oid).set({fleet:fid,pid:'ops-driver',cid:'ops-customer',rid:'ops-restaurant',status:1,service:'taxi',from:'soueida-centre',createdAt:10,total:99,fee:8});
     await db.doc('fleetorderops/'+oid).set(op);
     await db.doc('fleetorderops/'+oid2).set({...op,id:oid2,fleet:other});
   });
+  const rawOrder=db=>db.doc('orders/'+oid).get();
+  const rawQuery=db=>db.collection('orders').where('fleet','==',fid).get();
+  // The financial source never becomes readable by an operational role, even
+  // before projection activation or after rollback of the operational marker.
+  for(const [label,db,allowed] of [['owner',owner,true],['accounts',acc,true],['drivers',dr,false],['map',map,false],['vehicles',veh,false],['other fleet',out,false]]){
+    await t('fleet financial order before gates: '+label+' direct',rawOrder(db),allowed);
+    await t('fleet financial order before gates: '+label+' query',rawQuery(db),allowed);
+  }
+  for(const [label,uid] of [['driver','ops-driver'],['customer','ops-customer'],['restaurant','ops-restaurant']])
+    await t('fleet financial order: independent participant access '+label,rawOrder(as(uid)),true);
   await t('fleet order ops: absent gates deny direct read',get(dr),false);
   await t('fleet order ops: absent gates deny filtered query',query(dr),false);
   await setMarker('state',{complete:true});
@@ -1381,6 +1391,8 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
     await t('fleet order ops: '+label+' direct read',get(db),true);
     await t('fleet order ops: '+label+' filtered query',query(db),true);
   }
+  await t('fleet financial order: activation does not expose source',rawOrder(dr),false);
+  await t('fleet financial order: accounts query still available after activation',rawQuery(acc),true);
   await t('fleet order ops: other fleet denied direct read',get(out),false);
   await t('fleet order ops: other fleet denied query',query(out),false);
   await t('fleet order ops: member cannot read second fleet',get(dr,oid2),false);
@@ -1394,12 +1406,18 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   t2('fleet order ops: projection returns only staged operational fields',isDeepStrictEqual(projected,op)&&!('total' in projected)&&!('fee' in projected));
   await t('fleet order ops: accounts downgrade to drivers',owner.doc('fstaff/ops-acc').update({perms:['drivers']}),true);
   await t('fleet order ops: legitimate operational read survives downgrade',query(acc),true);
+  await t('fleet financial order: downgrade denies direct source read',rawOrder(acc),false);
+  await t('fleet financial order: downgrade denies source query',rawQuery(acc),false);
   await t('fleet order ops: owner revokes membership',owner.doc('fstaff/ops-acc').delete(),true);
   await t('fleet order ops: revoked employee denied direct read',get(acc),false);
   await t('fleet order ops: revoked employee denied query',query(acc),false);
+  await t('fleet financial order: revoked employee denied source read',rawOrder(acc),false);
   await setMarker('orderops',{complete:false,schema:1});
   await t('fleet order ops: closing gate denies existing members',get(dr),false);
   await t('fleet order ops: closing gate denies filtered query',query(dr),false);
+  await t('fleet financial order: closing gate never reopens source',rawOrder(dr),false);
+  await t('fleet financial order: closing gate never reopens source query',rawQuery(dr),false);
+  await t('fleet financial order: owner remains authorized after closing gate',rawQuery(owner),true);
   await env.withSecurityRulesDisabled(async c=>{
     const db=c.firestore();
     t2('fleet order ops: financial source never changed',(await db.doc('orders/'+oid).get()).data().total===99&&(await db.doc('orders/'+oid).get()).data().fee===8);

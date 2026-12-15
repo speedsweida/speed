@@ -72,8 +72,11 @@ service cloud.firestore {
           && (!('tno' in o) || (o.get('service', '') == 'taxi' && o.tno is int
               && getAfter(/databases/$(db)/documents/counters/taxi).data.n == o.tno && getAfter(/databases/$(db)/documents/counters/taxi).data.oid == id)); }
       // Lisible : missions libres (chauffeurs), ses commandes, ses missions, son restaurant, ou l'équipe autorisée
+      // Fleet : le document financier complet est réservé au propriétaire et à accounts.
+      // Ne jamais réouvrir l'accès fsm lors d'une fermeture des projections ou d'un rollback.
+      // Candidat non publiable avant disponibilité des projections et migration vérifiée.
       allow read: if authed() && ((resource.data.status == 0 && proOk()) || resource.data.cid == me() || resource.data.pid == me() || resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')
-                  || resource.data.get('fleet', '') == me() || canR('orders') || canR('finance') || fsm(resource.data.get('fleet', '')));
+                  || resource.data.get('fleet', '') == me() || canR('orders') || canR('finance') || fstf(resource.data.get('fleet', ''), 'accounts'));
       // commander : seulement avec un compte Speed Go (client), jamais avec un compte chauffeur, restaurant ou admin
       allow create: if authed() && request.resource.data.cid == me() && request.resource.data.status == 0
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
