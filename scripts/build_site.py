@@ -93,6 +93,11 @@ for d in ['js/vendor', 'fonts', 'icons', 'sounds', 'img']:
         for f in sorted(files): _h.update(f.encode()); _h.update(open(os.path.join(root, f), 'rb').read())
 _sw = os.path.join(out, 'sw.js'); _t = open(_sw, encoding='utf-8').read(); open(_sw, 'w', encoding='utf-8').write(_t.replace('__AV__', _h.hexdigest()[:10]))
 # version publiée : l'appli compare (« a » = version de app.js) et se met à jour si elle tourne sur une ancienne copie
+# Intégrité : chaque empreinte ?v=… doit être celle du contenu réellement publié. Sinon un téléphone (ou le cache du CDN)
+# garderait une ancienne copie sous la même empreinte. Toute différence arrête la publication.
+_bad = [os.path.relpath(p, out) for p, h in FV.items() if h != V and os.path.isfile(p) and hashlib.sha1(open(p, 'rb').read()).hexdigest()[:10] != h]
+if _bad: print('ERREUR empreinte différente du contenu publié :', ', '.join(_bad)); sys.exit(1)
+print('empreintes vérifiées :', sum(1 for h in FV.values() if h != V), 'fichiers')
 json.dump({'v': V, 'a': FV.get(os.path.normpath(os.path.join(out, 'js', 'app.js')), V)}, open(f'{out}/v.json', 'w'))
 open(f'{out}/.nojekyll', 'w').close()
 print('site ->', out)
