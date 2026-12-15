@@ -137,6 +137,46 @@ with sync_playwright() as p:
     }""")
     assert len(maps)==13 and all(maps), maps
     M.close()
+    # Synthetic verification loss during active input: stale driver/review data
+    # must disappear even though normal rerenders preserve a focused select.
+    V=ctx.new_page(); route(V); V.goto('http://localhost:8766/legal.html')
+    verification=V.evaluate("""async () => {
+      const {initFleet}=await import('/js/fleet.js?v=__V__');
+      const box=document.createElement('div');box.id='fleetbody';document.body.append(box);
+      const calls=[];const watch=(kind,cb,err)=>{const entry={kind,cb,err};calls.push(entry);return ()=>{};};
+      const st={uid:'fleet1',watch:(c,f,cb,lim,err)=>watch(c,cb,err),
+        watchDoc:(c,id,cb,err)=>watch(c,cb,err),
+        watchVerifiedDoc:(c,id,cb,err)=>watch(c,cb,err),
+        watchVerifiedQuery:(c,f,cb,lim,err)=>watch(c,cb,err)};
+      const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,reg:()=>true,
+        fstaff:()=>null,native:true,weekStart:()=>0,money:String,net:()=>0,orderPlaceOk:()=>true,
+        $:s=>document.querySelector(s),esc:String,rerender:()=>{}});
+      app.start('fleet1');app.render();
+      const f=calls.find(x=>x.kind==='fleets'),p=calls.find(x=>x.kind==='pros'),
+        r=calls.find(x=>x.kind==='reviews'),fp=calls.find(x=>x.kind==='fleetperm'),
+        fd=calls.find(x=>x.kind==='fdsvc');
+      const checks=[box.dataset.k.startsWith('fleet-access-unverified-')&&!box.querySelector('[data-fr]')];
+      const fleet={status:'approved',name:'Fleet1',vehicles:[{id:'v1',plate:'TEST',model:'Van'}]};
+      const driver={id:'driver',fleet:'fleet1',name:'PrivateDriver',status:'approved',fleetVeh:'v1'};
+      f.cb(fleet);p.cb([driver],true);r.cb([{pid:'driver',stars:5,txt:'PrivateReview',at:1}]);fp.cb(null);fd.cb([]);
+      app.render();box.querySelector('[data-ft="1"]').click();
+      const select=()=>box.querySelector('[data-fv="driver"]');
+      checks.push(!!select()&&box.textContent.includes('PrivateReview'));
+      select().focus();checks.push(document.activeElement===select());
+      r.err();app.render();checks.push(!!select()&&!box.textContent.includes('PrivateReview'));
+      r.cb([{pid:'driver',stars:5,txt:'PrivateReview',at:1}]);app.render();
+      select().focus();p.err();app.render();
+      checks.push(!select()&&!box.textContent.includes('PrivateDriver')&&!box.textContent.includes('PrivateReview'));
+      checks.push(box.textContent.includes('vérification'));
+      p.cb([driver],true);app.render();checks.push(!!select()&&box.textContent.includes('PrivateReview'));
+      select().focus();fp.err();app.render();checks.push(!!select()&&box.textContent.includes('vérification'));
+      fp.cb(null);app.render();select().focus();fd.err();app.render();checks.push(!!select()&&box.textContent.includes('vérification'));
+      f.err();app.render();checks.push(!select()&&!box.textContent.includes('PrivateDriver')&&!box.querySelector('[data-fr]'));
+      f.cb(fleet);app.render();checks.push(!!select());
+      return checks;
+    }""")
+    assert len(verification)==11 and all(verification), verification
+    V.close()
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
       const {verifiedQueryRows}=await import('/js/store.js?v=__V__');
