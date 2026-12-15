@@ -114,8 +114,12 @@ function expectedFleetSplit(before) {
   return expected;
 }
 function verifyFleetSplit(before, after) {
-  // All scoped unrelated documents and fields must also match exactly.
-  return verifyRestoredContent(expectedFleetSplit(before), after);
+  // A migration must be verified in the original database. The generic
+  // restore comparator deliberately permits a different root for emulator
+  // restoration, but must never certify a migration in the wrong project.
+  const expected=expectedFleetSplit(before);
+  if (!after || after.root !== expected.root) return false;
+  return verifyRestoredContent(expected, after);
 }
 function splitSelfTest() {
   const root='projects/fixture/databases/(default)/documents';
@@ -137,6 +141,17 @@ function splitSelfTest() {
   assert(after.collections.fleets.every(x=>!fleetFinancialKeys.some(k=>Object.hasOwn(x.fields,k))));
   assert(canonical(after.collections.fleetaccounts.find(x=>x.name.endsWith('/a')).fields)===canonical({share,exp,hmax}));
   assert(verifyFleetSplit(after,after));
+  const rebase=(snapshot,target)=>{
+    const copy=clone(snapshot);
+    for(const docs of Object.values(copy.collections))for(const doc of docs)
+      doc.name=target+doc.name.slice(copy.root.length);
+    copy.root=target;return copy;
+  };
+  const wrongProject=rebase(after,'projects/other-fixture/databases/(default)/documents');
+  assert(!verifyFleetSplit(before,wrongProject));
+  assert(!verifyFleetSplit(before,rebase(after,'projects/fixture/databases/other-db/documents')));
+  // Cross-project restoration remains available for explicitly isolated tests.
+  assert(verifyRestoredContent(after,wrongProject));
   let bad=clone(after);bad.collections.fleetaccounts.pop();assert(!verifyFleetSplit(before,bad));
   bad=clone(after);bad.collections.fleets[0].fields.share=share;assert(!verifyFleetSplit(before,bad));
   bad=clone(after);bad.collections.orders[0].fields.total={integerValue:'100'};assert(!verifyFleetSplit(before,bad));
@@ -888,7 +903,7 @@ async function selfTest() {
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 27) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
-  if (splitSelfTest() !== 14) throw new Error('fleet split checks failed');
+  if (splitSelfTest() !== 17) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
   // Return the original count of typed-snapshot assertions for the current CI caller.
   if (cryptoSelfTest() !== 16) throw new Error('envelope fixture checks failed');
