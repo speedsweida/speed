@@ -179,10 +179,12 @@ with sync_playwright() as p:
       return checks;
     }""")
     assert len(verification)==11 and all(verification), verification
-    team_checks=V.evaluate("""async () => {
+    V.close()
+    T=ctx.new_page(); route(T); T.goto('http://localhost:8766/legal.html')
+    team_checks=T.evaluate("""async () => {
       const {initFleet}=await import('/js/fleet.js?v=__V__');
       // A fresh owner instance with a distinct DOM and independent synthetic feeds.
-      const box=document.querySelector('#fleetbody');box.innerHTML='';box.dataset.k='';
+      const box=document.createElement('div');box.id='fleetbody';document.body.append(box);
       const calls=[];const watch=(kind,cb,err)=>{const entry={kind,cb,err};calls.push(entry);return ()=>{};};
       const st={uid:'fleet2',watch:(c,f,cb,lim,err)=>watch(c,cb,err),
         watchDoc:(c,id,cb,err)=>watch(c,cb,err),watchVerifiedDoc:(c,id,cb,err)=>watch(c,cb,err),
@@ -207,7 +209,7 @@ with sync_playwright() as p:
       return checks;
     }""")
     assert len(team_checks)==7 and all(team_checks), team_checks
-    V.close()
+    T.close()
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
       const {verifiedQueryRows}=await import('/js/store.js?v=__V__');
