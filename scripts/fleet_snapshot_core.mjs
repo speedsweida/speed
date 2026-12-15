@@ -739,9 +739,29 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
       return [d.name,version];
     }));
   };
-  snapshotVersions(original);
+  const originalVersions=snapshotVersions(original);
   const observed=stamp(current.readTime);
   const beforeVersions=snapshotVersions(current);
+  // A resumed invocation must still detect same-content writes made between
+  // steps. Only a completed public split and a newly created private record
+  // may have changed versions. Existing private records are verify-only.
+  const pendingNames=new Set(before.pending.map(p=>p.fleet));
+  const completedNames=new Set(planFleetHierarchyWrites(original)
+    .map(p=>p.fleet).filter(name=>!pendingNames.has(name)));
+  const newPrivateNames=new Set([...completedNames]
+    .map(name=>original.root+'/fleetaccounts/'+name.slice(name.lastIndexOf('/')+1))
+    .filter(name=>!originalVersions.has(name)));
+  const backupAt=stamp(original.readTime);
+  for(const [name,version] of originalVersions){
+    if(completedNames.has(name)){
+      if(!(beforeVersions.get(name)>backupAt))
+        throw Error('completed split version does not follow backup');
+    }else if(beforeVersions.get(name)!==version)
+      throw Error('document version changed between migration steps');
+  }
+  for(const name of newPrivateNames)
+    if(!(beforeVersions.get(name)>backupAt))
+      throw Error('new private record version does not follow backup');
   if(!before.pending.length){
     if(!verifyFleetHierarchySplit(original,current))throw Error('final migration verification failed');
     return {completed:before.completed,total:before.total,pending:0};
@@ -828,6 +848,22 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({original:badBackup,current:done}));
   await rejects(()=>run({original:badBackup,current:a}));
   assert(calls===oldCalls&&reads===oldReads);
+  // Same-value writes between invocations must not certify a frozen inventory.
+  const changedBetween=clone(mid);changedBetween.documents.find(x=>x.name===root+'/orders/o').updateTime=later;
+  await rejects(()=>run({current:changedBetween}));
+  const pendingBetween=clone(mid);pendingBetween.documents.find(x=>x.name===root+'/fleets/b').updateTime=later;
+  await rejects(()=>run({current:pendingBetween}));
+  const changedDone=clone(done);changedDone.documents.find(x=>x.name===root+'/orders/o').updateTime=later;
+  await rejects(()=>run({current:changedDone}));
+  const oldPublic=clone(mid);oldPublic.documents.find(x=>x.name===root+'/fleets/a').updateTime=at;
+  await rejects(()=>run({current:oldPublic}));
+  const oldPrivate=clone(mid);oldPrivate.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime=at;
+  await rejects(()=>run({current:oldPrivate}));
+  const existingBetween=clone(a);existingBetween.documents.push(d('fleetaccounts/a',{share}));
+  const existingMid=move(existingBetween,'a','share');
+  existingMid.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime=later;
+  await rejects(()=>run({original:existingBetween,current:existingMid}));
+  assert(calls===oldCalls&&reads===oldReads);
   await rejects(()=>run({original:{...a,root:'projects/real/databases/(default)/documents'}}));
   await rejects(()=>run({current:{...a,root:'projects/demo-other/databases/(default)/documents'}}));
   const beforeBad=calls;
@@ -909,7 +945,7 @@ function retiredFleetSelfTest() {
 
 async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==38)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==45)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
