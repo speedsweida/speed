@@ -300,10 +300,11 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
   const rejects=async fn=>{try{await fn();return false}catch{return true}};
   let commits=0,reads=0,stage='seed';
   try{
-    await write([create('fleets/a',{share,status:{stringValue:'approved'}}),
+    const seed=()=>write([create('fleets/a',{share,status:{stringValue:'approved'}}),
       create('fleets/b',{exp}),create('fleetaccounts/b',{exp}),
       create('orders/o',{total:{integerValue:'99'}}),create('fleets/a/history/x',{note:{stringValue:'fixture'}})]);
-    stage='backup';const original=await capture();
+    await seed();
+    stage='backup';let original=await capture();
     const run=(current,over={})=>demoFleetMigrationStep({original,current,
       commitAtomic:async q=>{if(q.root!==root||q.writes.length!==2)throw Error('invalid demo write');commits++;return write(q.writes);},
       captureCurrent:async()=>{reads++;return capture();},...over});
@@ -312,18 +313,7 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     const mid=await capture();
     t2('fleet demo step REST: committed lost response requires reconciliation, no retry',ambiguous&&commits===1&&reads===0&&
       planFleetHierarchyResume(original,mid).completed===1);
-    stage='stale source';
-    const stale=mid;
-    // Same typed value, new version: stale optimistic precondition must reject.
-    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
-    // A no-op commit may keep the updateTime; force a change and restore it.
-    await write([{update:{name:root+'/fleets/b',fields:{exp:{nullValue:null}}},updateMask:{fieldPaths:['exp']}}]);
-    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
-    const fresh=await capture();
-    const oldReads=reads;
-    t2('fleet demo step REST: stale source version rejects entire pair',await rejects(()=>run(stale))&&reads===oldReads&&
-      planFleetHierarchyResume(original,await capture()).completed===1);
-    stage='resume';const outcome=await run(fresh);
+    stage='resume';const outcome=await run(mid);
     const final=await capture();
     t2('fleet demo step REST: fresh resume completes exactly one pending pair',
       isDeepStrictEqual(outcome,{completed:2,total:2,pending:0})&&verifyFleetHierarchySplit(original,final));
@@ -335,6 +325,33 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
     t2('fleet demo step REST: no financial fields remain in operational fleet documents',
       final.documents.filter(d=>d.name===root+'/fleets/a'||d.name===root+'/fleets/b').every(d=>
         !['exp','share','shares','hmax','contracts'].some(k=>Object.hasOwn(d.fields||{},k))));
+    // Exercise writer-freeze violations in a separate disposable fixture.
+    // A fresh read cannot authorize continuing from an obsolete backup.
+    stage='seed stale case';
+    await write(names.map(name=>({delete:name})));
+    await seed();
+    original=await capture();
+    await run(original);
+    const stale=await capture();
+    stage='stale source';
+    // Force a real change and restore the typed value to test version equality.
+    await write([{update:{name:root+'/fleets/b',fields:{exp:{nullValue:null}}},updateMask:{fieldPaths:['exp']}}]);
+    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
+    const fresh=await capture();
+    const oldReads=reads,oldCommits=commits;
+    const staleRejected=await rejects(()=>run(stale));
+    const afterStale=await capture();
+    const docs=s=>[...s.documents].sort((a,b)=>a.name.localeCompare(b.name));
+    t2('fleet demo step REST: stale source version rejects entire pair',
+      staleRejected&&reads===oldReads&&commits===oldCommits+1&&
+      planFleetHierarchyResume(original,afterStale).completed===1&&
+      isDeepStrictEqual(docs(fresh),docs(afterStale)));
+    stage='fresh snapshot after writer violation';
+    const beforeFreshCommits=commits;
+    const freshRejected=await rejects(()=>run(fresh));
+    t2('fleet demo step REST: fresh snapshot cannot bypass original backup version',
+      freshRejected&&commits===beforeFreshCommits&&reads===oldReads&&
+      isDeepStrictEqual(docs(fresh),docs(await capture())));
   }catch{t2('fleet demo step REST: isolated emulator integration failed',false,{stage});}
   finally{await write(names.map(name=>({delete:name})));}
 }
