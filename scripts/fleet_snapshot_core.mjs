@@ -263,7 +263,11 @@ function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
       documents.push(doc);last=doc.name;
     }
     if(documents.length>pageSize)throw new Error('snapshot page limit exceeded');
-    if(!documents.length&&rows[rows.length-1].done===false)throw new Error('incomplete empty snapshot page');
+    // A continuation marker denotes the end of the response stream. Never
+    // accept a contradictory marker or rows after a declared end, even if
+    // the partial response contains valid documents.
+    if(rows.some((row,i)=>Object.hasOwn(row,'done')&&(row.done!==true||i!==rows.length-1)))
+      throw new Error('incomplete or contradictory query stream');
     // Keep reading until an authoritative empty page; never infer completion
     // from a short nonempty response.
     return {documents,...(documents.length?{nextPageToken:last}:{})};
@@ -299,6 +303,11 @@ async function pinnedReaderSelfTest(){
   rows=[{readTime,skippedResults:1}];await rejects(()=>read(args));
   rows=[{readTime,done:false}];await rejects(()=>read(args));
   rows=[{readTime,done:'true'}];await rejects(()=>read(args));
+  rows=[{...row('a'),done:false}];await rejects(()=>read(args));
+  rows=[{...row('a'),done:true},row('b')];await rejects(()=>read(args));
+  rows=[{readTime,done:false},row('a')];await rejects(()=>read(args));
+  rows=[{...row('a'),done:true}];assert((await read(args)).documents.length===1);
+  rows=[row('a'),{readTime,done:true}];assert((await read(args)).nextPageToken===name('a'));
   rows=[{readTime,transaction:'unexpected'}];await rejects(()=>read(args));
   rows=[{readTime:'invalid'}];await rejects(()=>read(args));
   rows=[{readTime,skippedResults:0,done:true}];assert((await read(args)).documents.length===0);
@@ -952,7 +961,7 @@ async function selfTest() {
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
-  if (await pinnedReaderSelfTest() !== 27) throw new Error('pinned reader checks failed');
+  if (await pinnedReaderSelfTest() !== 32) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 17) throw new Error('fleet split checks failed');
   // The existing CI entry point must also fail if any authenticated-envelope fixture fails.
