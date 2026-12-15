@@ -87,6 +87,54 @@ with sync_playwright() as p:
       return checks;
     }""")
     assert len(access)==12 and all(access), access
+    # Isolated synthetic map lifecycle; no GPS data, tiles, or Firebase network.
+    M=ctx.new_page(); route(M); M.goto('http://localhost:8766/legal.html')
+    maps=M.evaluate("""async () => {
+      const {initFleet}=await import('/js/fleet.js?v=__V__');
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      const box=document.createElement('div');box.id='fleetbody';document.body.append(box);
+      const points=new Set(), calls=[]; let state='ok';
+      window.L={map:el=>({setView(){return this},getContainer:()=>el,fitBounds(){},invalidateSize(){},remove(){points.clear()}}),
+        layerGroup:()=>({addTo(){}}),tileLayer:()=>({}),Control:{extend:()=>class{addTo(){}}},
+        divIcon:()=>({}),marker:xy=>({addTo(){points.add(this);this.xy=xy;return this},bindTooltip(){return this},remove(){points.delete(this)}})};
+      const watch=(kind,key,cb,err,verified=false)=>{
+        const x={kind,key,cb,err,verified,stopped:false};calls.push(x);
+        return ()=>{x.stopped=true;};
+      };
+      const st={uid:'employee',watch:(c,f,cb,lim,err,metadata)=>watch(c,f[0]?.[2],cb,err,metadata),
+        watchDoc:(c,id,cb,err)=>watch(c,id,cb,err),
+        watchVerifiedDoc:(c,id,cb,err)=>watch(c,id,cb,err,true),
+        watchVerifiedQuery:(c,f,cb,lim,err)=>watch(c,f[0]?.[2],cb,err,true)};
+      const app=initFleet({lang:()=> 'fr',state:()=>state,store:()=>st,reg:()=>true,
+        fstaff:()=>({fleet:'fleet1',perms:['map']}),native:true,weekStart:()=>0,
+        authHtml:()=>'',wrongHtml:()=>'',money:String,net:()=>0,orderPlaceOk:()=>true,
+        $:s=>document.querySelector(s),esc:String,rerender:()=>{}});
+      app.start('fleet1');
+      const f=calls.find(x=>x.kind==='fleets'), s=calls.find(x=>x.kind==='fstaff'), p=calls.find(x=>x.kind==='pros');
+      const member={id:'employee',fleet:'fleet1',perms:['map']};
+      f.cb({status:'approved',name:'Fleet1'});s.cb(member);app.render();
+      box.querySelector('[data-ft="2"]').click();
+      const gps=calls.find(x=>x.kind==='pos');
+      const raw={id:'driver',fleet:'fleet1',online:true,seen:Date.now(),lat:1,lon:2};
+      const checks=[p.verified&&gps.verified,points.size===0];
+      p.cb([raw],false);gps.cb([{id:'driver',fleet:'fleet1',lat:3,lon:4}]);app.render();
+      checks.push(points.size===0);
+      p.cb([raw],true);app.render();checks.push(points.size===1&&[...points][0].xy[0]===3);
+      gps.err();app.render();checks.push(points.size===0&&document.querySelector('#fmapn').textContent.includes('vérification'));
+      gps.cb([]);app.render();checks.push(points.size===1&&[...points][0].xy[0]===1);
+      p.cb([raw],false);app.render();checks.push(points.size===0);
+      p.cb([raw],true);app.render();checks.push(points.size===1);
+      s.cb({...member,perms:[]});app.render();checks.push(gps.stopped&&points.size===0&&!box.querySelector('[data-ft="2"]'));
+      gps.cb([{id:'driver',lat:5,lon:6}]);app.render();checks.push(points.size===0);
+      s.cb(member);app.render();box.querySelector('[data-ft="2"]').click();
+      const again=calls.filter(x=>x.kind==='pos').at(-1);
+      checks.push(again!==gps&&again.verified&&points.size===0);
+      again.cb([]);app.render();checks.push(points.size===1);
+      state='auth';app.render();checks.push(again.stopped&&points.size===0);
+      return checks;
+    }""")
+    assert len(maps)==13 and all(maps), maps
+    M.close()
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
       const {verifiedQueryRows}=await import('/js/store.js?v=__V__');

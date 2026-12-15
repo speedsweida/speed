@@ -164,6 +164,12 @@ export function initFleet(ctx) {
   const { $, esc } = ctx; __fl = () => ctx.lang();
   const f = (k, ...x) => { const v = (TX[ctx.lang()] || TX.fr)[k] ?? TX.fr[k]; return typeof v === 'function' ? v(...x) : v; };
   let F = null, drivers = [], revs = [], tab = 0, map = null, marks = {}, uid = null, fposSync = () => {};
+  let profilesVerified = false, positionsVerified = false;
+  function clearMapMarkers(resetView = false) {
+    const hadMarkers = Object.keys(marks).length > 0;
+    Object.values(marks).forEach(m => m.remove()); marks = {};
+    if (resetView && hadMarkers && map) map.setView([32.709, 36.566], 10);
+  }
   const st = () => ctx.store();
   // employé de la flotte : seulement les onglets de ses droits ; le propriétaire voit tout
   // LocalStorage is a navigation hint, never a proof of current Fleet membership.
@@ -243,9 +249,9 @@ export function initFleet(ctx) {
   }
   let scopeStops = [];
   const inFleetScope = (generation, cb) => (...args) => { if (generation === fleetEpoch && scopeCurrent()) cb(...args); };
-  function scopedWatch(c, filters, cb, lim, onErr) {
+  function scopedWatch(c, filters, cb, lim, onErr, withMetadata = false) {
     const generation = fleetEpoch;
-    scopeStops.push(st().watch(c, filters, inFleetScope(generation, cb), lim, onErr && inFleetScope(generation, onErr)));
+    scopeStops.push(st().watch(c, filters, inFleetScope(generation, cb), lim, onErr && inFleetScope(generation, onErr), withMetadata));
   }
   function scopedDoc(c, id, cb, onErr) {
     const generation = fleetEpoch;
@@ -266,7 +272,7 @@ export function initFleet(ctx) {
     stopFinance();
     if (fleetStop) fleetStop(); if (staffStop) staffStop();
     scopeStops.forEach(stop => { if (stop) stop(); }); scopeStops = [];
-    fposSync = () => {};
+    fposSync = () => {}; profilesVerified = false; positionsVerified = false;
     fleetStop = null; staffStop = null; F = null; verifiedStaff = null; legacyFinance = false;
     drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
     if (map) { map.remove(); map = null; marks = {}; }
@@ -290,14 +296,32 @@ export function initFleet(ctx) {
     });
     if (own()) { scopedWatch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); scopedWatch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
     let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
-    scopedWatch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
+    // The map may use the legacy profile location only after a server-confirmed
+    // profile snapshot. Non-map features retain their existing profile feed.
+    scopedWatch('pros', [['fleet', '==', uid]], (d, verified) => {
+      profilesVerified = verified === true; raw = d;
+      if (!profilesVerified) clearMapMarkers(true);
+      mix();
+    }, undefined, () => { profilesVerified = false; clearMapMarkers(true); ctx.rerender(); }, true);
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
-    { let ps = null, posEpoch = 0; fposSync = () => { const on = scopeCurrent() && !!F && F.status === 'approved' && P('map') && tab === 2 && !document.hidden;
-        if (on && !ps) { const seq = ++posEpoch; ps = st().watch('pos', [['fleet', '==', uid]], inFleetScope(generation, d => { if (seq !== posEpoch) return; POS = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); })); }
-        if (!on && ps) { ++posEpoch; ps(); ps = null; POS = {}; mix(); } };
+    { let ps = null, posEpoch = 0; fposSync = () => {
+        const on = ctx.state() === 'ok' && scopeCurrent() && !!F && F.status === 'approved' && ctx.reg() && P('map') && tab === 2 && !document.hidden;
+        if (on && !ps) {
+          const seq = ++posEpoch; positionsVerified = false;
+          const unavailable = inFleetScope(generation, () => {
+            if (seq !== posEpoch) return;
+            positionsVerified = false; POS = {}; clearMapMarkers(true); mix();
+          });
+          ps = st().watchVerifiedQuery('pos', [['fleet', '==', uid]], inFleetScope(generation, d => {
+            if (seq !== posEpoch) return;
+            positionsVerified = true; POS = Object.fromEntries((d || []).map(x => [x.id, x])); mix();
+          }), undefined, unavailable);
+        }
+        if (!on && ps) { ++posEpoch; ps(); ps = null; positionsVerified = false; POS = {}; clearMapMarkers(true); mix(); }
+      };
       const visibility = inFleetScope(generation, fposSync);
       document.addEventListener('visibilitychange', visibility);
-      scopeStops.push(() => { ++posEpoch; if (ps) ps(); ps = null; document.removeEventListener('visibilitychange', visibility); }); fposSync(); }
+      scopeStops.push(() => { ++posEpoch; if (ps) ps(); ps = null; positionsVerified = false; document.removeEventListener('visibilitychange', visibility); }); fposSync(); }
     scopedWatch('reviews', [['fleet', '==', uid]], d => { revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     scopedDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
     scopedWatch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
@@ -437,12 +461,13 @@ export function initFleet(ctx) {
     if (!map || map.getContainer() !== el) { map = L.map(el, { zoomControl: true }).setView([32.709, 36.566], 10); baseLayers(map); marks = {}; }
     const currentMap = map; setTimeout(() => { if (map === currentMap) currentMap.invalidateSize(); }, 50);
     const now = Date.now(), pts = [];
-    Object.values(marks).forEach(m => m.remove()); marks = {};
-    drivers.filter(d => d.online && now - (d.seen || 0) < 4 * 60e3 && d.lat != null).forEach(d => {
+    const verified = profilesVerified && positionsVerified && ctx.state() === 'ok' && P('map');
+    clearMapMarkers(!verified);
+    (verified ? drivers : []).filter(d => d.online && now - (d.seen || 0) < 4 * 60e3 && d.lat != null).forEach(d => {
       marks[d.id] = L.marker([d.lat, d.lon], { icon: carIcon(d.veh, d.hd) }).addTo(map).bindTooltip(esc(d.name || ''), { permanent: true, direction: 'top' }); pts.push([d.lat, d.lon]);
     });
     if (pts.length) map.fitBounds(pts, { maxZoom: 14, padding: [30, 30] });
-    $('#fmapn').textContent = pts.length ? '' : f('mapNone');
+    $('#fmapn').textContent = !verified ? (({fr:'Positions indisponibles ou en cours de vérification.', ar:'المواقع غير متاحة أو قيد التحقق.', en:'Positions unavailable or being verified.'})[ctx.lang()] || 'Positions unavailable') : pts.length ? '' : f('mapNone');
   }
   function render() {
     const box = $('#fleetbody'); if (!box) return;
@@ -450,6 +475,7 @@ export function initFleet(ctx) {
     syncOrders(); syncFinance();
     let html, key;
     if (S === 'auth' || S === 'wrong') {
+      fposSync();
       const am = (($('#reg-fleet') || {}).dataset || {}).amode || 'up'; key = S + ctx.lang() + am;
       if (box.dataset.k !== key) { box.innerHTML = (ctx.native ? '' : pitch()) + `<section class="fpanel fauth" id="freg">${S === 'auth' ? `<p class="note fstp">${esc(f('authS'))}</p>` : ''}<div class="reg" id="reg-fleet" data-amode="${am}">${S === 'auth' ? ctx.authHtml(am) : ctx.wrongHtml()}</div></section>`; box.dataset.k = key; }
       return;
@@ -464,8 +490,8 @@ export function initFleet(ctx) {
       }
       return;
     }
-    if (!F || !ctx.reg()) { key = 'form' + ctx.lang() + (F ? F.status : ''); if (box.dataset.k !== key) { box.innerHTML = F ? pend(f('pendT'), f('pendS')) : regForm(); box.dataset.k = key; } return; }
-    if (F.status !== 'approved') { key = 'st' + F.status + ctx.lang(); if (box.dataset.k !== key) { box.innerHTML = F.status === 'pending' ? pend(f('pendT'), f('pendS')) : pend(f('rejT'), f('rejS'), true); box.dataset.k = key; } return; }
+    if (!F || !ctx.reg()) { fposSync(); key = 'form' + ctx.lang() + (F ? F.status : ''); if (box.dataset.k !== key) { box.innerHTML = F ? pend(f('pendT'), f('pendS')) : regForm(); box.dataset.k = key; } return; }
+    if (F.status !== 'approved') { fposSync(); key = 'st' + F.status + ctx.lang(); if (box.dataset.k !== key) { box.innerHTML = F.status === 'pending' ? pend(f('pendT'), f('pendS')) : pend(f('rejT'), f('rejS'), true); box.dataset.k = key; } return; }
     // tableau de bord (redessiné sauf la carte et les champs en cours de saisie)
     const dashKey = 'dash' + ctx.lang() + (own() ? '' : verifiedStaff.perms.join(','));
     if (box.dataset.k !== dashKey) {

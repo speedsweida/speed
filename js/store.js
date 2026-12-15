@@ -93,11 +93,14 @@ async function firebaseStore() {
       finally { await A.signOut(a2).catch(() => {}); }
     },
     async changePassword(pw) { await A.updatePassword(auth.currentUser, pw); },
-    watch(c, filters, cb, lim, onErr) {
+    watch(c, filters, cb, lim, onErr, withMetadata = false) {
       let q = F.collection(db, c);
       if (filters && filters.length) q = F.query(q, ...filters.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
       else q = F.query(q, F.limit(lim || 300));
-      return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
+      const next = s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} const rows = s.docs.map(d => ({ id: d.id, ...d.data() })); if (withMetadata) cb(rows, !s.metadata.fromCache && !s.metadata.hasPendingWrites); else cb(rows); };
+      const error = e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} };
+      // Opt-in metadata only for consumers that need to distinguish cache from server.
+      return withMetadata ? F.onSnapshot(q, { includeMetadataChanges: true }, next, error) : F.onSnapshot(q, next, error);
     },
     // Never present a cached or optimistic query as verified. An empty server
     // result is distinct from an unavailable query.
@@ -232,7 +235,7 @@ function demoStore() {
       return true;
     },
     async signOut() { try { sessionStorage.removeItem('osgo-demo-admin'); } catch (e) {} },
-    watch(c, f, cb) { const s = { c, f, cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
+    watch(c, f, cb, lim, onErr, withMetadata = false) { const s = { c, f, cb: withMetadata ? rows => cb(rows, true) : cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     // Simulation only: the demo store has no Firestore server or security rules.
     watchVerifiedDoc(c, id, cb, unavailable) { return this.watchDoc(c, id, cb); },
