@@ -63,7 +63,9 @@ export function initAdmin(ctx) {
   const hist = (o, act, w, x) => [...(o.hist || []), { at: Date.now(), by: (adm() || {}).name || ctx.uid(), act, why: w || '', ...(x || {}) }].slice(-40);
   const comm = () => ctx.comm();
   const tipA = o => Math.max(0, +o.tip || 0), base = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) - tipA(o);
-  const dcomm = o => base(o) * comm() / 100, rcomOf = o => o.service === 'food' ? (+o.sub || 0) * ctx.rcomm(o.rid) / 100 : 0;
+  // commande groupée : le chauffeur ne garde que stackPct % de sa part, le reste revient à Speed (comme les relevés et le portefeuille)
+  const stkF = o => o.stack ? Math.min(1, Math.max(0, (+o.stackPct || 50) / 100)) : 1;
+  const dcomm = o => base(o) * (1 - stkF(o) * (1 - comm() / 100)), rcomOf = o => o.service === 'food' ? (+o.sub || 0) * ctx.rcomm(o.rid) / 100 : 0;
   const commOf = o => dcomm(o) + rcomOf(o);
   // Trésorerie et dépenses : apports du propriétaire, dépenses, remboursements (collection séparée « treso »)
   const TR = initTreso({ $, esc, lang: () => lang(), store: () => store(), uid: () => ctx.uid(), isOwner: () => isOwner(), can: p => can(p), isTech: () => hasA('tech'),
@@ -531,7 +533,7 @@ export function initAdmin(ctx) {
   function cashData() {
     const C = ctx.comm(), lim0 = +((ctx.cfg().cashMax) || 0), cs = S.cash || [], done = ctx.orders().filter(x => x.status === 3 && x.paid !== 'wallet');
     const pros = S.allPros.length ? S.allPros : ctx.pros(), D = new Map();
-    done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += base(o) * C / 100; D.set(o.pid, d); });
+    done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += base(o) * (1 - stkF(o) * (1 - C / 100)); D.set(o.pid, d); });
     (S.resp || []).filter(x => x.bearer === 'driver' && x.who).forEach(x => { const d = D.get(x.who) || { id: x.who, name: '', n: 0, coll: 0, due: 0 }; d.due += (+x.amtC || 0) / 100; D.set(x.who, d); });
     const L = [...D.values()].map(d => { const p = pros.find(x => x.id === d.id) || {}, paid = cs.filter(x => x.who === d.id).reduce((a, x) => a + (+x.amt || 0), 0), lim = p.cashMax != null && p.cashMax !== '' ? +p.cashMax : lim0, bal = d.due - paid;
       return { ...d, name: d.name || p.name || d.id.slice(0, 6), paid, bal, lim, blk: lim > 0 && bal > lim }; }).sort((a, b) => b.bal - a.bal);

@@ -40,14 +40,16 @@ export function initDispatchAdmin(ctx) {
     const since = per === 'all' ? 0 : Date.now() - (+per) * 864e5, O = ctx.orders().filter(o => o.status === 3 && (o.doneAt || o.createdAt || 0) >= since), food = o => o.service === 'food';
     const grp = O.filter(o => o.stack || o.grp || (o.disp && o.disp.stack)), single = O.length - grp.length;
     const fee = o => food(o) && o.fee != null ? +o.fee : (+o.total || 0) - (+o.tip || 0);
-    const margin = o => food(o) ? (+o.fee || 0) * ctx.comm() / 100 + (+o.sub || 0) * ctx.rcomm() / 100 : fee(o) * ctx.comm() / 100;
+    // part Speed sur la livraison : commande groupée = le chauffeur ne garde que stackPct % de sa part (même calcul que les relevés)
+    const sk = o => o.stack ? Math.min(1, Math.max(0, (+o.stackPct || 50) / 100)) : 1, dsh = (o, x) => x * (1 - sk(o) * (1 - ctx.comm() / 100));
+    const margin = o => food(o) ? dsh(o, +o.fee || 0) + (+o.sub || 0) * ctx.rcomm() / 100 : dsh(o, fee(o));
     // heures réelles : arrivée du chauffeur au restaurant (ts.arr) → récupération (ts.pk)
     const waits = O.filter(o => o.ts && o.ts.pk && o.ts.arr).map(o => (o.ts.pk - o.ts.arr) / 60e3).filter(x => x >= 0 && x < 120);
     // à l'heure : livrée avant l'heure promise (préparation annoncée + trajet à 25 km/h + 10 min de marge)
     const promised = o => (o.prepAt || o.createdAt || 0) + ((food(o) ? +o.prep || 15 : 5) + (+o.km || 0) / 25 * 60 + 10) * 60e3;
     const timed = O.filter(o => o.doneAt && (o.prepAt || o.createdAt)), ontime = timed.filter(o => o.doneAt <= promised(o)).length;
     const hours = ctx.pros().reduce((a, p) => a + Object.entries(p.wk || {}).filter(([d]) => !since || new Date(d).getTime() >= since - 864e5).reduce((x, [, m]) => x + (+m || 0), 0), 0) / 60;
-    const drvNet = O.reduce((a, o) => a + fee(o) - (food(o) ? (+o.fee || 0) * ctx.comm() / 100 : fee(o) * ctx.comm() / 100) + (+o.tip || 0), 0);
+    const drvNet = O.reduce((a, o) => a + fee(o) - (food(o) ? dsh(o, +o.fee || 0) : dsh(o, fee(o))) + (+o.tip || 0), 0);
     const groups = {}; grp.forEach(o => { const k = o.grp || (o.disp && o.disp.grp) || o.id; (groups[k] = groups[k] || []).push(o); });
     const gm = Object.values(groups).map(g => g.reduce((a, o) => a + margin(o), 0));
     const late = (ctx.tickets() || []).filter(k => (k.at || 0) >= since && /تأخر|متأخر|retard|late|delay/i.test((k.msgs || []).map(m => m.txt).join(' '))).length;
