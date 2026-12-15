@@ -8,6 +8,7 @@ import { tracker } from './track.js?v=__V__';
 import { initGuide, liteMode } from './guide.js?v=__V__';
 import { initLiveChat } from './livechat.js?v=__V__';
 import { initPush } from './push.js?v=__V__';
+import { isV2, seqTasks, groupOf, initOffer2 } from './offer2.js?v=__V__';
 // téléphone ancien / Internet faible : animations et carte allégées
 try { document.documentElement.classList.toggle('lite', liteMode()); } catch (e) {}
 import { TXT, regForm, readForm, requiredPhotos, MOTOR, PHOTO_FACING } from './account.js?v=__V__';
@@ -33,6 +34,7 @@ try { window.__bm && __bm('modules'); } catch (e) {}
 // (Administration et ses textes, Speed Fleet, Speed Pro, accueil et factures de Speed Store). En attendant : objets « vides »
 // sans effet, puis l'écran se redessine dès que le module est là. Rien d'autre ne change dans le fonctionnement.
 const LZ = {}; let SESSION = false, fleetStartId = null;
+let CTR = null, CTRC = {}, ctrTry = 0; // contrats électroniques (voir ctrSync)
 const lazyMod = (k, imp, init) => LZ[k] || (LZ[k] = imp().then(m => { init(m); try { render(); } catch (e) {} return m; }).catch(e => { console.error('module ' + k, e); LZ[k] = null; throw e; }));
 let driverFleetHtml = () => '', driverFleetAction = async () => null;
 
@@ -687,7 +689,7 @@ const where = o => o.to && (o.to !== o.from || o.toPos) ? `${esc(placeLabel(o, '
 const isSample = rid => SAMPLES.some(r => r.id === rid);
 let SUP = {};
 function renderAcc() {
-  const h = store && !store.anon && store.email ? `<b>${esc(t('accT'))}</b><span class="note">${esc(t('accAs', idShow(store.email)))}</span><button type="button" data-acc-out>${esc(t('accOut'))}</button>` : '';
+  const h = store && !store.anon && store.email ? `<b>${esc(t('accT'))}</b><span class="note">${esc(t('accAs', idShow(store.email)))}</span>${CTR && CTR.has() ? `<button type="button" data-ctr="open">📄 ${esc(CTR.label())}</button>` : ''}<button type="button" data-acc-out>${esc(t('accOut'))}</button>` : '';
   $$('[data-acc]').forEach(x => { x.innerHTML = h; x.hidden = !h; });
 }
 function renderSupport() {
@@ -899,8 +901,11 @@ function etaOf(grp, here) {
   T.forEach(x => { if (x.k === 'p') { const A = pt(x.o, 'from'); m += mn(at, A); kp += km(at, A); if (x.o.service === 'food' && x.o.rid) m = Math.max(m, readyLeft(x.o) || 0); at = A || at; pick = m; } else { const D = dropPt(x.o); m += mn(at, D) + 2; kd += km(at, D); at = D || at; } });
   return { pick: Math.max(1, Math.round(pick)), drop: Math.max(1, Math.round(m - pick)), tot: Math.max(1, Math.round(m)), kp, kd };
 }
+// offres de Smart Dispatch V2 (serveur) : écran et boutons dans offer2.js
+let OF2 = null; const of2 = () => OF2 || (OF2 = initOffer2({ esc, t, lang: () => lang, net, eur, kmf, readyLeft: o => readyLeft(o), place: o => placeLabel(o, 'from'), stops: L => stopsOf(L), tasks: (L, h) => buildTasks(L, h), vil: g => ofVil(g), orders: () => orders, uid: () => UID, me: () => me, av: () => myAv, store: () => store,
+  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); } }));
 function offerHtml(inc, here, grp) {
-  grp = grp && grp.length ? grp : [inc];
+  grp = grp && grp.length ? grp : [inc]; if (isV2(inc)) return of2().html(inc, here, grp);
   const sec = Math.max(0, Math.ceil((inc.disp.until - Date.now()) / 1000)), stk = !!(inc.disp && inc.disp.stack && grp.length === 1);
   const total = grp.reduce((a, o) => a + net(o), 0), rn = [...new Set(grp.map(o => o.rname || placeLabel(o, 'from')))].join(', ');
   const title = stk ? t('ofAddT') : t('ofEarnT'), from = grp.length > 1 ? t('ofFromN', grp.length) : stk ? t('ofFromX') : inc.service === 'taxi' ? t('ofFromTaxi') : t('ofFrom1');
@@ -937,6 +942,7 @@ function restoHeat() {
 // ordre des étapes : d'abord les retraits (du plus proche), puis les livraisons de la plus proche à la plus lointaine
 const dropPt = o => pt(o, (o.to !== o.from || o.toPos) ? 'to' : 'from');
 function buildTasks(items, here) {
+  const sv = seqTasks(items); if (sv) return sv; // tournée V2 : ordre optimisé par le serveur
   const L = [], dist = (a, b) => a && b ? haversine(a, b) : 0; let at = here;
   const picks = items.filter(x => !x.picked).sort((a, b) => dist(at, pt(a.o, 'from')) - dist(at, pt(b.o, 'from')) || (a.o.createdAt || 0) - (b.o.createdAt || 0));
   picks.forEach(x => { L.push({ o: x.o, k: 'p' }); at = pt(x.o, 'from') || at; });
@@ -1009,6 +1015,7 @@ function wsDrop() { if (!WST) return; const now = Date.now();
 Object.assign(T.fr, { wsT: 'Préférences de travail', wsS: 'Choisissez les missions que vous voulez recevoir.', wsTaxi: 'Taxi — تاكسي', wsFood: 'Livraison de repas — توصيل الطعام', wsOn: 'Activé : vous recevez ces missions', wsOff: 'Désactivé', wsWhySk: 'Pas encore validé pour votre compte : contactez Speed', wsWhyAd: 'Non autorisé pour votre flotte par Speed', wsWhyFl: 'Non autorisé par le propriétaire de votre flotte', wsNone: 'Tout est désactivé : vous ne recevez plus de nouvelles missions.', wsCur: 'Votre mission en cours continue normalement.', wsX: 'Fermer' });
 Object.assign(T.ar, { wsT: 'تفضيلات العمل', wsS: 'اختر الطلبات اللي بدك تستقبلها.', wsTaxi: 'تاكسي', wsFood: 'توصيل الطعام', wsOn: 'مفعّل: بتوصلك هالطلبات', wsOff: 'متوقف', wsWhySk: 'غير مفعّل لحسابك بعد: تواصل مع Speed', wsWhyAd: 'Speed ما سمحت فيه لأسطولك', wsWhyFl: 'صاحب الأسطول ما سمح فيه', wsNone: 'كل الخدمات متوقفة: ما رح توصلك طلبات جديدة.', wsCur: 'المهمة الحالية بتكمل عادي.', wsX: 'إغلاق' });
 Object.assign(T.en, { wsT: 'Work preferences', wsS: 'Choose which trips you want to receive.', wsTaxi: 'Taxi — تاكسي', wsFood: 'Food delivery — توصيل الطعام', wsOn: 'On: you receive these trips', wsOff: 'Off', wsWhySk: 'Not yet approved for your account: contact Speed', wsWhyAd: 'Not allowed for your fleet by Speed', wsWhyFl: 'Not allowed by your fleet owner', wsNone: 'Everything is off: you will not receive new trips.', wsCur: 'Your current trip continues normally.', wsX: 'Close' });
+let offHk = '', offOk = '';
 function renderPro() {
   jobSync();
   if (isReg('pro')) walBox('#pfleet', driverFleetHtml(lang, esc, me), 'f' + lang + (me.fleet || '') + (me.fleetName || ''));
@@ -1030,9 +1037,9 @@ function renderPro() {
   // (le numéro du chauffeur n'est plus écrit pour le client : appels et messages passent par Speed Connect)
   // course proposée automatiquement à ce chauffeur (taxi, repas)
   if (isReg('pro') && proSt === 'approved') countAccepted(cur);
-  const inc = (!cur.length || (cur.length === 1 && cur[0].service === 'food')) && !me.chkDue && me.online && proSt === 'approved' ? orders.find(o => o.status === 0 && SV[o.service]?.k === 'now' && o.disp && o.disp.pid === UID && o.disp.until > Date.now() && (!cur.length || o.disp.stack) && !(o.disp.adm ? false : myRefused(o.id)) && wk(o.service)) : null;
+  const inc = (cur.length < 5 && cur.every(x => x.service === 'food')) && !me.chkDue && me.online && proSt === 'approved' ? orders.find(o => o.status === 0 && SV[o.service]?.k === 'now' && o.disp && o.disp.pid === UID && o.disp.until > Date.now() && (!cur.length || (o.disp.stack && (cur.length === 1 || isV2(o)))) && !(o.disp.adm ? false : myRefused(o.id)) && wk(o.service)) : null;
   let incGrp = inc ? [inc] : [];
-  if (inc && inc.disp.grp) { const g = orders.filter(x => x.status === 0 && x.disp && x.disp.pid === UID && x.disp.grp === inc.disp.grp && x.disp.until > Date.now()); const prim = g.find(x => x.id === inc.disp.grp) || g[0]; incGrp = [prim, ...g.filter(x => x !== prim)]; }
+  if (isV2(inc)) incGrp = groupOf(inc, orders, UID); else if (inc && inc.disp.grp) { const g = orders.filter(x => x.status === 0 && x.disp && x.disp.pid === UID && x.disp.grp === inc.disp.grp && x.disp.until > Date.now()); const prim = g.find(x => x.id === inc.disp.grp) || g[0]; incGrp = [prim, ...g.filter(x => x !== prim)]; }
   const incM = incGrp[0] || null;
   if (SL && SL.setDriver && APP === 'driver') { const k = proSt + '|' + !!me.online + '|' + lang; if (k !== drvKey) { drvKey = k; SL.setDriver({ active: proSt === 'approved', online: !!me.online, lang, uid: UID }).catch(() => {}); } }
   $('#v-pro').classList.toggle('hasoffer', !!inc); ring(!!inc); try { wsBtn(); wsRender(); } catch (e) { console.warn(e); }
@@ -1051,6 +1058,8 @@ function renderPro() {
   $('#ptog').textContent = t('goBtn'); $('#ptog').classList.toggle('lng', t('goBtn').length > 4); $('#ptog').setAttribute('aria-label', t('goOnline')); $('#ptog').hidden = WEBPRO || !!cur.length || me.online || !okP; { const ps = $('#pslide'); ps.hidden = $('#ptog').hidden; if (ps.dataset.l !== lang) { ps.innerHTML = slideBtn(t('slideOn'), 'goOn', '', 'goslide'); ps.dataset.l = lang; } } $('#pstop').textContent = t('stop'); $('#pstop').hidden = !me.online || !!cur.length;
   let h = '<div class="grab"></div>';
   const sheetH = () => $('#psheet').offsetHeight;
+  // offre affichée : la carte est recadrée quand la hauteur du panneau est connue (sinon le trajet restait caché derrière le panneau)
+  const offH = () => { const k = 'H' + Math.round(sheetH() / 40); return k + (offOk === (inc && inc.id) + k ? '.' : ''); };
   const chkCard = `<div class="card inc"><b>${esc(t('selfieT'))}</b><div class="note">${esc(t('chkBanner'))}</div><button class="pri" style="min-height:54px" data-a="chk">${esc(t('chkBtn'))}</button></div>`;
   if (cur.length && me.chkDue) h += `<p class="chknote">📸 ${esc(t('chkAfter'))}</p>`;
   { const cs = isReg('pro') && proSt === 'approved' ? cashState() : null; if (cs && cs.over && !cur.length) h += `<div class="banner no">💵 ${esc(t('cashOver', eur(cs.bal), eur(cs.lim)))}</div>`; }
@@ -1091,7 +1100,7 @@ function renderPro() {
     if (navOn && (navOn.oid !== o.id || navOn.st !== navKey(o))) { navOn = null; renderNav(); }
     if (navOn && navOn.r) { const mp = getMap('pmap'); draw(mp, { me: here, meVeh: +me.veh || 0, meHd: myHd, to: navOn.tgt, route: navOn.r.line }, 'nav' + navOn.at); mp.m.setView([here.lat, here.lon], 17, { animate: true }); }
     else if (cur.length > 1 || inc) { const all = buildTasks([...cur.map(x => ({ o: x, picked: x.status === 2 })), ...(inc ? incGrp.map(x => ({ o: x, picked: false })) : [])], here), st = stopsOf(all), lg = legsLine(here, st, renderPro);
-      draw(getMap('pmap'), { me: here, meVeh: +me.veh || 0, meHd: myHd, stops: st, route: lg.line, fitPad: [90, 30, sheetH() + 20, 30] }, 'multi' + all.map(x => x.o.id + x.k).join('') + lg.real); }
+      draw(getMap('pmap'), { me: here, meVeh: +me.veh || 0, meHd: myHd, stops: st, route: lg.line, fitPad: [90, 30, sheetH() + (inc ? 50 : 20), 30], still: !!inc }, 'multi' + all.map(x => x.o.id + x.k).join('') + lg.real + (inc ? offH() : '')); }
     else draw(getMap('pmap'), { me: here, meVeh: +me.veh || 0, meHd: myHd, from: A && o.service === 'food' && o.rname && o.status === 1 ? { ...A, label: '🍴 ' + o.rname + ' · ' + (o.rstatus === 'ready' ? t('ofReady') : t('ofColl', readyLeft(o) || 0)) } : A, to: SP || B, route: rt.line, dots: cur.filter(x => x.id !== o.id).flatMap(x => [x.status === 1 ? pt(x, 'from') : null, pt(x, 'to')]).concat(SP ? [B] : [], (o.stops || []).slice(ns + 1).map(x => ({ lat: x.lat, lon: x.lon }))).filter(Boolean), fitPad: [90, 30, sheetH() + 20, 30] }, 'cur' + o.id + o.status + rt.real + cur.length);
   } else {
     if (WEBPRO) h += !okP ? stBanner(proSt) + (proSt === 'pending' ? `<div class="webapp"><p>${esc(t('webPend'))}</p>${webDlBtn()}</div>` : '') : `<div class="webapp ok"><b>${esc(t('webOk'))}</b><p>${esc(t('webOkS'))}</p>${webDlBtn()}</div>`;
@@ -1109,12 +1118,14 @@ function renderPro() {
     const ost = inc ? stopsOf(buildTasks(incGrp.map(x => ({ o: x, picked: false })), here)) : [];
     const rt = inc ? legsLine(here, ost, renderPro) : null;
     draw(getMap('pmap'), {
-      me: here, meVeh: +me.veh || 0, meHd: myHd, stops: ost, route: rt && rt.line,
+      me: here, meVeh: +me.veh || 0, meHd: myHd, stops: ost, route: rt && rt.line, still: !!inc,
       pins: me.online ? av.filter(x => x.o.id !== sel).map(({ o }) => ({ id: o.id, ...pt(o, 'from'), label: o.total ? eur(o.total) : t('quote') })) : [],
       heat: inc ? [] : restoHeat(), fitHeat: !inc, onPin: () => $('#v-pro .tabs [data-t="p-jobs"]').click(), fitPad: [90, 90, sheetH() + 110, 40], zoom: 12
-    }, 'sel' + (inc ? 'i' + inc.id : sel || '') + (me.online ? 1 : 0) + (rt && rt.real) + ost.length + 'h' + restos.length + ($('#psheet').classList.contains('mini') ? 'm' : ''));
+    }, 'sel' + (inc ? 'i' + inc.id : sel || '') + (me.online ? 1 : 0) + (rt && rt.real) + ost.length + (inc ? offH() : '') + 'h' + restos.length + ($('#psheet').classList.contains('mini') ? 'm' : ''));
   }
   $('.drive').style.setProperty('--sheet', sheetH() + 'px');
+  // panneau qui vient de changer de taille : un dernier cadrage, une fois l'animation de la carte terminée
+  if (inc) { const k = inc.id + 'H' + Math.round(sheetH() / 40); if (offHk !== k) { offHk = k; setTimeout(() => { if (offHk === k) { offOk = k; renderPro(); } }, 450); } }
   $('#tjobsn').textContent = av.length ? String(av.length) : '';
   setKeep($('#pjobs'), !okP ? stBanner(proSt) : av.length ? av.map(({ o, d }) => {
     const mine = offers.find(f => f.oid === o.id && f.pid === UID);
@@ -1800,11 +1811,20 @@ const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => {
   afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } }); });
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
 let FLEET = { render: () => {}, start: () => {} };
-const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
+const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ ctrBtn: () => CTR && CTR.has() ? `<button type="button" class="fghost" data-ctr="open">📄 ${esc(CTR.label())}</button>` : '', rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
   weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
   wrongHtml: () => `<div class="pend"><div class="pendico">🔒</div><h2>${esc(t('wrongT'))}</h2><p class="note">${esc(store && store.isAdmin ? t('wrongA') : t('wrongS', (T[lang].roleN || T.fr.roleN)[acctRole()], (T[lang].roleN || T.fr.roleN).fleet))}</p>${store && store.isAdmin ? '' : `<div class="note">${esc(idShow(store && store.email))}</div>`}<button class="pri" data-acc-out style="min-height:54px">${esc(t('wrongOut'))}</button></div>` }); if (fleetStartId) FLEET.start(fleetStartId); });
+// Contrats électroniques (documents, signature, activation par le serveur) : chargé seulement si le propriétaire l'a mis en service
+// (config/contracts.on) et pour un restaurant, un chauffeur ou une flotte connecté ; sinon, rien ne change.
+function ctrSync() {
+  if (CTRC.on !== true || !store || store.anon || store.isAdmin || !acct) return;
+  if (CTR) { CTR.sync(); return; } if (STF || FST || !['pro', 'resto', 'fleet'].includes(acctRole()) || !acct[acctRole()] || Date.now() - ctrTry < 15000) return; ctrTry = Date.now();
+  lazyMod('ctr', () => import('./contracts.js?v=__V__'), m => { CTR = m.initContracts({ esc, lang: () => lang, store: () => store, conf: () => CTRC, kind: () => STF || FST || !acct || !acct[acctRole()] ? null : ['pro', 'resto', 'fleet'].find(k => k === acctRole()) || null, visible: () => ['pro', 'resto', 'fleet'].includes(view()),
+    native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, rerender: () => render(), changed: () => { try { renderAcc(); } catch (e) {} const f = $('#fleetbody'); if (f && view() === 'fleet') { f.dataset.k = ''; render(); } },
+    photo: (k, title) => takePhoto({ title, hint: (T[lang] || {})['hint_' + k] || '', facing: PHOTO_FACING[k] || 'environment', txt: { shot: t('takePhoto'), retake: t('retake'), use: t('usePhoto'), close: t('closeCam'), camErr: t('camErr') } }) }); }).catch(() => {});
+}
 // Facturation hebdomadaire (Speed Store › Finances et Speed Admin › Facturation hebdomadaire) : un seul module, un seul calcul
 let INVC = { events: () => [], key: () => '', storeHtml: () => '', t: () => '' };
 const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m => { INVC = m.initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), balC: () => WAL.bal(),
@@ -1936,7 +1956,7 @@ function needMods(v) {
   if (v === 'fleet' || v === 'pro') loadFleet().catch(() => {});
   if (v === 'spro') loadSpro().catch(() => {});
 }
-function render() { const v = view(); needMods(v); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
+function render() { const v = view(); needMods(v); ctrSync(); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
 function route_() { const v = view(); $$('body>[id^=v-]').forEach(e => e.hidden = e.id !== 'v-' + v); window.scrollTo(0, 0); render(); }
 window.addEventListener('hashchange', route_);
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.values(maps).forEach(m => m.m.invalidateSize()); render(); }, 150); });
@@ -2715,7 +2735,7 @@ route_();
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
   if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
-  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
+  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();
 })();
@@ -2792,7 +2812,10 @@ function nearTick() {
   const onl = me.online && proSt === 'approved', seeOpen = (v === 'pro' && proSt === 'approved' && (me.online || vis)) || (v === 'spro' && proSt === 'approved' && vis);
   // seulement les services que ce chauffeur sait faire : une commande d'un autre métier ne réveille plus son téléphone (lectures)
   // (si la base refuse ce filtre, retour automatique à l'écoute de toutes les commandes libres : rien ne se perd)
-  const svcs = Object.keys(SV).filter(s => SV[s].s.some(k => (me.skills || []).includes(k)) && wk(s)), oKey = openAll || !svcs.length || svcs.length > 30 ? '*' : svcs.join();
+  // Smart Dispatch V2 en mode réel : si Speed Admin a masqué la liste des repas, le serveur propose les repas lui-même et les téléphones
+  // n'écoutent plus les repas ouverts (beaucoup moins de lectures Firebase) ; taxi et autres services inchangés. Réglage par défaut : liste visible.
+  const v2srv = DISPC && DISPC.mode === 'live' && DISPC.liveOn === true && DISPC.engine === 'v2' && DISPC.v2 && DISPC.v2.listFood === false;
+  const svcs = Object.keys(SV).filter(s => SV[s].s.some(k => (me.skills || []).includes(k)) && wk(s) && !(v2srv && s === 'food')), oKey = openAll || !svcs.length || svcs.length > 30 ? '*' : svcs.join();
   if (openStop && oKey !== openKey) { openStop(); openStop = null; }
   if (seeOpen && !openStop) { openKey = oKey; openStop = store.watch('orders', oKey === '*' ? [['status', '==', 0]] : [['status', '==', 0], ['service', 'in', svcs]], d => { W.open = d; mergeOrders(); }, undefined,
     e => { if (oKey !== '*' && !openAll) { openAll = true; try { openStop && openStop(); } catch (x) {} openStop = null; setTimeout(nearTick, 0); } }); }
@@ -2804,7 +2827,9 @@ function nearTick() {
 const pt_ = o => pt(o, 'from');
 function dispatchTick() {
   // Smart Dispatch en mode réel (après autorisation du propriétaire) : c'est le serveur qui propose les commandes, plus les téléphones
-  if (DISPC && DISPC.mode === 'live' && DISPC.liveOn === true) return;
+  // (moteur V2 : le serveur ne gère que les repas ; taxi et autres services restent envoyés par les téléphones, comme aujourd'hui)
+  const srvOn = DISPC && DISPC.mode === 'live' && DISPC.liveOn === true, srvFood = srvOn && DISPC.engine === 'v2';
+  if (srvOn && !srvFood) return;
   if (!store || !UID) return;
   const now = Date.now();
   stackTick(now);
@@ -2812,7 +2837,7 @@ function dispatchTick() {
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
     if (noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
-      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && SV[o.service]?.k === 'now' && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
+      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
         && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
@@ -2820,7 +2845,7 @@ function dispatchTick() {
   try { wsDrop(); } catch (e) {}
   if (me.online && proSt === 'approved' && now - lastBeat > 2 * 60e3) { lastBeat = now; store.put('pros', UID, { seen: now }, true).catch(() => {}); }
   for (const o of orders) {
-    if (o.status !== 0 || SV[o.service]?.k !== 'now') continue;
+    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food')) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
     if (o.service === 'food' && o.rstatus && !['accepted', 'ready'].includes(o.rstatus)) continue;

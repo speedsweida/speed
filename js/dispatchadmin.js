@@ -1,6 +1,7 @@
 // Speed Admin › Smart Dispatch (réglages + simulation comparée à l'ancien système) et › Rentabilité des livraisons.
 // Les indicateurs sont calculés à partir des données réelles disponibles ; quand une donnée manque, on l'indique au lieu d'inventer.
-const DEF = { mode: 'off', lead: 10, buffer: 2, radius: 8, maxBatch: 2, batch: true, maxRestKm: 1.5, maxDetourMin: 8, maxExtraDelayMin: 10, bonusPct: 50, offerSec: 30, prio: 'eta' };
+import { initDispatch2, clean2, parsePeak } from './dispatch2admin.js?v=__V__';
+const DEF = { mode: 'off', engine: 'v1', lead: 10, buffer: 2, radius: 8, maxBatch: 2, batch: true, maxRestKm: 1.5, maxDetourMin: 8, maxExtraDelayMin: 10, bonusPct: 50, offerSec: 30, prio: 'eta' };
 const TX = {
   fr: { how: 'Le moteur tourne sur le serveur toutes les 2 minutes. En simulation, il calcule ce qu’il aurait fait et le compare à l’ancien système et au choix réel, sans jamais toucher aux commandes, paiements ou soldes.', mode: 'Mode', m_off: 'Arrêté', m_sim: 'Simulation (sans effet sur la production)', m_live: 'Réel (verrouillé : nécessite votre autorisation)', lead: 'Délai normal de recherche avant que la commande soit prête (min)', buffer: 'Marge d’arrivée avant que ce soit prêt (min)', radius: 'Rayon de recherche des chauffeurs (km)', maxBatch: 'Commandes simultanées par chauffeur (max)', batch: 'Regroupement des commandes', maxRestKm: 'Distance maximale entre restaurants regroupés (km)', maxDetourMin: 'Détour maximal (min)', maxExtraDelayMin: 'Retard supplémentaire maximal pour le 1er client (min)', bonusPct: 'Supplément indicatif du chauffeur par commande ajoutée (% de sa part)', offerSec: 'Temps de réponse d’un chauffeur avant le suivant (s)', prio: 'Priorité', p_eta: 'Arrivée la plus rapide', p_km: 'Moins de kilomètres', save: 'Enregistrer', saved: '✓ Enregistré', ro: 'Lecture seule.', liveNo: 'Le mode réel n’est pas activé : il changera l’attribution des commandes et la rémunération des commandes groupées. Dites-le explicitement pour l’activer.',
     sim: 'Décisions de la simulation', none: 'Aucune décision pour l’instant (mode arrêté, ou pas de commande ouverte).', act: { offer: 'proposer maintenant', wait: 'attendre', none: 'aucun chauffeur' }, newP: 'Nouveau moteur', oldP: 'Ancien système', real: 'Choix réel', lead2: m => `recherche ${m} min avant`, batchW: n => `groupée avec n° ${n}`, cmp: 'Comparaison', same: 'Même chauffeur que le choix réel', diff: 'Chauffeur différent', saveKm: 'Km évités (estimation)', grp: 'Regroupements proposés', map: 'Voir la carte en direct', why: 'Raisons',
@@ -16,24 +17,29 @@ export function initDispatchAdmin(ctx) {
   // ctx : { esc, lang(), S, conf(), orders(), pros(), canEdit(), put(), rerender(), go(sec), eur(x), comm(), rcomm(), tickets() }
   const esc = ctx.esc, T = k => (TX[ctx.lang()] || TX.fr)[k];
   let F = null, msg = '', per = '7';
-  const cur = () => ({ ...DEF, ...((ctx.conf() || {}).dispatch || {}) });
+  const cur = () => { const c = { ...DEF, ...((ctx.conf() || {}).dispatch || {}) }; return { ...c, v2: clean2(c.v2) }; };
+  // chiffres réels de la période (commandes repas terminées) : durée moyenne de livraison, revenu des chauffeurs par heure en ligne
+  const real = since => { const O = ctx.orders().filter(o => o.status === 3 && o.service === 'food' && (o.doneAt || 0) >= since), D = O.filter(o => o.doneAt > (o.createdAt || 0)), all = ctx.orders().filter(o => o.status === 3 && o.pid && (o.doneAt || 0) >= since);
+    const h = ctx.pros().reduce((a, p) => a + Object.entries(p.wk || {}).filter(([d]) => new Date(d).getTime() >= since - 12 * 3600e3).reduce((x, [, m]) => x + (+m || 0), 0), 0) / 60, share = o => ((o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) - (+o.tip || 0)) * (1 - ctx.comm() / 100)) * (o.stack ? (+o.stackPct || 50) / 100 : 1) + (+o.tip || 0);
+    return { dt: D.length ? D.reduce((a, o) => a + (o.doneAt - o.createdAt) / 60e3, 0) / D.length : null, dh: h > 0 && all.length ? all.reduce((a, o) => a + share(o), 0) / h : null }; };
+  const D2 = initDispatch2({ ...ctx, real });
   function html() {
-    if (!F) F = cur(); const ro = !ctx.canEdit(), D = (ctx.S.dsim || []).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 40), byNo = id => (ctx.orders().find(o => o.id === id) || {}).no || '';
+    if (!F) F = cur(); const ro = !ctx.canEdit(), v2 = F.engine === 'v2', D = (ctx.S.dsim || []).filter(d => d.e !== 2 && d.oid).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 40), byNo = id => (ctx.orders().find(o => o.id === id) || {}).no || '';
     const num = (k, step = 1) => `<label><span>${esc(T(k))}</span><input type="number" step="${step}" min="0" data-dpf="${k}" value="${esc(F[k])}" ${ro ? 'disabled' : ''}></label>`;
     const done = D.filter(d => d.actual && d.best), same = done.filter(d => d.best.pid === d.actual).length, km = D.reduce((a, d) => a + (d.best && d.old && d.best.kind === 'single' && d.best.reachKm != null ? Math.max(0, d.old.km * 1.35 - d.best.reachKm) : d.best && d.best.saveKm ? d.best.saveKm : 0), 0);
     return `<p class="note">${esc(T('how'))}</p>
       <section class="apanel"><div class="row dpgrid">
       <label><span>${esc(T('mode'))}</span><select data-dpf="mode" ${ro ? 'disabled' : ''}>${['off', 'sim', 'live'].map(m => `<option value="${m}" ${F.mode === m ? 'selected' : ''} ${m === 'live' ? 'disabled' : ''}>${esc(T('m_' + m))}</option>`).join('')}</select></label>
-      ${num('lead')}${num('buffer')}${num('radius', .5)}${num('maxBatch')}<label class="chk"><input type="checkbox" data-dpf="batch" ${F.batch ? 'checked' : ''} ${ro ? 'disabled' : ''}> ${esc(T('batch'))}</label>
+      ${D2.engine(F, ro)}</div>${v2 ? D2.settings(F.v2, ro) : ''}<div class="row dpgrid" ${v2 ? 'hidden' : ''}>${num('lead')}${num('buffer')}${num('radius', .5)}${num('maxBatch')}<label class="chk"><input type="checkbox" data-dpf="batch" ${F.batch ? 'checked' : ''} ${ro ? 'disabled' : ''}> ${esc(T('batch'))}</label>
       ${num('maxRestKm', .1)}${num('maxDetourMin')}${num('maxExtraDelayMin')}${num('bonusPct')}${num('offerSec')}
       <label><span>${esc(T('prio'))}</span><select data-dpf="prio" ${ro ? 'disabled' : ''}>${['eta', 'km'].map(p => `<option value="${p}" ${F.prio === p ? 'selected' : ''}>${esc(T('p_' + p))}</option>`).join('')}</select></label></div>
       <p class="note">🔒 ${esc(T('liveNo'))}</p>${ro ? `<p class="note">${esc(T('ro'))}</p>` : `<div class="acts"><button class="pri" data-dpa="save">${esc(T('save'))}</button><span class="note">${esc(msg)}</span></div>`}
-      <button data-dpa="map">🗺️ ${esc(T('map'))}</button></section>
+      <button data-dpa="map">🗺️ ${esc(T('map'))}</button></section>${v2 ? D2.stats(F.v2, F.mode) : ''}<div class="dp1" ${v2 ? 'hidden' : ''}>
       <div class="kpis4"><div class="card kpi"><span class="note">${esc(T('cmp'))}</span><strong>${done.length ? Math.round(same * 100 / done.length) + ' %' : '—'}</strong><span class="note">${esc(T('same'))}</span></div>
       <div class="card kpi"><span class="note">${esc(T('grp'))}</span><strong>${D.filter(d => d.best && d.best.kind === 'batch').length}</strong></div><div class="card kpi gold"><span class="note">${esc(T('saveKm'))}</span><strong>${km.toFixed(1)}</strong></div></div>
       <section class="apanel"><h3>🧠 ${esc(T('sim'))} (${D.length})</h3>${D.length ? `<div class="scroll"><table class="stack"><thead><tr><th>n°</th><th>${esc(T('newP'))}</th><th>${esc(T('oldP'))}</th><th>${esc(T('real'))}</th><th>${esc(T('why'))}</th></tr></thead><tbody>${D.map(d => `<tr><td>${esc(d.no || byNo(d.oid))}</td>
         <td><b>${esc((T('act') || {})[d.action] || d.action)}</b>${d.best ? ` · ${esc(ctx.who(d.best.pid))}<br><span class="note">${d.best.kind === 'batch' ? esc(T('batchW')(byNo(d.best.with))) + ` · +${d.best.extraDelayMin} min · ${d.best.totalKm} km` : `${d.best.reachKm} km · ${d.best.reachMin} min`} · ${esc(T('lead2')(d.lead))}</span>` : ''}</td>
-        <td>${d.old ? esc(ctx.who(d.old.pid)) + ` <span class="note">${d.old.km} km</span>` : '—'}</td><td>${d.actual ? esc(ctx.who(d.actual)) + (d.best ? (d.best.pid === d.actual ? ' ✓' : ' ≠') : '') : '…'}</td><td class="note">${esc((d.reasons || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(T('none'))}</p>`}</section>`;
+        <td>${d.old ? esc(ctx.who(d.old.pid)) + ` <span class="note">${d.old.km} km</span>` : '—'}</td><td>${d.actual ? esc(ctx.who(d.actual)) + (d.best ? (d.best.pid === d.actual ? ' ✓' : ' ≠') : '') : '…'}</td><td class="note">${esc((d.reasons || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(T('none'))}</p>`}</section></div>`;
   }
   // ---------- rentabilité ----------
   function profit() {
@@ -59,12 +65,13 @@ export function initDispatchAdmin(ctx) {
       ${tile('drvH', v(hours > 0 ? drvNet / hours : null, ctx.eur))}${tile('cost', v(O.length ? O.reduce((a, o) => a + fee(o), 0) / O.length : null, ctx.eur))}${tile('mOrd', v(O.length ? O.reduce((a, o) => a + margin(o), 0) / O.length : null, ctx.eur), 'gold')}
       ${tile('mGrp', v(gm.length ? gm.reduce((a, b) => a + b, 0) / gm.length : null, ctx.eur))}${tile('ontime', v(timed.length ? ontime * 100 / timed.length : null, x => Math.round(x) + ' %'))}${tile('late', late)}</div><p class="note">${esc(T('note'))}</p>`;
   }
-  document.addEventListener('change', e => { const x = e.target.closest('#as-dispatch [data-dpf]'); if (!x || !F) return; const k = x.dataset.dpf; F[k] = x.type === 'checkbox' ? x.checked : x.type === 'number' ? +x.value : x.value; if (k === 'mode' && F.mode === 'live') F.mode = 'sim'; });
+  document.addEventListener('change', e => { const x = e.target.closest('#as-dispatch [data-dpf]'); if (!x || !F) return; const k = x.dataset.dpf; F[k] = x.type === 'checkbox' ? x.checked : x.type === 'number' ? +x.value : x.value; if (k === 'mode' && F.mode === 'live') F.mode = 'sim'; if (k === 'engine') ctx.rerender(); });
+  document.addEventListener('change', e => { const x = e.target.closest('#as-dispatch [data-dp2]'); if (!x || !F) return; const k = x.dataset.dp2; F.v2 = { ...F.v2, [k]: x.type === 'checkbox' ? x.checked : k === 'peak' ? parsePeak(x.value) : x.value }; });
   document.addEventListener('click', async e => {
     const p = e.target.closest('#as-profit [data-dpp]'); if (p) { per = p.dataset.dpp; ctx.rerender(); return; }
     const b = e.target.closest('#as-dispatch [data-dpa]'); if (!b) return;
     if (b.dataset.dpa === 'map') { ctx.go('map'); return; }
-    if (b.dataset.dpa === 'save' && ctx.canEdit()) { const out = { ...F, mode: F.mode === 'live' ? 'sim' : F.mode, upd: Date.now() }; try { await ctx.put('config', 'dispatch', out, false); msg = T('saved'); F = null; } catch (x) { msg = String(x.message || x); } ctx.rerender(); }
+    if (b.dataset.dpa === 'save' && ctx.canEdit()) { const out = { ...F, v2: clean2(F.v2), mode: F.mode === 'live' ? 'sim' : F.mode, upd: Date.now() }; try { await ctx.put('config', 'dispatch', out, false); msg = T('saved'); F = null; } catch (x) { msg = String(x.message || x); } ctx.rerender(); }
   });
   return { html, profit };
 }
