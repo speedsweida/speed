@@ -231,6 +231,9 @@ export function initFleet(ctx) {
   // Invalidate a focused pane before rerender; ordinary verified updates still preserve typing.
   const invalidateTabs = (...tabs) => { if (tabs.includes(tab)) clearOrderPane(); };
   let LOG = [], LOGX = [], LOGM = null, STAFF = [], INV = [];
+  let teamStaffVerified = false, invitesVerified = false;
+  const teamReady = () => own() && fleetVerified && !!F && F.status === 'approved' && ctx.state() === 'ok' && teamStaffVerified && invitesVerified;
+  function clearTeamVerification() { invMsg = ''; invalidateTabs(7); ctx.rerender(); }
   let logStop = null, logEpoch = 0, logPageEpoch = 0, logReady = false;
   const logsAllowed = () => financialReady() && own() && st().uid === uid;
   function clearLogs() { ++logPageEpoch; LOG = []; LOGX = []; LOGM = null; logReady = false; }
@@ -280,7 +283,7 @@ export function initFleet(ctx) {
     scopeStops.forEach(stop => { if (stop) stop(); }); scopeStops = [];
     fposSync = () => {}; fleetVerified = false; profilesVerified = false; positionsVerified = false; reviewsVerified = false; fleetPermVerified = false; driverSvcVerified = false;
     fleetStop = null; staffStop = null; F = null; verifiedStaff = null; legacyFinance = false;
-    drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
+    drivers = []; revs = []; STAFF = []; INV = []; teamStaffVerified = false; invitesVerified = false; invMsg = ''; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
     if (map) { map.remove(); map = null; marks = {}; }
     const box = $('#fleetbody'); if (box) { box.dataset.k = ''; box.innerHTML = ''; }
     uid = id; scopeUser = invalidated ? null : st().uid;
@@ -308,7 +311,10 @@ export function initFleet(ctx) {
       if (generation !== fleetEpoch || !scopeCurrent()) return;
       fleetVerified = false; F = null; syncOrders(); stopFinance(); fposSync(); ctx.rerender();
     });
-    if (own()) { scopedWatch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); scopedWatch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
+    if (own()) {
+      scopeStops.push(st().watchVerifiedQuery('fstaff', [['fleet', '==', uid]], inFleetScope(generation, d => { teamStaffVerified = true; STAFF = d || []; ctx.rerender(); }), undefined, inFleetScope(generation, () => { const was = teamStaffVerified; teamStaffVerified = false; STAFF = []; if (was) clearTeamVerification(); else ctx.rerender(); })));
+      scopeStops.push(st().watchVerifiedQuery('fsinv', [['fleet', '==', uid]], inFleetScope(generation, d => { invitesVerified = true; INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }), undefined, inFleetScope(generation, () => { const was = invitesVerified; invitesVerified = false; INV = []; if (was) clearTeamVerification(); else ctx.rerender(); })));
+    }
     let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     // The map may use the legacy profile location only after a server-confirmed
     // profile snapshot. Non-map features retain their existing profile feed.
@@ -598,16 +604,17 @@ export function initFleet(ctx) {
       catch (x) { if (!current()) return; LOGX = []; LOGM = null; console.warn(x); }
       if (current()) render(); return;
     }
+    if (['inv', 'invdel', 'invcp', 'srm'].includes(a) && !teamReady()) return;
     if (a === 'inv') { invite(b); return; }
-    if (a === 'invdel') { await st().del('fsinv', b.dataset.id).then(() => log('inv-del', b.dataset.id)).catch(x => console.warn(x)); return; }
-    if (a === 'invcp') { b.textContent = copyTxt(b.dataset.id) ? '✓' : b.dataset.id; return; }
-    if (a === 'srm' && confirm(px('sRmQ'))) { const sm = STAFF.find(x => x.id === b.dataset.id) || {}; await st().del('fstaff', b.dataset.id).then(() => log('staff-rm', sm.name || '')).catch(x => console.warn(x)); return; }
+    if (a === 'invdel') { if (!INV.some(x => x.id === b.dataset.id && x.until > Date.now())) return; await st().del('fsinv', b.dataset.id).then(() => log('inv-del', b.dataset.id)).catch(x => console.warn(x)); return; }
+    if (a === 'invcp') { if (!INV.some(x => x.id === b.dataset.id && x.until > Date.now())) return; b.textContent = copyTxt(b.dataset.id) ? '✓' : b.dataset.id; return; }
+    if (a === 'srm' && STAFF.some(x => x.id === b.dataset.id) && confirm(px('sRmQ')) && teamReady()) { const sm = STAFF.find(x => x.id === b.dataset.id) || {}; await st().del('fstaff', b.dataset.id).then(() => log('staff-rm', sm.name || '')).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', async e => {
     const ct = e.target.closest('[data-fct]'); if (ct && F) { if (!financialReady()) return; const id = ct.dataset.fct, row = ct.closest('.fctr'), q = k => (row.querySelector(`[data-fct="${id}"][data-k="${k}"]`) || {}).value || '';
       const c = { t: q('t') || 'com', v: Math.max(0, +q('v') || 0), s: q('s') || '' }; if (c.t !== 'com') c.v = +(c.v / (ctx.rate ? ctx.rate() : 1)).toFixed(4); else c.v = Math.min(100, Math.round(c.v));
       const C = { ...((A || {}).contracts || {}), [id]: c }; await saveFinance({ contracts: C }).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
-    const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
+    const sp = e.target.closest('[data-fsp]'); if (sp && teamReady()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
     const sh = e.target.closest('[data-fsh]'); if (sh && F) { if (!financialReady()) return; const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...((A || {}).shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await saveFinance({ shares: S2 }).catch(x => console.warn(x)); return; }
     const vd = e.target.closest('[data-fvd]'); if (vd && F) { await st().put('fleets', uid, { vehicles: (F.vehicles || []).map(v => v.id === vd.dataset.id ? { ...v, [vd.dataset.fvd]: vd.value } : v) }, true).catch(x => console.warn(x)); return; }
@@ -721,6 +728,7 @@ export function initFleet(ctx) {
   // ---------- équipe : employés de la flotte avec droits séparés (seul le propriétaire les donne) ----------
   const PERMS = ['drivers', 'map', 'vehicles', 'accounts']; let invMsg = '';
   function team() {
+    if (!teamReady()) return operationalUnavailable();
     return `<section class="fpanel"><b>👤 ${esc(px('tT'))}</b><p class="note">${esc(px('tS'))}</p>
       <label><span>${esc(px('tName'))}</span><input id="fsin" maxlength="40"></label><div class="fperms">${PERMS.map(k => `<label class="chk"><input type="checkbox" data-fip="${k}" ${k === 'drivers' ? 'checked' : ''}> ${esc(px('pm')[k])}</label>`).join('')}</div>
       <button class="pri" data-fac="inv">${esc(px('tInv'))}</button><p class="err" id="fsimsg">${esc(invMsg)}</p>
@@ -728,12 +736,14 @@ export function initFleet(ctx) {
       <section class="fpanel"><b>${esc(px('tList'))} (${STAFF.length})</b>${STAFF.length ? `<div class="frows">${STAFF.map(x => `<div class="frow2 fstf"><span class="fnm"><b>${esc(x.name || '')}</b></span><span class="fperms">${PERMS.map(k => `<label class="chk"><input type="checkbox" data-fsp="${esc(x.id)}" data-p="${k}" ${(x.perms || []).includes(k) ? 'checked' : ''}> ${esc(px('pm')[k])}</label>`).join('')}</span><button class="fghost fdanger" data-fac="srm" data-id="${esc(x.id)}">${esc(px('tRm'))}</button></div>`).join('')}</div>` : `<p class="note">${esc(px('tNone'))}</p>`}</section>`;
   }
   async function invite(b) {
+    if (!teamReady()) return;
+    const generation = fleetEpoch, current = () => generation === fleetEpoch && own();
     const name = ($('#fsin').value || '').trim().slice(0, 40), perms = [...document.querySelectorAll('[data-fip]')].filter(x => x.checked).map(x => x.dataset.fip), msg = $('#fsimsg');
     if (!name || !perms.length) { invMsg = msg.textContent = px('tReq'); return; }
     const code = [...crypto.getRandomValues(new Uint32Array(8))].map(x => CODEA[x % CODEA.length]).join('');
     b.disabled = true; msg.textContent = '';
-    try { await st().put('fsinv', code, { fleet: uid, name, perms, used: false, until: Date.now() + 7 * DAY, at: Date.now() }); log('inv', name + ' · ' + perms.join(', ')); invMsg = px('tCode', code); const m2 = $('#fsimsg'); if (m2) m2.textContent = invMsg; $('#fsin').value = ''; }
-    catch (x) { console.warn(x); invMsg = ctx.t('refused'); const m2 = $('#fsimsg'); if (m2) m2.textContent = invMsg; }
+    try { await st().put('fsinv', code, { fleet: uid, name, perms, used: false, until: Date.now() + 7 * DAY, at: Date.now() }); if (!current()) return; log('inv', name + ' · ' + perms.join(', ')); if (!teamReady()) return; invMsg = px('tCode', code); const m2 = $('#fsimsg'); if (m2) m2.textContent = invMsg; const input = $('#fsin'); if (input) input.value = ''; }
+    catch (x) { console.warn(x); if (!current() || !teamReady()) return; invMsg = ctx.t('refused'); const m2 = $('#fsimsg'); if (m2) m2.textContent = invMsg; }
     b.disabled = false;
   }
   async function fjoin(b) {
