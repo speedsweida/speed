@@ -179,6 +179,34 @@ with sync_playwright() as p:
       return checks;
     }""")
     assert len(verification)==11 and all(verification), verification
+    team_checks=V.evaluate("""async () => {
+      const {initFleet}=await import('/js/fleet.js?v=__V__');
+      // A fresh owner instance with a distinct DOM and independent synthetic feeds.
+      const box=document.querySelector('#fleetbody');box.innerHTML='';box.dataset.k='';
+      const calls=[];const watch=(kind,cb,err)=>{const entry={kind,cb,err};calls.push(entry);return ()=>{};};
+      const st={uid:'fleet2',watch:(c,f,cb,lim,err)=>watch(c,cb,err),
+        watchDoc:(c,id,cb,err)=>watch(c,cb,err),watchVerifiedDoc:(c,id,cb,err)=>watch(c,cb,err),
+        watchVerifiedQuery:(c,f,cb,lim,err)=>watch(c,cb,err)};
+      const app=initFleet({lang:()=> 'fr',state:()=> 'ok',store:()=>st,reg:()=>true,
+        fstaff:()=>null,native:true,weekStart:()=>0,money:String,net:()=>0,orderPlaceOk:()=>true,
+        $:s=>document.querySelector(s),esc:String,rerender:()=>{}});
+      app.start('fleet2');
+      const f=calls.find(x=>x.kind==='fleets'),staff=calls.find(x=>x.kind==='fstaff'),inv=calls.find(x=>x.kind==='fsinv');
+      f.cb({status:'approved',name:'Fleet2'});app.render();
+      box.querySelector('[data-ft="7"]').click();app.render();
+      const checks=[!box.querySelector('#fsin')];
+      const member={id:'staff2',name:'FixtureMember',perms:['map']};
+      const code={id:'FIXTURE2',name:'FixtureInvite',perms:['map'],until:Date.now()+10000};
+      staff.cb([member]);app.render();checks.push(!box.querySelector('#fsin'));
+      inv.cb([code]);app.render();checks.push(!!box.querySelector('#fsin')&&box.textContent.includes('FixtureMember')&&box.textContent.includes('FIXTURE2'));
+      box.querySelector('#fsin').focus();inv.err();app.render();
+      checks.push(!box.querySelector('#fsin')&&!box.textContent.includes('FIXTURE2')&&!box.textContent.includes('FixtureMember'));
+      inv.cb([code]);app.render();checks.push(!!box.querySelector('#fsin'));
+      staff.err();app.render();checks.push(!box.querySelector('#fsin')&&!box.textContent.includes('FixtureMember'));
+      staff.cb([]);inv.cb([]);app.render();checks.push(!!box.querySelector('#fsin')&&!box.textContent.includes('FIXTURE2'));
+      return checks;
+    }""")
+    assert len(team_checks)==7 and all(team_checks), team_checks
     V.close()
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
