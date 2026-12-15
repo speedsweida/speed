@@ -33,6 +33,7 @@ try { window.__bm && __bm('modules'); } catch (e) {}
 // (Administration et ses textes, Speed Fleet, Speed Pro, accueil et factures de Speed Store). En attendant : objets « vides »
 // sans effet, puis l'écran se redessine dès que le module est là. Rien d'autre ne change dans le fonctionnement.
 const LZ = {}; let SESSION = false, fleetStartId = null;
+let CTR = null, CTRC = {}, ctrTry = 0; // contrats électroniques (voir ctrSync)
 const lazyMod = (k, imp, init) => LZ[k] || (LZ[k] = imp().then(m => { init(m); try { render(); } catch (e) {} return m; }).catch(e => { console.error('module ' + k, e); LZ[k] = null; throw e; }));
 let driverFleetHtml = () => '', driverFleetAction = async () => null;
 
@@ -687,7 +688,7 @@ const where = o => o.to && (o.to !== o.from || o.toPos) ? `${esc(placeLabel(o, '
 const isSample = rid => SAMPLES.some(r => r.id === rid);
 let SUP = {};
 function renderAcc() {
-  const h = store && !store.anon && store.email ? `<b>${esc(t('accT'))}</b><span class="note">${esc(t('accAs', idShow(store.email)))}</span><button type="button" data-acc-out>${esc(t('accOut'))}</button>` : '';
+  const h = store && !store.anon && store.email ? `<b>${esc(t('accT'))}</b><span class="note">${esc(t('accAs', idShow(store.email)))}</span>${CTR && CTR.has() ? `<button type="button" data-ctr="open">📄 ${esc(CTR.label())}</button>` : ''}<button type="button" data-acc-out>${esc(t('accOut'))}</button>` : '';
   $$('[data-acc]').forEach(x => { x.innerHTML = h; x.hidden = !h; });
 }
 function renderSupport() {
@@ -1800,11 +1801,20 @@ const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => {
   afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } }); });
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
 let FLEET = { render: () => {}, start: () => {} };
-const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
+const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ ctrBtn: () => CTR && CTR.has() ? `<button type="button" class="fghost" data-ctr="open">📄 ${esc(CTR.label())}</button>` : '', rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
   weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
   wrongHtml: () => `<div class="pend"><div class="pendico">🔒</div><h2>${esc(t('wrongT'))}</h2><p class="note">${esc(store && store.isAdmin ? t('wrongA') : t('wrongS', (T[lang].roleN || T.fr.roleN)[acctRole()], (T[lang].roleN || T.fr.roleN).fleet))}</p>${store && store.isAdmin ? '' : `<div class="note">${esc(idShow(store && store.email))}</div>`}<button class="pri" data-acc-out style="min-height:54px">${esc(t('wrongOut'))}</button></div>` }); if (fleetStartId) FLEET.start(fleetStartId); });
+// Contrats électroniques (documents, signature, activation par le serveur) : chargé seulement si le propriétaire l'a mis en service
+// (config/contracts.on) et pour un restaurant, un chauffeur ou une flotte connecté ; sinon, rien ne change.
+function ctrSync() {
+  if (CTRC.on !== true || !store || store.anon || store.isAdmin || !acct) return;
+  if (CTR) { CTR.sync(); return; } if (STF || FST || !['pro', 'resto', 'fleet'].includes(acctRole()) || !acct[acctRole()] || Date.now() - ctrTry < 15000) return; ctrTry = Date.now();
+  lazyMod('ctr', () => import('./contracts.js?v=__V__'), m => { CTR = m.initContracts({ esc, lang: () => lang, store: () => store, conf: () => CTRC, kind: () => STF || FST || !acct || !acct[acctRole()] ? null : ['pro', 'resto', 'fleet'].find(k => k === acctRole()) || null, visible: () => ['pro', 'resto', 'fleet'].includes(view()),
+    native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, rerender: () => render(), changed: () => { try { renderAcc(); } catch (e) {} const f = $('#fleetbody'); if (f && view() === 'fleet') { f.dataset.k = ''; render(); } },
+    photo: (k, title) => takePhoto({ title, hint: (T[lang] || {})['hint_' + k] || '', facing: PHOTO_FACING[k] || 'environment', txt: { shot: t('takePhoto'), retake: t('retake'), use: t('usePhoto'), close: t('closeCam'), camErr: t('camErr') } }) }); }).catch(() => {});
+}
 // Facturation hebdomadaire (Speed Store › Finances et Speed Admin › Facturation hebdomadaire) : un seul module, un seul calcul
 let INVC = { events: () => [], key: () => '', storeHtml: () => '', t: () => '' };
 const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m => { INVC = m.initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), balC: () => WAL.bal(),
@@ -1936,7 +1946,7 @@ function needMods(v) {
   if (v === 'fleet' || v === 'pro') loadFleet().catch(() => {});
   if (v === 'spro') loadSpro().catch(() => {});
 }
-function render() { const v = view(); needMods(v); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
+function render() { const v = view(); needMods(v); ctrSync(); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
 function route_() { const v = view(); $$('body>[id^=v-]').forEach(e => e.hidden = e.id !== 'v-' + v); window.scrollTo(0, 0); render(); }
 window.addEventListener('hashchange', route_);
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.values(maps).forEach(m => m.m.invalidateSize()); render(); }, 150); });
@@ -2715,7 +2725,7 @@ route_();
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
   if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
-  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
+  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();
 })();

@@ -33,6 +33,12 @@ export const MSG = {
   inv_validated: { ar: ['فاتورة أسبوعية جديدة 📄', n => `الفاتورة ${n} متاحة في Speed Store`], en: ['New weekly invoice 📄', n => `Invoice ${n} is available in Speed Store`], fr: ['Nouvelle facture hebdomadaire 📄', n => `La facture ${n} est disponible dans Speed Store`] },
   inv_due: { ar: ['فاتورة بانتظار الدفع 📄', n => `الفاتورة ${n}`], en: ['Invoice awaiting payment 📄', n => `Invoice ${n}`], fr: ['Facture en attente de paiement 📄', n => `Facture ${n}`] },
   inv_paid: { ar: ['تمت تسوية الفاتورة ✅', n => `الفاتورة ${n} مدفوعة`], en: ['Invoice settled ✅', n => `Invoice ${n} is paid`], fr: ['Facture réglée ✅', n => `La facture ${n} est payée`] },
+  // contrats électroniques (workers/contracts)
+  ctr_docs: { ar: ['تمت الموافقة على وثائقك ✅', () => 'سنرسل لك العقد قريباً لتوقيعه داخل التطبيق.'], en: ['Documents approved ✅', () => 'Your contract will follow shortly, to sign in the app.'], fr: ['Documents acceptés ✅', () => 'Votre contrat arrive bientôt, à signer dans l’application.'] },
+  ctr_more: { ar: ['مطلوب استكمال الوثائق 📄', () => 'افتح التطبيق لمعرفة الوثائق المطلوبة.'], en: ['More documents needed 📄', () => 'Open the app to see what is missing.'], fr: ['Documents à compléter 📄', () => 'Ouvrez l’application pour voir ce qui manque.'] },
+  ctr_rej: { ar: ['بخصوص طلب تسجيلك', () => 'لم تتم الموافقة على طلبك. افتح التطبيق لمعرفة السبب.'], en: ['About your sign-up', () => 'Your request was not approved. Open the app to see why.'], fr: ['À propos de votre inscription', () => 'Votre demande n’a pas été acceptée. Ouvrez l’application pour voir le motif.'] },
+  ctr_sign: { ar: ['عقدك جاهز للتوقيع ✍️', n => `العقد رقم ${n} بانتظار توقيعك داخل التطبيق`], en: ['Your contract is ready to sign ✍️', n => `Contract ${n} is waiting for your signature`], fr: ['Votre contrat est prêt à signer ✍️', n => `Le contrat ${n} attend votre signature`] },
+  ctr_on: { ar: ['تم تفعيل حسابك 🎉', () => 'تم توقيع العقد وتفعيل حسابك في Speed.'], en: ['Your account is active 🎉', () => 'Contract signed, your Speed account is now active.'], fr: ['Votre compte est activé 🎉', () => 'Contrat signé : votre compte Speed est actif.'] },
   paid: { ar: ['تم شحن رصيدك 💳', () => 'رصيدك بـ Speed صار جاهز.'], en: ['Balance credited 💳', () => 'Your Speed balance was credited.'], fr: ['Solde crédité 💳', () => 'Votre solde Speed a été crédité.'] }
 };
 
