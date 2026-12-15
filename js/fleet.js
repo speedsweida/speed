@@ -173,8 +173,9 @@ export function initFleet(ctx) {
   const st = () => ctx.store();
   // employé de la flotte : seulement les onglets de ses droits ; le propriétaire voit tout
   // LocalStorage is a navigation hint, never a proof of current Fleet membership.
-  let scopeUser = null;
-  const scopeCurrent = () => !!uid && !!scopeUser && !!st() && st().uid === scopeUser;
+  let scopeUser = null, authStop = null;
+  const liveUid = () => typeof st()?.currentUid === 'function' ? st().currentUid() : st()?.uid;
+  const scopeCurrent = () => !!uid && !!scopeUser && !!st() && st().uid === scopeUser && liveUid() === scopeUser;
   const own = () => scopeCurrent() && scopeUser === uid;
   const staffVerified = () => scopeCurrent() && !own() && !!verifiedStaff &&
     verifiedStaff.id === scopeUser && verifiedStaff.fleet === uid && Array.isArray(verifiedStaff.perms);
@@ -270,8 +271,9 @@ export function initFleet(ctx) {
   // journal d'activité : identifiants décroissants dans le temps (les plus récents d'abord, sans index composite)
   const lid = () => String(9e14 - Date.now()).padStart(15, '0') + '_' + Math.random().toString(36).slice(2, 6);
   const log = (a, d) => st().put('fleetlog', lid(), { scope: ['hmax', 'share', 'exp-add', 'exp-del', 'contract'].includes(a) ? 'finance' : 'ops', fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
-  function start(id) {
+  function start(id, invalidated = false) {
     const generation = ++fleetEpoch; // invalidate callbacks before unsubscribing
+    if (authStop) authStop(); authStop = null;
     orderFeed.reset();
     stopFinance();
     if (fleetStop) fleetStop(); if (staffStop) staffStop();
@@ -281,7 +283,14 @@ export function initFleet(ctx) {
     drivers = []; revs = []; STAFF = []; INV = []; LOG = []; LOGX = []; LOGM = null; FP = null; FDS = {};
     if (map) { map.remove(); map = null; marks = {}; }
     const box = $('#fleetbody'); if (box) { box.dataset.k = ''; box.innerHTML = ''; }
-    uid = id; scopeUser = st().uid;
+    uid = id; scopeUser = invalidated ? null : st().uid;
+    // Account switches in other tabs can change Firebase Auth without updating
+    // the application's boot-time identity. Never resubscribe on that stale UID.
+    if (!scopeCurrent()) { scopeUser = null; ctx.rerender(); return; }
+    if (typeof st().watchAuthUid === 'function') authStop = st().watchAuthUid(current => {
+      if (generation !== fleetEpoch || current === scopeUser) return;
+      start(id, true); // clears financial and operational state, DOM, and all listeners
+    });
     if (!own()) staffStop = st().watchVerifiedDoc('fstaff', scopeUser, d => {
       if (generation !== fleetEpoch || !scopeCurrent()) return;
       verifiedStaff = d; syncOrders(); syncFinance(); fposSync(); ctx.rerender();
