@@ -7,7 +7,7 @@ const A1 = "    match /orders/{id} {\n", A2 = "                || (request.resou
   A3 = "                || (request.resource.data.disp.pid is string && request.resource.data.disp.pid != me() && request.resource.data.disp.until is int\n";
 for (const a of [A1, A2, A3]) if (R0.split(a).length !== 2) { console.log('✗ point d’insertion introuvable', a); process.exit(1); }
 const NO = "!(resource.data.get('service', '') == 'food' && srvFood()) && ";
-const RULES = R0.replace(A1, A1 + "      function srvFood() { let c = get(/databases/$(db)/documents/config/dispatch).data; return c.get('mode', '') == 'live' && c.get('liveOn', false) == true && c.get('engine', '') == 'v2'; }\n")
+const RULES = R0.replace(A1, A1 + "      function srvFood() { return exists(/databases/$(db)/documents/config/dispatch) && get(/databases/$(db)/documents/config/dispatch).data.get('mode', '') == 'live' && get(/databases/$(db)/documents/config/dispatch).data.get('liveOn', false) == true && get(/databases/$(db)/documents/config/dispatch).data.get('engine', '') == 'v2'; }\n")
   .replace(A2, A2.replace('(request.resource.data.disp != null', '(' + NO + 'request.resource.data.disp != null'))
   .replace(A3, A3.replace('(request.resource.data.disp.pid is string', '(' + NO + 'request.resource.data.disp.pid is string'));
 const env = await initializeTestEnvironment({ projectId: 'speed-d2live', firestore: { rules: RULES, host: '127.0.0.1', port: 8080 } });
@@ -22,6 +22,10 @@ const reset = () => W(async d => {
   await d.doc('orders/f2').set({ cid: 'c3', rid: 'R', service: 'food', status: 0, rstatus: 'ready', from: 'x', to: 'y', total: 5, sub: 4, fee: 1, tried: [], disp: { pid: 'd1', until: now + 60000, srv: 2 } }); });
 const self = (u, id) => A(u).doc('orders/' + id).update({ disp: { pid: u, until: now + 30000 }, tried: [] });
 const V2LIVE = { mode: 'live', liveOn: true, engine: 'v2' };
+await reset(); await W(d => d.doc('config/dispatch').delete());
+await t('réglages Dispatch absents : un chauffeur peut toujours se proposer un repas', assertSucceeds(self('d1', 'f1')));
+await reset(); await W(d => d.doc('config/dispatch').delete());
+await t('réglages Dispatch absents : un restaurant peut toujours envoyer un repas', assertSucceeds(A('R').doc('orders/f1').update({ disp: { pid: 'd2', until: now + 30000 }, tried: [] })));
 await reset(); await setMode({ mode: 'sim', engine: 'v2' });
 await t('simulation : un chauffeur peut toujours se proposer un repas (comme aujourd’hui)', assertSucceeds(self('d1', 'f1')));
 await reset(); await setMode(V2LIVE);
