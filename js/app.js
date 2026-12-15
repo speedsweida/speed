@@ -2671,8 +2671,13 @@ route_();
   // Sans « app » (page d'accueil, administration, liens #…) : tout comme avant. Économise ~15 lectures à chaque ouverture de Speed Go.
   const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go' };
   if (NEED.fleet) { fleetStartId = FST ? FST.fleet : UID; FLEET.start(fleetStartId); }
-  if (FST || acctRole() === 'fstaff') store.watchDoc('fstaff', UID, d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
-    const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
+  // Only a server-confirmed membership may update the routing hint or trigger a reload.
+  // Unavailable is not deletion; Fleet independently locks its restricted views.
+  if (FST || acctRole() === 'fstaff') store.watchVerifiedDoc('fstaff', UID, d => {
+    if (typeof store.currentUid === 'function' && store.currentUid() !== UID) return;
+    if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
+    if (d.id !== UID || typeof d.fleet !== 'string' || !d.fleet || !Array.isArray(d.perms)) return;
+    const n = { fleet: d.fleet, perms: d.perms, name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); }, () => {});
   if (NEED.stm) STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
   if (NEED.pro || NEED.resto) store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
   store.watchDoc('pros', UID, d => {
