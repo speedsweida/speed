@@ -15,7 +15,7 @@ const hash = (...k) => { let h = 2166136261; for (const c of k.join('|')) { h ^=
 const C0 = PL['soueida-centre'], jit = (R, p, km) => { const a = R() * 2 * Math.PI, d = km * Math.sqrt(R()); return { lat: p.lat + d * Math.cos(a) / 111, lon: p.lon + d * Math.sin(a) / 93.4 }; };
 const HRS = [[10, 11, .03], [11, 12, .05], [12, 13, .08], [13, 14, .12], [14, 15, .12], [15, 16, .07], [16, 17, .05], [17, 18, .05], [18, 19, .07], [19, 20, .10], [20, 21, .11], [21, 22, .08], [22, 23, .05], [23, 24, .02]];
 export const DAY0 = Date.UTC(2027, 0, 12, 0) - 3 * 3600e3; // minuit en Syrie
-export const REST = n => Math.round(n <= 100 ? 15 : n <= 400 ? 35 : n <= 1000 ? 70 : 190);
+export const REST = n => Math.round(n <= 100 ? 15 : n <= 400 ? 35 : n <= 1000 ? 70 : n <= 5000 ? 190 : 330);
 export const DRV = n => Math.round(n * 0.08 + 6);
 
 // une journée : restaurants, commandes, chauffeurs. geo : proportions (ville / villages proches / lointains) des restaurants et des clients
@@ -43,7 +43,7 @@ export function simulate(day, sys, { cfg = {}, tickS = sys === 'now' ? 10 : 120,
   const O = day.orders.map(o => ({ ...o, status: -9, rstatus: 'new', tried: [], ts: {} })), byId = new Map(O.map(o => [o.id, o]));
   const D = day.DR.map(d => ({ ...d, pos: { ...d.pos }, stops: [], leg: null, clock: 0, km: 0, emptyKm: 0, pay: 0, busyMs: 0, onMs: 0, act: [], refs: 0 }));
   const min = 60e3, end = DAY0 + 27 * 3600e3, netU = o => o.fee * (1 - TAR.comm) * TAR.syp, vcfg = { tickMin: tickS / 60, ...cfg }, cv = cleanCfg(vcfg);
-  const st = { offers: 0, accepted: 0, refused: 0, noans: 0, addOffers: 0, addAccepted: 0, cpu: [], evals: [], reads: 0, writes: 0, reasons: {}, dbl: 0, capped: 0, cancelled: 0 };
+  const st = { ev: 0, evL: 0, tgt: 0, offers: 0, accepted: 0, refused: 0, noans: 0, addOffers: 0, addAccepted: 0, cpu: [], evals: [], reads: 0, writes: 0, reasons: {}, dbl: 0, capped: 0, cancelled: 0 };
   let rate = 0, nDone = 0, nGrp = 0; const pend = []; let trips = 0, tripSeq = 0;
   // déplacement réel : durée estimée × aléa propre au trajet (circulation), identique pour tous les systèmes
   const legMin = (a, b, s) => kmToMin(roadKm(a, b)) * (0.88 + 0.35 * hash('t', s.k, s.o.id));
@@ -79,18 +79,20 @@ export function simulate(day, sys, { cfg = {}, tickS = sys === 'now' ? 10 : 120,
     d.act.forEach(o => { if (o.status === 1 && !S.some(s => s.k === 'p' && s.o === o)) S.push({ k: 'p', o }); if (!S.some(s => s.k === 'd' && s.o === o)) S.push({ k: 'd', o }); });
     setRoute(d, S, t);
   }
-  const offer = (d, L, t, pct, seq, sec) => { const add = d.act.length > 0, r = hash('r', d.id, L[0].id, L.length), pr = add ? refuseAdd : refuse, until = t + sec * 1000; L.forEach(o => { o.disp = { pid: d.id, until }; }); st.offers++; if (add) st.addOffers++; st.writes += L.length;
+  const listen = t => D.reduce((a, d) => a + (online(d, t) ? 1 : 0), 0), ev = (k, t) => { st.ev += k; st.evL += k * listen(t); };
+  const offer = (d, L, t, pct, seq, sec) => { ev(L.length, t); st.tgt += L.length; const add = d.act.length > 0, r = hash('r', d.id, L[0].id, L.length), pr = add ? refuseAdd : refuse, until = t + sec * 1000; L.forEach(o => { o.disp = { pid: d.id, until }; }); st.offers++; if (add) st.addOffers++; st.writes += L.length;
     pend.push({ d, L, pct, seq, add, res: r < pr ? 'no' : r < pr + noAns ? 'none' : 'yes', at: r < pr + noAns && r >= pr ? until : t + (6 + 18 * hash('s', d.id, L[0].id)) * 1000 }); };
   let iO = 0, iA = 0; const acc = O.slice().sort((a, b) => a.accAt - b.accAt); const open = new Set(), step = sys === 'now' ? 10e3 : 10e3; let nextTick = DAY0 + 10 * 3600e3;
   for (let t = DAY0 + 10 * 3600e3; t < end; t += step) {
-    while (iA < acc.length && acc[iA].accAt <= t) { const o = acc[iA++]; o.status = 0; o.rstatus = 'accepted'; o.prepAt = o.accAt; open.add(o); if (cancel && hash('c', o.id) < cancel) o.cxAt = o.accAt + hash('cx', o.id) * 25 * min; }
+    while (iA < acc.length && acc[iA].accAt <= t) { const o = acc[iA++]; ev(1, t); o.status = 0; o.rstatus = 'accepted'; o.prepAt = o.accAt; open.add(o); if (cancel && hash('c', o.id) < cancel) o.cxAt = o.accAt + hash('cx', o.id) * 25 * min; }
     for (const d of D) { advance(d, t); if (online(d, t) || d.act.length) d.onMs += step; }
     // annulations (restaurant) : avant le retrait seulement
     if (cancel) for (const o of O) if (o.cxAt && o.cxAt <= t && (o.status === 0 || o.status === 1)) { if (o.pid) { const d = D.find(x => x.id === o.pid), g = d.act.filter(x => x.trip === o.trip); d.pay -= o.pay; d.act = d.act.filter(x => x !== o); const cur = d.stops[0]; const S = d.stops.filter(s => s.o !== o); if (cur && cur.o === o) { const p = posAt(d, t); if (d.leg) addKm(d, d.leg.a, p); d.pos = p; d.leg = null; d.clock = t; } d.stops = S; if (!d.act.length) { d.busyMs += t - d.tripAt; d.clock = t; d.stops = [{ k: 'h' }]; }
         if (sys === 'v2') { const L = g.filter(x => x !== o); if (L.length && L.every(x => x.stack)) { const m = L.reduce((a, b) => netU(b) > netU(a) ? b : a); d.pay += netU(m) - m.pay; m.pay = netU(m); m.stackPct = 100; } } }
       o.status = -1; st.cancelled++; open.delete(o); }
-    for (const o of open) if (o.rstatus === 'accepted' && o.rdyAt <= t) { o.rstatus = 'ready'; o.ts.rd = o.rdyAt; }
+    for (const o of open) if (o.rstatus === 'accepted' && o.rdyAt <= t) { ev(1, t); o.rstatus = 'ready'; o.ts.rd = o.rdyAt; }
     for (let i = pend.length - 1; i >= 0; i--) { const q = pend[i]; if (q.at > t) continue; pend.splice(i, 1); q.L = q.L.filter(o => o.status === 0); if (!q.L.length) continue;
+      ev(q.L.length, t); st.tgt += q.L.length;
       if (q.res === 'yes') { st.accepted++; if (q.add) st.addAccepted++; q.L.forEach(o => open.delete(o)); accept(q.d, q.L, t, q.pct, q.seq); }
       else { if (q.res === 'no') st.refused++; else st.noans++; q.L.forEach(o => { o.disp = null; o.tried.push(q.d.id); }); } }
     if (!open.size) { if (sys !== 'now' && t >= nextTick) { nextTick += tickS * 1000; st.reads += 1; } if (iA >= acc.length && D.every(d => !d.act.length)) break; continue; }
@@ -109,8 +111,8 @@ export function simulate(day, sys, { cfg = {}, tickS = sys === 'now' ? 10 : 120,
     }
     if (t < nextTick) continue; nextTick += tickS * 1000;
     const act = O.filter(o => o.status === 1 || o.status === 2), lst = [...open, ...act];
-    const drivers = D.filter(d => online(d, t) || d.act.length).map(d => { const p = posAt(d, t), lost = gpsLoss && hash('g', d.id, Math.floor(t / (20 * min))) < gpsLoss; return { id: d.id, lat: p.lat, lon: p.lon, at: lost ? t - 15 * min : t, online: online(d, t), veh: d.veh, active: d.act.map(o => o.id) }; });
-    st.reads += lst.length + drivers.length + 1;
+    const drivers = D.filter(d => online(d, t) || d.act.length).map(d => { const p = posAt(d, t), lost = gpsLoss && hash('g', d.id, Math.floor(t / (20 * min))) < gpsLoss; return { id: d.id, lat: p.lat, lon: p.lon, at: lost ? t - 15 * min : t, online: online(d, t), veh: d.veh, active: d.act.map(o => o.id), seq: d.stops.filter(s => s.k !== 'h').map(s => s.k + ':' + s.o.id) }; });
+    st.reads += lst.length + drivers.length + 3; st.fullTicks = (st.fullTicks || 0) + 1;
     const pt = (o, w) => o[w + 'Pos'], busyN = new Set(pend.map(q => q.d.id)); // une offre en attente : le chauffeur n'en reçoit pas d'autre
     for (const o of open) if (drivers.length && o.tried.length > 6) o.tried = [];
     const c0 = process.cpuUsage();
@@ -120,7 +122,7 @@ export function simulate(day, sys, { cfg = {}, tickS = sys === 'now' ? 10 : 120,
       for (const x of R) { if (x.action !== 'offer' || !x.best) continue; const o = byId.get(x.oid), d = D.find(y => y.id === x.best.pid), b = x.best.kind === 'batch'; offer(d, [o], t, b ? { [o.id]: 50 } : {}, b ? x.best.route.map(s => s.k + ':' + s.id) : null, 30); }
     } else {
       const R = planV2({ orders: lst, drivers, pt, net: netU, cfg: vcfg, now: t, rate });
-      const c1 = process.cpuUsage(c0); st.cpu.push((c1.user + c1.system) / 1000); st.evals.push(R.stats.evals); if (R.stats.capped) st.capped++;
+      const c1 = process.cpuUsage(c0); st.cpu.push((c1.user + c1.system) / 1000); st.evals.push(R.stats.evals); (st.op = st.op || []).push(R.stats.open); (st.ops = st.ops || []).push([R.stats.ops, (c1.user + c1.system) / 1000]); if (R.stats.capped) st.capped++;
       const tot = O.reduce((a, o) => a + (o.status >= 1 ? 1 : 0), 0), gr = O.reduce((a, o) => a + (o.status >= 1 && o.grouped ? 1 : 0), 0); rate = tot > 10 ? gr / tot : 0;
       R.decisions.forEach(x => { if (x.action === 'offer') byId.get(x.oid).why = x.reason; });
       for (const f of R.offers) { if (inspect) inspect(f, { t, byId, D }); if (!f.go) continue; offer(D.find(y => y.id === f.pid), f.oids.map(i => byId.get(i)), t, f.sp, f.seq, cv.offerSec); }
@@ -134,8 +136,8 @@ export function simulate(day, sys, { cfg = {}, tickS = sys === 'now' ? 10 : 120,
   const stacks = {}; done.forEach(o => { stacks[o.trip] = (stacks[o.trip] || 0) + 1; }); const sizes = {}; Object.values(stacks).forEach(k => { const z = k > 5 ? '6+' : String(k); sizes[z] = (sizes[z] || 0) + 1; });
   return { sys, n: day.n, done: done.length, undone: O.length - done.length - st.cancelled, grouped: done.filter(o => o.grouped).length / Math.max(1, done.length), trips, km, kmPer: km / done.length, emptyKm: D.reduce((a, d) => a + d.emptyKm, 0),
     pay, sep, save: sep - pay, payPer: pay / done.length, avgTot: avg(tot), p90Tot: q(tot, .9), avgDelay: avg(delay), p90Delay: q(delay, .9), late15: delay.filter(x => x > 15).length / done.length, late30: delay.filter(x => x > 30).length / done.length, avgBag: avg(bag), p95Bag: q(bag, .95), avgWait: avg(done.map(o => o.wait / min)),
-    drvH: pay / onH, drvBusyH: pay / Math.max(.1, busyH), onH, busyH, util: busyH / onH, offers: st.offers, accRate: st.accepted / Math.max(1, st.accepted + st.refused + st.noans), addOffers: st.addOffers, addAcc: st.addAccepted / Math.max(1, st.addOffers), dbl: st.dbl, maxAct: st.maxAct, sizes, reasons: st.reasons, cancelled: st.cancelled,
-    cpuAvg: avg(st.cpu), cpuP95: q(st.cpu, .95), cpuMax: Math.max(0, ...st.cpu), evMax: Math.max(0, ...st.evals), capped: st.capped, ticks: st.cpu.length, reads: st.reads, writes: st.writes, orders: O, D };
+    drvH: pay / onH, drvBusyH: pay / Math.max(.1, busyH), onH, busyH, util: busyH / onH, offers: st.offers, accRate: st.accepted / Math.max(1, st.accepted + st.refused + st.noans), addOffers: st.addOffers, addAcc: st.addAccepted / Math.max(1, st.addOffers), dbl: st.dbl, maxAct: st.maxAct, sizes, reasons: st.reasons, cancelled: st.cancelled, ev: st.ev, evL: st.evL, tgt: st.tgt, fullTicks: st.fullTicks || 0, feeSyp: done.reduce((a, o) => a + o.fee * TAR.syp, 0),
+    opsCpu: st.ops, opsMax: Math.max(0, ...(st.ops || []).map(x => x[0])), opMax: Math.max(0, ...(st.op || [0])), opP95: q(st.op || [], .95), evP95: q(st.evals, .95), cpuAvg: avg(st.cpu), cpuP95: q(st.cpu, .95), cpuMax: Math.max(0, ...st.cpu), evMax: Math.max(0, ...st.evals), capped: st.capped, ticks: st.cpu.length, reads: st.reads, writes: st.writes, orders: O, D };
 }
 export const brief = r => `${r.sys.padEnd(4)} n=${String(r.n).padStart(4)} livrées ${r.done} regr ${(r.grouped * 100).toFixed(1)}% tournées ${r.trips} km/cmd ${r.kmPer.toFixed(2)} paie/cmd ${Math.round(r.payPer)} économie ${Math.round(r.save)} (${(r.save / r.sep * 100).toFixed(1)}%) total ${r.avgTot.toFixed(1)} p90 ${r.p90Tot.toFixed(0)} retard ${r.avgDelay.toFixed(1)} >15 ${(r.late15 * 100).toFixed(1)}% >30 ${(r.late30 * 100).toFixed(1)}% sac ${r.avgBag.toFixed(0)}/${r.p95Bag.toFixed(0)} attR ${r.avgWait.toFixed(1)} ch/h ${Math.round(r.drvH)} occ ${(r.util * 100).toFixed(0)}% cpu ${r.cpuAvg.toFixed(1)}/${r.cpuP95.toFixed(1)}/${r.cpuMax.toFixed(0)} cap ${r.capped} dbl ${r.dbl} max ${r.maxAct} rest ${r.undone}`;
 

@@ -21,8 +21,8 @@ R = plan([food('a', at(0, 0), at(12, 0)), food('b', at(0, 0), at(-12, 0))], [drv
 t('directions opposées et lointaines : deux chauffeurs, avec la raison', R.offers.length === 2 && R.decisions.every(d => ['delay', 'cost'].includes(d.reason)), R.decisions);
 // 2) jusqu'à 5 commandes, plafond réglable, véhicule
 const five = () => Array.from({ length: 5 }, (_, i) => food('f' + i, at(0, 0), at(3 + i * .05, .05 * i), { rid: 'R1' }));
-R = plan(five(), [drv('d1', at(0, .1))]); t('5 commandes proches : un seul chauffeur', R.offers.length === 1 && R.offers[0].oids.length === 5, R.offers);
-R = plan(five(), [drv('d1', at(0, .1))], { maxOrders: 3 }); t('plafond réglé à 3 : jamais plus de 3', R.offers[0].oids.length === 3, R.offers);
+R = plan(five(), [drv('d1', at(0, .1))], { maxDelayMin: 15 }); t('5 commandes proches : un seul chauffeur', R.offers.length === 1 && R.offers[0].oids.length === 5, R.offers);
+R = plan(five(), [drv('d1', at(0, .1))], { maxOrders: 3, maxDelayMin: 15 }); t('plafond réglé à 3 : jamais plus de 3', R.offers[0].oids.length === 3, R.offers);
 R = plan(five(), [drv('d1', at(0, .1), { veh: 2 })]); t('vélo : 2 commandes au plus', R.offers[0].oids.length === 2, R.offers);
 R = plan(five(), [1, 2, 3, 4, 5].map(i => drv('d' + i, at(0, i / 10))), { batch: false }); t('regroupement arrêté : une commande par chauffeur', R.offers.length === 5 && R.offers.every(o => o.kind === 'single'), R.offers);
 // 3) tournée en cours
@@ -40,12 +40,13 @@ t('chauffeur « taxi seulement » : aucun repas', !plan([food('n', at(0, 0), at(
 t('GPS perdu depuis 15 min : aucune offre', !plan([food('n', at(0, 0), at(5, 0))], [drv('d1', at(0, 0), { at: now - 15 * min })]).offers.length);
 R = plan([food('n', at(0, 0), at(5, 0), { tried: ['d1'] })], [drv('d1', at(0, 0)), drv('d2', at(1, 0))]); t('refusée par d1 : proposée à d2', R.offers[0]?.pid === 'd2', R.offers);
 R = plan([food('p', at(0, 0), at(5, 0), { disp: { pid: 'd1', until: now + 20e3 } }), food('n', at(0, 0), at(5, 0))], [drv('d1', at(0, 0))]); t('offre en attente : ni la commande ni le chauffeur ne reçoivent une 2e offre', !R.offers.length, R.offers);
-R = plan([food('n', at(0, 0), at(5, 0), { rstatus: 'accepted', prepAt: now, prep: 40 })], [drv('d1', at(0, 0))]); t('repas prêt dans 40 min : le chauffeur n’est pas envoyé trop tôt', R.decisions[0].action === 'wait', R.decisions);
+R = plan([food('n', at(0, 0), at(5, 0), { rstatus: 'accepted', prepAt: now, prep: 40 })], [drv('d1', at(0, 0))]); t('repas prêt dans 40 min : le chauffeur n’est pas envoyé trop tôt (pas encore planifié, horizon)', !R.offers.length && (!R.decisions.length || R.decisions[0].action === 'wait'), R.decisions);
+R = plan([food('n', at(0, 0), at(5, 0), { rstatus: 'accepted', prepAt: now, prep: 11 })], [drv('d1', at(0, 0))]); t('repas prêt dans 11 min : planifié, départ calculé pour arriver à l’heure', R.decisions[0]?.action === 'wait' && R.offers[0]?.startAt > now, R.decisions);
 // 5) propriétés vérifiées sur 400 situations au hasard
 { const G = rng(42), bad = []; let nOff = 0, nGrp = 0;
   for (let k = 0; k < 400; k++) { const peak = false, n = 2 + Math.floor(G() * 9), O = Array.from({ length: n }, (_, i) => food('o' + i, at(G.n(0, 2), G.n(0, 2)), at(G.n(0, 5), G.n(0, 5)), { rid: 'R' + Math.floor(G() * 4), rstatus: 'accepted', prepAt: now - G() * 10 * min, prep: 10 + Math.floor(G() * 20) }));
     const a = food('act', at(G.n(0, 1), 0), at(G.n(0, 5), G.n(0, 5)), { status: 2, pid: 'd0', ts: { pk: now - 3 * min } }), DR = Array.from({ length: 1 + Math.floor(G() * 6) }, (_, i) => drv('d' + i, at(G.n(0, 3), G.n(0, 3)), { active: i ? [] : ['act'], veh: i % 3 }));
-    const cfg = cleanCfg({ peakOn: false }), P = plan([...O, a], DR, { peakOn: false }), seen = new Set(), dr = new Set();
+    const cfg = cleanCfg({ peakOn: false, horizonMin: 45, maxDelayMin: 12 }), P = plan([...O, a], DR, { peakOn: false, horizonMin: 45, maxDelayMin: 12 }), seen = new Set(), dr = new Set();
     for (const f of P.offers) { nOff++; if (f.kind !== 'single') nGrp++; if (dr.has(f.pid)) bad.push(['2 offres', k]); dr.add(f.pid);
       for (const i of f.oids) { if (seen.has(i)) bad.push(['commande en double', k]); seen.add(i); }
       const all = [...f.oids, ...f.with]; if (all.length > ({ 0: 5, 1: 3, 2: 2 })[DR.find(d => d.id === f.pid).veh]) bad.push(['capacité', k]);
@@ -58,13 +59,13 @@ R = plan([food('n', at(0, 0), at(5, 0), { rstatus: 'accepted', prepAt: now, prep
   t(`400 situations au hasard (${nOff} offres, ${nGrp} regroupements) : pas de doublon, capacité, ordre, paie minimale, retard`, !bad.length && nGrp > 100, bad.slice(0, 5)); }
 // 6) écart avec la meilleure solution possible (recherche complète, petites situations)
 { const G = rng(7); let sumH = 0, sumB = 0, n = 0, nG = 0;
-  for (let k = 0; k < 60; k++) { const O = Array.from({ length: 4 }, (_, i) => food('o' + i, at(G.n(0, 1), G.n(0, 1)), at(4 + G.n(0, 1.5), G.n(0, 2)), { rid: 'R' + (i % 2), rstatus: 'accepted', prepAt: now, prep: 10 + Math.floor(G() * 8) })), D = Array.from({ length: 4 }, (_, i) => drv('d' + i, at(G.n(0, 2), G.n(0, 2)))), cfg = { peakOn: false, costKm: 0, target: 0, maxEvals: 1e6 };
+  for (let k = 0; k < 60; k++) { const O = Array.from({ length: 4 }, (_, i) => food('o' + i, at(G.n(0, 1), G.n(0, 1)), at(4 + G.n(0, 1.5), G.n(0, 2)), { rid: 'R' + (i % 2), rstatus: 'accepted', prepAt: now, prep: 10 + Math.floor(G() * 8) })), D = Array.from({ length: 4 }, (_, i) => drv('d' + i, at(G.n(0, 2), G.n(0, 2)))), cfg = { peakOn: false, costKm: 0, target: 0, maxEvals: 1e6, maxOps: 5e6, horizonMin: 30, maxDelayMin: 12 };
     const cost = L => L.reduce((a, f) => a + f.pay, 0), h = plan(O, D, cfg); if (h.decisions.some(d => d.kind === 'none')) continue;
     let best = Infinity; const part = (i, gs) => { if (i === 4) { let c = 0; for (const g of gs) { let b = Infinity; for (const d of D) { const r = plan(g, [d], cfg); if (r.offers.length === 1 && r.offers[0].oids.length === g.length) b = Math.min(b, r.offers[0].pay); } c += b; } best = Math.min(best, c); return; } gs.forEach((g, q) => part(i + 1, gs.map((x, y) => y === q ? [...x, O[i]] : x))); part(i + 1, [...gs, [O[i]]]); }; part(0, []);
     if (best < Infinity) { if (h.offers.some(f => f.oids.length > 1)) nG++; sumH += cost(h.offers); sumB += best; n++; } }
   const gap = sumH / sumB - 1; console.log(`  écart moyen de coût avec la recherche complète : ${(gap * 100).toFixed(1)} % sur ${n} situations (dont ${nG} avec regroupement)`); t('répartition proche de la meilleure possible (moins de 12 % d’écart)', gap < .12 && n > 40 && nG > 30, gap); }
 // 7) réglages, pointe, réparation de la paie
-t('réglages hors limites ramenés dans les limites', (c => c.maxOrders === 5 && c.maxDelayMin === 12 && c.minExtra === 0)(cleanCfg({ maxOrders: 50, maxDelayMin: 'x', minExtra: -5 })));
+t('réglages hors limites ramenés dans les limites', (c => c.maxOrders === 5 && c.maxDelayMin === 10 && c.minExtra === 0)(cleanCfg({ maxOrders: 50, maxDelayMin: 'x', minExtra: -5 })));
 t('heures de pointe en heure de Syrie (UTC+3)', isPeak(cleanCfg(), Date.UTC(2027, 0, 12, 11)) && !isPeak(cleanCfg(), Date.UTC(2027, 0, 12, 14)));
 t('principale annulée : la plus chère des restantes repasse à 100 %', JSON.stringify(repairPay([{ id: 'a', status: 1, stack: true, stackPct: 25, fee: 1 }, { id: 'b', status: 1, stack: true, stackPct: 30, fee: 2 }], net)) === '[{"oid":"b","stackPct":100}]');
 t('principale toujours là : rien à réparer', !repairPay([{ id: 'a', status: 1, fee: 1 }, { id: 'b', status: 1, stack: true, stackPct: 30, fee: 2 }], net).length);
@@ -76,7 +77,7 @@ function fakeDb(seed) { const M = new Map(); let ver = 1; const cnt = { r: 0, w:
   const J = (b, s = 200) => ({ ok: s < 400, status: s, json: async () => b, text: async () => JSON.stringify(b) }); let before = null;
   const f = async (u, o = {}) => { const pth = String(u).slice(B.length);
     if (!String(u).startsWith(B)) throw new Error('réseau interdit ' + u);
-    if (pth === ':runQuery') { const q = JSON.parse(o.body).structuredQuery, w = q.where.fieldFilter, x = dec(w.value), L = [...M].filter(([p, e]) => p.startsWith(q.from[0].collectionId + '/') && (w.op === 'IN' ? x.includes(e.d[w.field.fieldPath]) : e.d[w.field.fieldPath] === x)).slice(0, q.limit); cnt.r += Math.max(1, L.length); return J(L.map(([p, e]) => ({ document: { name: 'projects/p/databases/(default)/documents/' + p, updateTime: e.v, fields: F(e.d) } }))); }
+    if (pth === ':runQuery') { const q = JSON.parse(o.body).structuredQuery, W = q.where.compositeFilter ? q.where.compositeFilter.filters.map(x => x.fieldFilter) : [q.where.fieldFilter], ok1 = (w, e) => { const x = dec(w.value); return w.op === 'IN' ? x.includes(e.d[w.field.fieldPath]) : e.d[w.field.fieldPath] === x; }, L = [...M].filter(([p, e]) => p.startsWith(q.from[0].collectionId + '/') && W.every(w => ok1(w, e))).slice(0, q.limit); cnt.r += Math.max(1, L.length); return J(L.map(([p, e]) => ({ document: { name: 'projects/p/databases/(default)/documents/' + p, updateTime: e.v, fields: F(e.d) } }))); }
     if (pth === ':commit') { const W = JSON.parse(o.body).writes; if (before) { const b = before; before = null; b(); }
       const nm = w => w.update.name.split('/documents/')[1]; for (const w of W) { const c = w.currentDocument, e = M.get(nm(w)); if (c && ((c.updateTime && (!e || e.v !== c.updateTime)) || (c.exists === false && e))) return J({ error: 'FAILED_PRECONDITION' }, 400); }
       for (const w of W) { const p = nm(w), e = M.get(p), d = { ...(e ? e.d : {}) }; cnt.w++; cnt.paths.add(p.split('/')[0]); w.updateMask.fieldPaths.forEach(k => { d[k] = w.update.fields[k] ? dec(w.update.fields[k]) : undefined; });
@@ -93,6 +94,9 @@ t('simulation : décision groupée enregistrée, commandes INCHANGÉES', r.engin
 t('simulation : écrit seulement dans dsim et dstat', [...db.cnt.paths].sort().join() === 'dsim,dstat', [...db.cnt.paths]);
 t('compteurs du jour exacts', (v => v.n === 2 && v.g === 2 && v.tripsSaved === 1 && v.sep > v.pay)(db.get('dstat/' + day).v2), db.get('dstat/' + day));
 let w0 = db.cnt.w; await go(db, {}, now + 1000); t('même situation au passage suivant : aucune écriture, chaque commande comptée une seule fois', db.cnt.w === w0 && db.get('dstat/' + day).v2.n === 2, [db.cnt.w, w0]);
+{ const e = fakeDb(seed('sim', { 'orders/tx1': { service: 'taxi', status: 0, from: 'x', to: 'y', fromPos: at(0, 0), toPos: at(4, 0), fee: 1 }, 'orders/nw': { service: 'food', status: 0, rid: 'R9', rstatus: 'new', fromPos: at(0, 0), toPos: at(4, 0), fee: 1 } })); await go(e); t('taxis et repas pas encore acceptés par le restaurant : jamais lus ni planifiés', !e.get('dsim/tx1') && !e.get('dsim/nw') && e.get('dsim/o1'));
+  const r0 = e.cnt.r; const x = await go(e, {}, now + 1000); t('rien de nouveau et aucune décision due : passage arrêté après la lecture des réglages, des repas ouverts et de la fiche d’état', x.skipped === 'same' && e.cnt.r - r0 <= 5, [x, e.cnt.r - r0]);
+  const x2 = await go(e, {}, now + 7 * 60e3); t('au plus tard 6 minutes après : nouveau calcul complet', !x2.skipped, x2); }
 db = fakeDb(seed('live')); b0 = ords(db); r = await go(db); t('« live » sans la clé du propriétaire : toujours simulation', ords(db) === b0 && !r.offers, r);
 { const e = fakeDb({ 'config/dispatch': { mode: 'sim', engine: 'v2' } }); await go(e); t('aucune commande ouverte : 3 lectures seulement', e.cnt.r <= 3 && !e.cnt.w, e.cnt); }
 const L1 = { DISPATCH_LIVE: '1' }; db = fakeDb(seed('live')); r = await go(db, L1); let o1 = db.get('orders/o1'), o2 = db.get('orders/o2');

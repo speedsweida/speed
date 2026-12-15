@@ -19,7 +19,7 @@ jobs:
       - working-directory: tests
         run: npm install --no-audit --no-fund
       - working-directory: tests
-        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node dispatch.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node dispatch2.test.mjs && node dispatch2_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
+        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node dispatch.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node dispatch2.test.mjs && node dispatch2_rules.test.mjs && node dispatch2_live_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
       - name: Propriétaire identifié par son UID Firebase (règles = appli)
         if: always()
         working-directory: tests
@@ -41,6 +41,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - working-directory: tests
         run: npx firebase emulators:exec --only firestore --project speed-load "node --max-old-space-size=6144 load.test.mjs"
+      # Smart Dispatch V2 : journées fictives de 5 000 et 10 000 commandes (moteur seul, aucune base, aucun réseau)
+      - working-directory: tests
+        run: node dispatch2_load.test.mjs
 
   # le site TEL QU'IL EST PUBLIÉ (minifié, versions par fichier) : parcours principaux des 7 applis
   site-publie:

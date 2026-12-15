@@ -2802,7 +2802,10 @@ function nearTick() {
   const onl = me.online && proSt === 'approved', seeOpen = (v === 'pro' && proSt === 'approved' && (me.online || vis)) || (v === 'spro' && proSt === 'approved' && vis);
   // seulement les services que ce chauffeur sait faire : une commande d'un autre métier ne réveille plus son téléphone (lectures)
   // (si la base refuse ce filtre, retour automatique à l'écoute de toutes les commandes libres : rien ne se perd)
-  const svcs = Object.keys(SV).filter(s => SV[s].s.some(k => (me.skills || []).includes(k)) && wk(s)), oKey = openAll || !svcs.length || svcs.length > 30 ? '*' : svcs.join();
+  // Smart Dispatch V2 en mode réel : si Speed Admin a masqué la liste des repas, le serveur propose les repas lui-même et les téléphones
+  // n'écoutent plus les repas ouverts (beaucoup moins de lectures Firebase) ; taxi et autres services inchangés. Réglage par défaut : liste visible.
+  const v2srv = DISPC && DISPC.mode === 'live' && DISPC.liveOn === true && DISPC.engine === 'v2' && DISPC.v2 && DISPC.v2.listFood === false;
+  const svcs = Object.keys(SV).filter(s => SV[s].s.some(k => (me.skills || []).includes(k)) && wk(s) && !(v2srv && s === 'food')), oKey = openAll || !svcs.length || svcs.length > 30 ? '*' : svcs.join();
   if (openStop && oKey !== openKey) { openStop(); openStop = null; }
   if (seeOpen && !openStop) { openKey = oKey; openStop = store.watch('orders', oKey === '*' ? [['status', '==', 0]] : [['status', '==', 0], ['service', 'in', svcs]], d => { W.open = d; mergeOrders(); }, undefined,
     e => { if (oKey !== '*' && !openAll) { openAll = true; try { openStop && openStop(); } catch (x) {} openStop = null; setTimeout(nearTick, 0); } }); }
