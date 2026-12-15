@@ -947,7 +947,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v29-2026-12-15').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v30-2026-12-16').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });
