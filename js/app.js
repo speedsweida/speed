@@ -679,6 +679,7 @@ Object.assign(T.ar, { cxSup: 'دعم Speed', cxCall: 'اتصال', cxMsg: 'مر�
 Object.assign(T.en, { cxSup: 'Speed Support', cxCall: 'Call', cxMsg: 'Message', chPhoto: 'Photo', chVoice: 'Voice message', chLoc: 'My location', chTyping: 'typing…', chClosed: 'Order finished: the conversation is closed (history kept).', chBig: 'File too large.', chFail: 'Could not send. Try again.', chMic: 'Allow the microphone.', chNoLoc: 'Location unavailable.', cxWho: { c: 'Client', p: 'Driver', r: 'Restaurant' }, cxNotReady: 'Calls are not ready yet: reopen the app and try again.' });
 const chatBtn = (oid, pid, r, label) => `<button data-a="chat" data-id="${esc(oid)}" data-p="${esc(pid)}"${r ? ' data-r="1"' : ''}>${esc(label || t('chat'))}${CHAT.unread(oid, pid, r) ? ' <span class="badge" aria-label="!">●</span>' : ''}</button>`;
 const freeFor = o => { const A = pt(o, 'from'); return A ? nearFrom(nearFor(A), A, SV[o.service].s).filter(p => !p.busy && p.id !== o.cid).length : 0; };
+const NO = () => lang === 'ar' ? 'رقم' : 'n°'; // numéro de commande
 // état d'une commande : un seul calcul partout (badge, étapes, historique). Repas : mêmes étapes que la barre ; taxi : termes du taxi.
 const foodN = o => { const r = o.rstatus; return o.status === 3 ? 5 : o.status === 2 || r === 'picked' ? 4 : r === 'ready' ? 3 : r === 'accepted' ? 2 : 1; };
 const stText = o => { const L = T[lang] || T.ar; if (o.status === -1) return t('cancelled'); if (o.service === 'food' && o.rid) return t('fsteps')[foodN(o) - 1]; if (o.service === 'taxi') return L.stTaxi[o.status] || '';
@@ -885,7 +886,6 @@ const stackPct = () => Math.min(100, Math.max(10, +cfg.stackPct || 50));
 const stackF = o => o.stack ? (+o.stackPct || stackPct()) / 100 : (o.disp && o.disp.stack && o.status === 0) ? (+o.disp.sp || stackPct()) / 100 : 1;
 const tipOf = o => Math.max(0, +o.tip || 0), ofBase = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) + (+o.cdisc || 0) - tipOf(o);
 const net = o => ofBase(o) * (1 - comm / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
-const NO = () => lang === 'ar' ? 'رقم' : 'n°'; // numéro de commande
 // Redessine une zone sans perdre ce que la personne est en train de taper (prix, message…)
 function setKeep(el, html) {
   // rien n'a changé : on ne redessine pas (évite le clignotement) ; pendant un glissement, on attend la fin du geste
