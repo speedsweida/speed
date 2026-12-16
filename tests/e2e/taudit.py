@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 import json, os, sys, time
 now=int(time.time()*1000); OUT=os.environ.get('AUD_OUT',''); PORT=os.environ.get('AUD_PORT','8766'); BASE=f'http://localhost:{PORT}/'
 SIZES=[tuple(map(int,s.split('x'))) for s in os.environ.get('AUD_SIZES','320x568,390x844').split(',')]
-LANGS=os.environ.get('AUD_LANGS','ar').split(','); ONLY=[x for x in os.environ.get('AUD_ONLY','').split(',') if x]; STRICT=os.environ.get('AUD_STRICT','1')=='1'
+LANGS=os.environ.get('AUD_LANGS','ar').split(','); THEMES=os.environ.get('AUD_THEMES','').split(','); ONLY=[x for x in os.environ.get('AUD_ONLY','').split(',') if x]; STRICT=os.environ.get('AUD_STRICT','1')=='1'
 def osrm(r):
     import re
     m=re.search(r'/driving/([^?]+)',r.request.url); P=[tuple(map(float,c.split(','))) for c in m.group(1).split(';')]; L=[]
@@ -89,26 +89,26 @@ S=[ # nom, compte, adresse, données, actions
  *[(f'fleet-{i}','flX','?app=fleet',{'taxi':1},[clk(f'[data-ft="{i}"]')]) for i in range(8)],
  *[(f'pro-{i}','spX','?app=pro',{},[clk(f'[data-spt-tab="{i}"]')]) for i in range(7)],
  ('support-liste','adm','support.html',{'food':1},[]),('support-conv','adm','support.html',{'food':1},[clk('[data-dkc="s1"]')]),
- *[(f'admin-{s}','adm','#gestion-be34863c',{'taxi':0,'food':1},[clk(f'[data-asec="{s}"]')]) for s in ['dash','orders','drivers','restos','clients','fleets','finance','support','dispatch','tarifs','team','map']]]
+ *[(f'admin-{s}','adm','#gestion-be34863c',{'taxi':0,'food':1},[clk(f'[data-asec="{s}"]')]) for s in ['dash','orders','drivers','restos','clients','fleets','finance','support','dispatch','settings','cash','treso','billing','cities','growth','contracts','connect','profit','help','tech','secu','team','map']]]
 def run():
     tot=0; res={}
     with sync_playwright() as p:
         b=p.chromium.launch()
-        for lang in LANGS:
+        for lang,th in [(l,t) for l in LANGS for t in THEMES]:
             for (w,h) in SIZES:
                 for name,uid,url,sd,acts in S:
                     if ONLY and not any(name.startswith(o) for o in ONLY): continue
                     ctx=b.new_context(viewport={'width':w,'height':h},geolocation={'latitude':32.7182,'longitude':36.5711},permissions=['geolocation'],service_workers='block',has_touch=w<800,is_mobile=w<800); errs=[]
-                    s0=ctx.new_page(); s0.goto(BASE+'legal.html'); d=seed(**sd); s0.evaluate("([d,l,o])=>{localStorage.setItem('osgo-demo-db',d);localStorage.setItem('osgo-lang',l);localStorage.setItem('osgo-sdlang',l);localStorage.setItem('osgo-guide-seen','1');localStorage.setItem('osgo-pro',o)}",[json.dumps(d),lang,json.dumps({'name':'كمال الحلبي','phone':'','skills':['taxi','food'],'at':C,'rad':10,'veh':0,'online':bool(sd.get('online'))}) if uid=='drvX' else 'null']); s0.close()
+                    s0=ctx.new_page(); s0.goto(BASE+'legal.html'); d=seed(**sd); s0.evaluate("([d,l,o,t])=>{localStorage.setItem('osgo-demo-db',d);localStorage.setItem('osgo-lang',l);localStorage.setItem('osgo-sdlang',l);localStorage.setItem('osgo-guide-seen','1');localStorage.setItem('osgo-pro',o);if(t){localStorage.setItem('osgo-theme',t);localStorage.setItem('osgo-sdtheme',t);localStorage.setItem('osgo-drvth',t)}}",[json.dumps(d),lang,json.dumps({'name':'كمال الحلبي','phone':'','skills':['taxi','food'],'at':C,'rad':10,'veh':0,'online':bool(sd.get('online'))}) if uid=='drvX' else 'null',th]); s0.close()
                     pg=ctx.new_page(); pg.on('pageerror',lambda e:errs.append(str(e)[:160])); route(pg)
                     pg.add_init_script("sessionStorage.setItem('osgo-demo-admin','1')" if uid=='adm' else f"sessionStorage.setItem('osgo-demo-uid','{uid}');sessionStorage.setItem('osgo-demo-user','{uid}@t')")
                     pg.goto(BASE+url); pg.wait_for_timeout(1500)
                     pg.evaluate("document.querySelectorAll('.gtourw [data-g],.gtour [data-g=\"skip\"]').forEach(b=>{if(/skip|close|x/.test(b.dataset.g))b.click()})")
                     for a in acts: a(pg); pg.wait_for_timeout(450)
                     pg.wait_for_timeout(500)
-                    if OUT: os.makedirs(OUT,exist_ok=True); pg.screenshot(path=f'{OUT}/{name}-{lang}-{w}.png')
+                    if OUT: os.makedirs(OUT,exist_ok=True); pg.screenshot(path=f'{OUT}/{name}-{lang}-{w}{th and '-'+th}.png')
                     r=pg.evaluate(CHECK.replace('W=innerWidth,H=innerHeight',f'W={w},H=innerHeight').replace('if(se.scrollWidth>W+2)','if(Math.max(se.scrollWidth,innerWidth)>W+2)'))+['erreur JS '+e for e in errs]
-                    for x in r: res.setdefault(x,[]).append(f'{name} {lang} {w}x{h}'); tot+=1
+                    for x in r: res.setdefault(x,[]).append(f'{name} {lang} {w}x{h} {th}'); tot+=1
                     ctx.close()
         b.close()
     return tot,res
