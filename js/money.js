@@ -13,10 +13,13 @@ export function split(o, comm) { const b = baseC(o), dr = Math.round((b - Math.r
  * from : date (ms) à partir de laquelle la formule unique s'applique, fixée une seule fois par le propriétaire (config/cash.grpFrom).
  * Avant cette date — ou tant qu'elle n'est pas fixée — l'ancien montant de Speed Admin est gardé : aucun ancien solde ne change tout seul.
  */
-export function cashDue(o, comm, from) {
+export function cashDue(o, comm, from, drvPct) {
   if (o.status !== 3 || o.paid === 'wallet') return 0;
-  return from && (+o.doneAt || 0) >= from ? split(o, comm).speed : legacy(o, comm);
+  return from && (+o.doneAt || 0) >= from ? split(o, comm).speed : drvPct ? legacyDrv(o, comm, drvPct) : legacy(o, comm);
 }
+/** ancien calcul de Speed Driver et Speed Fleet (drvPct : part groupée par défaut). Gardé pour les anciennes commandes : la dette affichée au
+ *  chauffeur ne monte jamais toute seule, et personne n'est bloqué par la limite d'espèces à cause d'un nouveau calcul. */
+const legacyDrv = (o, comm, pct) => baseC(o) / 100 * comm / 100 * (o.stack ? (+o.stackPct || pct) / 100 : 1);
 /** ancien calcul de Speed Admin : ni la part des commandes groupées, ni la réduction du code promo */
 const legacy = (o, comm) => Math.round((o.service === 'food' && o.fee != null ? c100(o.fee) : Math.max(0, c100(o.total) - tipC(o))) * comm / 100) / 100;
 /** Recette de Speed sur la livraison : montant réellement réclamé (même règle de date pour les espèces). */

@@ -895,7 +895,7 @@ const stackF = o => o.stack ? (+o.stackPct || stackPct()) / 100 : (o.disp && o.d
 const tipOf = o => Math.max(0, +o.tip || 0), ofBase = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) + (+o.cdisc || 0) - tipOf(o);
 const net = o => ofBase(o) * (1 - comm / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
 // espèces à reverser à Speed : formule unique (js/money.js), la même dans Speed Admin, Speed Fleet et les relevés
-const cashDue = o => dueOf(o, comm, +cfg.grpFrom || 0);
+const cashDue = o => dueOf(o, comm, +cfg.grpFrom || 0, stackPct()); // anciennes commandes : ancien montant de Speed Driver, inchangé
 // Redessine une zone sans perdre ce que la personne est en train de taper (prix, message…)
 function setKeep(el, html) {
   // rien n'a changé : on ne redessine pas (évite le clignotement) ; pendant un glissement, on attend la fin du geste
