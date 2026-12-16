@@ -23,6 +23,6 @@ with sync_playwright() as p:
         A.fill('[data-dp2="maxOrders"]','9'); A.dispatch_event('[data-dp2="maxOrders"]','change'); A.fill('[data-dp2="maxDelayMin"]','10'); A.dispatch_event('[data-dp2="maxDelayMin"]','change'); A.fill('[data-dp2="peak"]','12-15, 20-23'); A.dispatch_event('[data-dp2="peak"]','change')
         assert A.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), 'débordement'
         A.screenshot(path=f'{SHOT}/admin-v2-{lang}-{W}.png', full_page=True); A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(500)
-        c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']; d=c['dispatch']; assert d['engine']=='v2' and d['mode']=='sim' and d['v2']['maxOrders']==5 and d['v2']['maxDelayMin']==10 and d['v2']['target']==90 and d['v2']['peak']==[[12,15],[20,23]], d
+        c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']; d=c['dispatch']; assert d['engine']=='v2' and d['mode']=='sim' and d['v2']['maxOrders']==5 and d['v2']['maxDelayMin']==10 and d['v2']['target']==90 and d['v2']['peak']==[{'a':12,'b':15},{'a':20,'b':23}], d
         assert c['tarifs']==seed['config']['tarifs'], 'tarifs jamais modifiés'; ctx.close()
     print('errs',errs); assert not errs; b.close(); print('OK tdisp2adm')
