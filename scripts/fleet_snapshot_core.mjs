@@ -117,7 +117,9 @@ function expectedFleetSplit(before) {
   }
   // Empty-account initialization is only a pre-cutover operation. A missing
   // account after cutover is an integrity incident, not a balance of zero.
-  const privacyKnown = before.scope.includes('fleetPrivacy');
+  // A missing scope is NOT proof that the marker is absent. Require the
+  // marker collection even for legacy nonempty accounts and no-op verification.
+  if (!before.scope.includes('fleetPrivacy')) throw new Error('unverified fleet privacy scope');
   const privacyState = (expected.collections.fleetPrivacy || []).find(d => id(d) === 'state');
   const complete = privacyState?.fields?.complete;
   // A malformed marker is not a verified migration state, even if every
@@ -125,16 +127,14 @@ function expectedFleetSplit(before) {
   if (privacyState && canonical(complete ?? null) !== canonical({booleanValue:false}) &&
       canonical(complete ?? null) !== canonical({booleanValue:true}))
     throw new Error('invalid fleet privacy marker');
-  const beforeCutover = privacyKnown && (!privacyState ||
-    canonical(complete ?? null) === canonical({booleanValue:false}));
+  const beforeCutover = !privacyState ||
+    canonical(complete ?? null) === canonical({booleanValue:false});
   for (const fleet of fleets) {
     const fields = fleet.fields || {}, moved = Object.fromEntries(fleetFinancialKeys.filter(k => Object.hasOwn(fields,k)).map(k => [k,fields[k]]));
     const existing = byId.get(id(fleet));
     const hasLegacy = Object.keys(moved).length > 0;
     if (privacyState && !beforeCutover && (hasLegacy || !existing))
       throw new Error('fleet integrity incident after or outside verified cutover');
-    if (!existing && !hasLegacy && !beforeCutover)
-      throw new Error('empty legacy account requires verified pre-cutover inventory');
     if (hasLegacy && existing && canonical(existing.fields || {}) !== canonical(moved))
       throw new Error('conflicting private fleet');
     if (!existing) accounts.push({name:root+'/fleetaccounts/'+id(fleet),fields:moved});
@@ -670,7 +670,7 @@ function hierarchyPlanSelfTest(){
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
   const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
   const share={integerValue:'0'}, status={stringValue:'approved'};
-  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],documents:[
     d('fleets/a',{share,status}),d('fleets/a/history/x',{share}),
     d('fleets/deleted/history/y',{share}),d('orders/o',{share})],
     missingParents:[root+'/fleets/deleted']};
@@ -717,7 +717,7 @@ function hierarchySplitSelfTest(){
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
   const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
   const share={integerValue:'0'}, status={stringValue:'approved'}, amount={integerValue:'9223372036854775807'};
-  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],documents:[
     d('fleets/a',{share,status}),d('fleets/a/history/x',{amount}),
     d('fleets/deleted/history/y',{amount}),d('orders/o',{amount})],
     missingParents:[root+'/fleets/deleted']};
@@ -783,7 +783,7 @@ function hierarchyResumeSelfTest(){
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
   const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
   const share={integerValue:'0'}, exp={arrayValue:{values:[]}}, status={stringValue:'approved'}, other={integerValue:'9223372036854775807'};
-  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],documents:[
     d('fleets/a',{share,status}),d('fleets/b',{exp,status}),d('fleetaccounts/b',{exp}),
     d('fleets/c',{status}),d('orders/o',{other}),d('fleets/a/history/x',{other}),d('fleetaccounts/c',{})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
@@ -934,7 +934,7 @@ async function demoMigrationStepSelfTest(){
   const root='projects/demo-fleet/databases/(default)/documents', at='2026-12-14T00:00:00.000001Z', later='2026-12-14T00:00:00.000002Z';
   const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:at});
   const share={integerValue:'0'},exp={arrayValue:{values:[]}},total={integerValue:'9223372036854775807'};
-  const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','orders'],documents:[
+  const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],documents:[
     d('fleets/a',{share}),d('fleets/b',{exp}),d('orders/o',{total})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
   const move=(s,id,key)=>{const b=clone(s),p=b.documents.find(x=>x.name===root+'/fleets/'+id);
@@ -1046,7 +1046,7 @@ function retiredFleetSelfTest() {
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-14T00:00:00Z';
   const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:readTime});
   const share={integerValue:'0'}, exp={arrayValue:{values:[]}};
-  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','deleted','orders'],
+  const a={version:1,root,readTime,scope:['fleets','fleetaccounts','deleted','orders','fleetPrivacy'],
     documents:[d('fleets/live',{share}),d('fleetaccounts/retired',{share,exp}),
       d('deleted/retired',{fleetRetired:{booleanValue:true}}),d('orders/o',{total:{integerValue:'99'}})],
     missingParents:[]};
@@ -1142,10 +1142,18 @@ async function emptyLegacyAccountSelfTest(){
   bad=clone(b);bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:true}}));assert(planFleetHierarchyWrites(bad).length===0&&verifyFleetHierarchySplit(bad,bad));
   bad=clone(a);bad.documents[0].fields.share={integerValue:'0'};bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:true}}));await rejects(()=>planFleetHierarchyWrites(bad));
   bad=clone(a);bad.documents.push(d('fleetPrivacy/state/history/x',{}));bad.missingParents.push(root+'/fleetPrivacy/state');await rejects(()=>planFleetHierarchyWrites(bad));
+  // Omitting the marker collection must fail even with legacy values or with
+  // a complete-looking private destination and no writes to perform.
+  bad=clone(a);bad.scope=bad.scope.filter(c=>c!=='fleetPrivacy');bad.documents[0].fields.share={integerValue:'0'};
+  await rejects(()=>planFleetHierarchyWrites(bad));
+  await rejects(()=>planFleetHierarchyResume(bad,bad));
+  bad=clone(b);bad.scope=bad.scope.filter(c=>c!=='fleetPrivacy');
+  await rejects(()=>planFleetHierarchyWrites(bad));
+  await rejects(()=>verifyFleetHierarchySplit(bad,bad));
   return checks;
 }
 async function selfTest() {
-  if(await emptyLegacyAccountSelfTest()!==22)throw Error('empty legacy account fixture count mismatch');
+  if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==9)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
