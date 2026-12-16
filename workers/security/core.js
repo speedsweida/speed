@@ -13,6 +13,7 @@ import { mime } from '../topup/mail.js';
 import { verifyHtml, resetHtml, changedHtml } from './mail.js';
 import { pushEvent } from '../push/push.js';
 import { connectEvent, turnReady } from '../connect/connect.js';
+import { contractsEvent } from '../contracts/contracts.js';
 
 export const PROJECT = 'osgo-soueida';
 export const TELDOM = '@tel.speed-sy.app';
@@ -23,7 +24,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // ---------- utilitaires ----------
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
-async function hmac(env, s) {
+export async function hmac(env, s) {
   if (!env.CODE_KEY) throw Object.assign(new Error('clé des codes absente'), { status: 503 });
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.CODE_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(s)));
@@ -81,10 +82,10 @@ export function fsdb(env, f) {
 }
 
 // ---------- envoi (noreply@ · « Speed Security ») ----------
-async function mail(env, deps, to, subject, html) {
+export async function mail(env, deps, to, subject, html, att) {
   if (!env.SMTP_PASS) return { ok: false, err: 'messagerie non configurée (secret SMTP manquant)' };
   try { const from = env.SMTP_USER || 'noreply@speedsweida.com';
-    await sendMail({ connect: deps.connect, host: env.SMTP_HOST || 'ssl0.ovh.net', port: +(env.SMTP_PORT || 465), user: from, pass: env.SMTP_PASS, from, to, data: mime({ from, fromName: env.SENDER_NAME || 'Speed Security', to, subject, html }) });
+    await sendMail({ connect: deps.connect, host: env.SMTP_HOST || 'ssl0.ovh.net', port: +(env.SMTP_PORT || 465), user: from, pass: env.SMTP_PASS, from, to, data: mime({ from, fromName: env.SENDER_NAME || 'Speed Security', to, subject, html, att }) });
     return { ok: true }; } catch (e) { return { ok: false, err: String(e.message || e).slice(0, 200) }; }
 }
 
@@ -204,7 +205,7 @@ export async function handle(req, env, deps = {}) {
   const out = (s, x) => new Response(JSON.stringify(s === 200 ? { ok: true, ...x } : { ok: false, ...(typeof x === 'string' ? { err: x } : x) }), { status: s, headers: H });
   const url = new URL(req.url);
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: H });
-  if (req.method === 'GET' && url.pathname === '/health') return out(200, { smtp: !!env.SMTP_PASS, key: !!env.CODE_KEY, sa: !!env.GCP_SA || !!env.EMU, turn: turnReady(env), cfUsage: !!(env.CF_ACCOUNT_ID && env.CF_ANALYTICS_TOKEN), ntfy: !!env.NTFY_TOPIC, invoices: true });
+  if (req.method === 'GET' && url.pathname === '/health') return out(200, { smtp: !!env.SMTP_PASS, key: !!env.CODE_KEY, sa: !!env.GCP_SA || !!env.EMU, turn: turnReady(env), cfUsage: !!(env.CF_ACCOUNT_ID && env.CF_ANALYTICS_TOKEN), ntfy: !!env.NTFY_TOPIC, invoices: true, contracts: true });
   if (req.method !== 'POST') return out(405, 'méthode non autorisée');
   if (!okO) return out(403, 'origine non autorisée');
   const ip = req.headers.get('CF-Connecting-IP') || req.headers.get('X-Test-IP') || '0';
@@ -215,7 +216,8 @@ export async function handle(req, env, deps = {}) {
     const p = url.pathname;
     const [s, x] = p === '/v/send' ? await vSend(env, deps, tok, ip) : p === '/v/check' ? await vCheck(env, deps, tok, b.code, ip)
       : p === '/r/start' ? await rStart(env, deps, b.email, ip) : p === '/r/finish' ? await rFinish(env, deps, b.email, b.code, b.pw, ip)
-      : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b) : [404, 'inconnu'];
+      : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b)
+      : p.startsWith('/k/') ? await contractsEvent(env, deps, tok, p.slice(3), b, { ip, ua: req.headers.get('User-Agent') || '' }) : [404, 'inconnu'];
     return out(s, x);
   } catch (e) { return out(e.status || 500, e.status ? e.message : 'erreur du service'); }
 }

@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v28-2026-12-14 — 28e version (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; précédente : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v29-2026-12-15 — 29e version (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -28,6 +28,20 @@ service cloud.firestore {
     // lecture seule pour l'auditeur (aucune écriture)
     function canR(p) { return can(p) || can('audit'); }
     function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    // ---------- Contrats électroniques ----------
+    // Interrupteur config/contracts.on (propriétaire seulement). Éteint ou absent : tout fonctionne comme avant.
+    function ctrOn() { return exists(/databases/$(db)/documents/config/contracts) && get(/databases/$(db)/documents/config/contracts).data.get('on', false) == true; }
+    // Allumé : un compte en attente ne peut plus être activé depuis une appli, même par l'équipe ; seul le serveur l'active, dans la même
+    // opération que la signature du contrat. Comptes déjà validés : suspendre puis réactiver reste possible, comme avant.
+    // ex = compte non concerné (Speed Pro sans taxi ni repas).
+    function ctrGate(ex) { let a = resource.data.get('status', 'pending'); let b = request.resource.data.get('status', 'pending');
+      return a == b || b == 'rejected' || ex || !ctrOn() || b == 'pending' || (a == 'approved' && b == 'suspended') || (a == 'suspended' && b == 'approved' && !ctrEnded()); }
+    // contrat terminé : réactivation seulement par la signature d'un nouveau contrat
+    function ctrEnded() { return exists(/databases/$(db)/documents/onb/$(resource.id)) && get(/databases/$(db)/documents/onb/$(resource.id)).data.get('re', false) == true; }
+    // documents verrouillés dès qu'ils sont envoyés à l'équipe, sauf si elle demande un complément
+    function docsOpen(uid) { return !exists(/databases/$(db)/documents/onb/$(uid)) || get(/databases/$(db)/documents/onb/$(uid)).data.st == 'more'; }
+    // compte actif : seulement les documents que l'équipe a demandé de renouveler
+    function docRedo(uid, k) { return exists(/databases/$(db)/documents/onb/$(uid)) && get(/databases/$(db)/documents/onb/$(uid)).data.st == 'active' && get(/databases/$(db)/documents/onb/$(uid)).data.get('rst', '') == 'open' && k in get(/databases/$(db)/documents/onb/$(uid)).data.get('redo', []); }
     // chauffeur / prestataire validé par l'équipe Speed
     function proOk() { return authed() && exists(/databases/$(db)/documents/pros/$(me())) && get(/databases/$(db)/documents/pros/$(me())).data.get('status', '') == 'approved'; }
     // Taxi / Repas (js/svcperm.js) : un chauffeur ne reçoit ni n'accepte un service que si les 3 niveaux l'autorisent :
@@ -502,7 +516,10 @@ service cloud.firestore {
       // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
                                    || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
-      allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status
+      function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
+      allow update: if (can('drivers') && ctrGate(spx())) || (authed() && uid == me() && request.resource.data.status == resource.data.status
+                        // un chauffeur ne peut pas se faire passer pour un compte Speed Pro (dispensé de contrat)
+                        && request.resource.data.get('kind', '') == resource.data.get('kind', '')
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
                         && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null)
                         // Taxi / Repas : une fois validé, le chauffeur ne peut plus s'ajouter ces qualifications (seule l'équipe Speed le fait) ; préférences limitées à ces 2 services
@@ -534,7 +551,7 @@ service cloud.firestore {
       allow read: if authed() && (uid == me() || canR('drivers') || fsm(uid));
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
-      allow update: if can('drivers') || (authed() && uid == me() && request.resource.data.status == resource.data.status)
+      allow update: if (can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)
                     // employés : véhicules (droit « vehicles ») ; dépenses, parts et contrats (droit « accounts ») ; jamais le nom, le statut ni le code
                     || (fstf(uid, 'vehicles') && changes(['vehicles']))
                     || (fstf(uid, 'accounts') && changes(['exp', 'share', 'shares', 'hmax', 'contracts']));
@@ -665,15 +682,35 @@ service cloud.firestore {
     // Photos d'inscription (identité, selfie, véhicule, carte grise, permis) : la personne (envoi) et l'admin « drivers »
     match /ids/{uid}/photos/{kind} {
       allow read: if authed() && (uid == me() || canR('drivers'));
-      allow create, update: if authed() && uid == me() && (kind == 'check' || !proOk()) && kind in ['id', 'selfie', 'car_out', 'car_in', 'reg', 'lic', 'check', 'cert', 'tools']
+      allow create, update: if authed() && uid == me() && (kind == 'check' || (!proOk() && docsOpen(uid)) || docRedo(uid, kind)) && kind in ['id', 'selfie', 'car_out', 'car_in', 'reg', 'lic', 'check', 'cert', 'tools']
                             && request.resource.data.img is string && request.resource.data.img.size() < 900000;
       allow delete: if can('drivers');
     }
+    // Documents des restaurants, commerces et flottes : la personne les envoie, seule l'équipe concernée les lit
+    match /pdocs/{uid}/f/{kind} {
+      function role() { let d = get(/databases/$(db)/documents/private/$(uid)).data; return d.get('role', 'resto' in d ? 'resto' : ''); }
+      allow read: if authed() && (uid == me() || (role() == 'resto' && canR('restos')) || (role() == 'fleet' && canR('drivers')));
+      allow create, update: if authed() && uid == me()
+                    && ((role() == 'resto' && kind in ['id', 'shop', 'lic', 'creg', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/restos/$(uid)).data.get('status', '') == 'pending')))
+                        || (role() == 'fleet' && kind in ['id', 'creg', 'vehs', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/fleets/$(uid)).data.get('status', '') == 'pending'))))
+                    && request.resource.data.keys().hasOnly(['img', 'at']) && request.resource.data.at is int
+                    && request.resource.data.img is string && request.resource.data.img.size() < 900000 && request.resource.data.img.matches('data:image/(jpeg|png|webp);base64,.*');
+      allow delete: if isOwner();
+    }
+    // Dossier d'activation, modèles, contrats, signatures, journal : écrits SEULEMENT par le serveur (personne d'autre, propriétaire compris).
+    // Un contrat signé ne peut donc être ni modifié ni effacé depuis une appli ; le partenaire lit les siens, l'équipe « contrats » les lit tous.
+    match /onb/{uid} { allow read: if authed() && (uid == me() || canR('drivers') || canR('restos') || can('contracts')); allow write: if false; }
+    match /contracts/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctrsig/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctpl/{id} { allow read: if canR('contracts'); allow write: if false; }
+    match /ctrlog/{id} { allow read: if canR('contracts'); allow write: if false; }
+    match /ctrend/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctrcnt/{id} { allow read, write: if false; }
     // Restaurant : visible par tous, mais n'apparaît aux clients qu'après validation (« status » changé par l'admin seulement)
     match /restos/{uid} {
       allow read: if true;
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && request.resource.data.open == false && !('comm' in request.resource.data) && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'resto') == 'resto';
-      allow update: if can('restos') || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
+      allow update: if (can('restos') && ctrGate(false)) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
                         && request.resource.data.get('branches', []) is list && request.resource.data.get('branches', []).size() <= 5
                         && request.resource.data.get('name', '') == resource.data.get('name', '')
                         && request.resource.data.get('phone', '') == resource.data.get('phone', '')
@@ -1052,7 +1089,7 @@ service cloud.firestore {
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
     match /rulesv/{v} {
-      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14'];
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {
@@ -1074,7 +1111,7 @@ service cloud.firestore {
     match /config/{id} {
       allow read: if true;
       // maintenance : propriétaire seulement ; villes et tarifs : équipe « settings »
-      allow write: if (id == 'maint' && isOwner()) || (id != 'maint' && (can('settings') || (id == 'billing' && can('finance')) || (id == 'cash' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
+      allow write: if (id in ['maint', 'contracts'] && isOwner()) || (!(id in ['maint', 'contracts']) && (can('settings') || (id == 'billing' && can('finance')) || (id == 'cash' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
       // contenus d'aide (guide, conseils, messages, questions) : équipe « assistance » aussi
     }
     // Équipe : chacun lit son propre document ; seul le propriétaire gère l'équipe.
@@ -1086,7 +1123,7 @@ service cloud.firestore {
       allow update: if isOwner() && uid == me() && nd().get('role', '') == 'owner' && nd().get('active', true) != false;
       // membres : toujours « staff », droits et rôle connus ; chaque changement est inscrit dans « teamlog » (même opération)
       allow create, update: if isOwner() && uid != me() && nd().get('role', '') == 'staff'
-                    && nd().get('perms', {}).keys().hasOnly(['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech'])
+                    && nd().get('perms', {}).keys().hasOnly(['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts'])
                     && nd().get('preset', '') in ['', 'region', 'finance', 'dispatch', 'sales', 'support', 'marketing', 'audit']
                     && nd().updAt is int && (resource == null || nd().updAt > resource.data.get('updAt', 0))
                     && !exists(tl()) && existsAfter(tl()) && getAfter(tl()).data.by == me() && getAfter(tl()).data.uid == uid;
