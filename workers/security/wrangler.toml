@@ -18,4 +18,5 @@ SENDER_NAME = "Speed Security"
 API_KEY = "AIzaSyBj2JmKFIIzfe_ZdPNMHOGEJTPRWRQ5WJI"
 # Speed Smart Dispatch : décision toutes les 2 minutes (inactive tant que config/dispatch.mode = "off" ; simulation sinon)
 [triggers]
-crons = ["*/2 * * * *"]
+# minutes impaires : attribution automatique seule (taxi / repas), pour qu'une commande n'attende jamais plus d'une minute
+crons = ["*/2 * * * *", "1-59/2 * * * *"]

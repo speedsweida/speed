@@ -208,7 +208,9 @@ export function initGuide(ctx) {
     if (!on) { if (f) f.hidden = true; return; }
     if (!f) { f = document.createElement('button'); f.type = 'button'; f.id = 'gfab'; f.dataset.g = 'help'; document.body.appendChild(f); }
     // Speed Go : grand bouton sur l'accueil ; pendant une commande, petit bouton en haut (ne cache jamais « Confirmer »)
-    const home = ctx.isClient() && ctx.stage() === 'svc', cl = home, k = L() + cl; f.className = 'gfab' + (cl ? '' : ' mini'); f.hidden = false;
+    const home = ctx.isClient() && ctx.stage() === 'svc', cl = home, k = L() + cl; f.className = 'gfab' + (cl ? '' : ' mini') + (ctx.fabPos ? ' ' + ctx.fabPos() : '');
+    // Store, Fleet, Pro et pages de Driver : rangé dans l'en-tête, il ne flotte plus sur le contenu
+    const host = ctx.fabHost && ctx.fabHost(); if (host) { f.className = 'gfab inbar'; if (f.parentNode !== host) host.prepend(f); } else if (f.parentNode !== document.body) document.body.appendChild(f); f.hidden = false;
     if (f.dataset.k !== k) { f.dataset.k = k; setTimeout(() => setBadge(badge)); f.innerHTML = cl ? `<span aria-hidden="true">❓</span> ${esc(U('help'))}` : '❓'; f.setAttribute('aria-label', U('helpT')); }
   }
   // réponse de l'assistant pour la messagerie Speed Support (même base de questions, état réel de la commande)

@@ -7,6 +7,7 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
+import { autoOne } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -22,6 +23,12 @@ export const MSG = {
   ready: { ar: ['طلبك جاهز 🥡', n => `طلب رقم ${n} جاهز بالمطعم`], en: ['Order ready 🥡', n => `Order #${n} is ready`], fr: ['Commande prête 🥡', n => `La commande n° ${n} est prête`] },
   way: { ar: ['السائق بالطريق 🛵', n => `طلبك رقم ${n} بالطريق لعندك`], en: ['On the way 🛵', n => `Order #${n} is on its way`], fr: ['En route 🛵', n => `La commande n° ${n} est en route`] },
   done: { ar: ['وصل طلبك 🎉', n => `طلب رقم ${n}. صحتين!`], en: ['Delivered 🎉', n => `Order #${n}. Enjoy!`], fr: ['Livrée 🎉', n => `Commande n° ${n}. Bon appétit !`] },
+  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
+  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
+  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
+  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
+  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
+  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   cancel: { ar: ['انلغى الطلب ❌', n => `الطلب رقم ${n} انلغى`], en: ['Order cancelled ❌', n => `Order #${n} was cancelled`], fr: ['Commande annulée ❌', n => `La commande n° ${n} a été annulée`] },
   rejected: { ar: ['المطعم ما قبل الطلب 😔', n => `الطلب رقم ${n}`], en: ['Refused by the restaurant 😔', n => `Order #${n}`], fr: ['Refusée par le restaurant 😔', n => `Commande n° ${n}`] },
   sup_a: { ar: ['رسالة من دعم Speed 💬', t => t], en: ['Message from Speed Support 💬', t => t], fr: ['Message de Speed Support 💬', t => t] },
@@ -95,6 +102,11 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
   return { sent, dropped: bad.length };
 }
 
+// mots d'une course de taxi quand ils existent
+const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
+// proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
+export const offerNotify = (env, deps) => async (pid, o, until) => { const db = rest(env, deps.fetch || fetch); if (await db.once(`${o.id}_offer_${pid}_${until}`, { at: Date.now() })) await sendTo(env, deps, db, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
+
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
 export async function wsAllowed(db, pid, service) {
@@ -111,18 +123,23 @@ export async function pushEvent(env, deps, tok, b) {
   const staff = async () => { const a = await db.get('admins/' + me); return !!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && (a.perms.support || a.perms.orders || a.perms.clients || a.perms.finance)))); };
   if (type === 'order') {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
-    const parties = [o.cid, o.pid, o.rid].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
+    // le chauffeur à qui la commande est ou a été proposée signale son refus ou l'expiration : le suivant est cherché tout de suite
+    const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
+    // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
+    let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id)).act; } catch (e) { console.log('auto', e.message); } }
+    if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto }];
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, 'offer', o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
-      if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, k, o.no || '', { id, url: '/?app=go' }));
+      if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, wordOf(k, o), o.no || '', { id, url: '/?app=go' }));
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
-      if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, 'cancel', o.no || '', { id, url: '/?app=driver' }));
+      if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
     }
+    return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];
