@@ -1644,7 +1644,7 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
 .chatl{overscroll-behavior:contain}.chatf .pri{flex:none}
 /* « Ma position » et le bouton satellite se superposaient en arabe */
 .map .mypos{inset-inline:auto;right:10px;left:auto;bottom:10px}#cform.taxi .map .mypos{bottom:auto;top:10px}
-.stlist .fchips{flex-wrap:wrap!important;overflow:visible!important}.stlist{min-width:0;max-width:100%}
+.stlist .fchips{flex-wrap:wrap!important;overflow:visible!important}.stlist{min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr)}
 /* écrans étroits (320 px) */
 @media (max-width:374px){
   .top{gap:4px;padding-inline:10px}.top .tl{gap:5px}.top .logo{font-size:17px!important}.top .lgi{width:22px;height:22px}

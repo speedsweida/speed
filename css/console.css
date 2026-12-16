@@ -586,3 +586,5 @@ tr.ffrow td{background:var(--bg)}
 @media (max-width:340px){#v-resto.cx .rtabs{grid-auto-columns:minmax(66px,1fr);overflow-x:auto;scrollbar-width:none}#v-resto.cx .rtabs button{font-size:11px;padding-inline:2px}}
 @media (max-width:374px){#v-resto.cx .rsh{gap:8px;padding:10px}#v-resto.cx .rsid{gap:8px}#v-resto.cx .rsav{width:42px;height:42px;font-size:22px}}
 #v-resto.cx .rsid>div{min-width:0}#v-resto.cx #rname2{display:block;unicode-bidi:plaintext;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:341px) and (max-width:430px){html:not([dir=rtl]) #v-resto.cx .rtabs button{font-size:11px;padding-inline:1px}}
+#v-fleet.cx .fvrow,#v-fleet.cx .frow2{flex-wrap:wrap}
