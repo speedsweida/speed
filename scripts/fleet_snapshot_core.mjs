@@ -327,6 +327,18 @@ async function pinnedReaderSelfTest(){
 const fleetMigrationScope = Object.freeze(['fleets','fleetaccounts','fleetPrivacy','fleetorderops','fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes','fstaff','pros','orders','wallets','ledger','tx','private','restos','staff','cashset','buyreq','vouchers','coupons','config','inv','invlog','invprev','refresp','commlog','invgen','stmts','topuplog','cpnuse','treso','tresoproof','wd',
   // Preserve explicit empty scope too after #62/#63; deleted proves retirement.
   'deleted','ctpl','contracts','ctrsig','onb','ctrlog','ctrend','ctrcnt','pdocs','ids','dsim','dstat']);
+// Normalize server timestamps for the independent inventory/capture comparison.
+function hierarchyVersion(doc, readTime) {
+  const stamp=t=>{
+    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
+      throw Error('invalid hierarchy timestamp');
+    const [whole,fraction='']=t.slice(0,-1).split('.');
+    return whole+'.'+fraction.padEnd(9,'0');
+  };
+  const created=stamp(doc.createTime), updated=stamp(doc.updateTime);
+  if(created>updated||updated>stamp(readTime))throw Error('hierarchy version outside pinned snapshot');
+  return [created,updated];
+}
 async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollectionIds,maxRequests=10000,fullDatabase=false}) {
   checkRoot(root);
   if(typeof fullDatabase!=='boolean'||(fullDatabase&&scope!==undefined))throw Error('ambiguous full inventory scope');
@@ -334,7 +346,7 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
   if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(readTime)||
     typeof listDocuments!=='function'||typeof listCollectionIds!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1)throw Error('invalid hierarchy inventory configuration');
   let requests=0;
-  const collections=[],documents=[],missing=[];
+  const collections=[],documents=[],missing=[],versions=[];
   const validSegment=s=>typeof s==='string'&&s.length>0&&s!=='.'&&s!=='..'&&!s.includes('/');
   async function pages(adapter,params,key,consume){
     const tokens=new Set();let pageToken='';
@@ -369,6 +381,7 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
       if(!doc||typeof doc.name!=='string'||!doc.name.startsWith(prefix)||!validSegment(doc.name.slice(prefix.length))||rows.has(doc.name))throw Error('invalid or duplicate hierarchy document');
       const absent=!Object.hasOwn(doc,'createTime')&&!Object.hasOwn(doc,'updateTime')&&!Object.hasOwn(doc,'fields');
       if(!absent&&(typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'))throw Error('incomplete hierarchy document metadata');
+      if(!absent)versions.push([doc.name,...hierarchyVersion(doc,readTime)]);
       rows.set(doc.name,absent);
     });
     for(const [name,absent] of rows){
@@ -380,7 +393,7 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
   }
   for(const id of selected)if(top.includes(id))await visit(root,id,1);
   // No document contents are returned. This is inventory, not backup.
-  return {readTime,scope:selected,topLevelCollections:top,collections:collections.sort(),documents:documents.sort(),missingParents:missing.sort(),requests};
+  return {root,readTime,scope:selected,topLevelCollections:top,collections:collections.sort(),documents:documents.sort(),missingParents:missing.sort(),versions:versions.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0),requests};
 }
 async function hierarchySelfTest(){
   const root='projects/fixture/databases/(default)/documents',readTime='2026-12-13T12:00:00.123456Z';
@@ -398,6 +411,7 @@ async function hierarchySelfTest(){
   assert(i.collections.includes(b+'/history')&&!i.collections.includes(root+'/pros'));
   assert(i.topLevelCollections.join(',')==='fleets,pros');
   assert(!JSON.stringify(i).includes('secret'));
+  assert(i.root===root&&i.versions.length===2&&i.versions.every(v=>v.length===3&&v[1]===v[2]));
   assert(calls.every(q=>q.readTime===readTime)&&calls.filter(q=>q.collectionId).every(q=>q.showMissing===true));
   await rejects(()=>inventoryHierarchy({...base,maxRequests:1}));
   await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async()=>({collectionIds:['fleets'],nextPageToken:'loop'})}));
@@ -406,6 +420,7 @@ async function hierarchySelfTest(){
   await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async()=>({collectionIds:['fleets','fleets']})}));
   await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({error:{code:403}})}));
   await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{name:a,fields:{}}]})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{...row(a),updateTime:'2026-12-13T12:00:01Z'}]})}));
   await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async q=>q.parent===root?{collectionIds:['fleets']}:{}}));
   return checks;
 }
@@ -418,7 +433,7 @@ async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
   contentForVerification(snapshot);
   const {root,readTime}=snapshot;
   const scope=checkScope(snapshot.scope);
-  if(!inventory||inventory.readTime!==readTime||canonical(checkScope(inventory.scope))!==canonical(scope)||
+  if(!inventory||inventory.root!==root||inventory.readTime!==readTime||canonical(checkScope(inventory.scope))!==canonical(scope)||
      typeof readDocument!=='function')throw Error('hierarchy snapshot pin or scope mismatch');
   const validatePaths=(paths,parity)=>{
     if(!Array.isArray(paths)||new Set(paths).size!==paths.length)throw Error('invalid hierarchy paths');
@@ -430,6 +445,23 @@ async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
     return new Set(paths);
   };
   const existing=validatePaths(inventory.documents,0),missing=validatePaths(inventory.missingParents,0),collections=validatePaths(inventory.collections,1);
+  // Match versions as well as paths. A listing/get adapter that accidentally
+  // returns a different revision must not certify a complete backup.
+  if(!Array.isArray(inventory.versions)||inventory.versions.length!==existing.size)
+    throw Error('incomplete hierarchy version inventory');
+  const versions=new Map();
+  for(const row of inventory.versions){
+    if(!Array.isArray(row)||row.length!==3||!existing.has(row[0])||versions.has(row[0]))
+      throw Error('invalid hierarchy version inventory');
+    // Inventory entries are normalized strings without the Z suffix.
+    if(!row.slice(1).every(t=>typeof t==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{9}$/.test(t)))
+      throw Error('invalid hierarchy version inventory');
+    versions.set(row[0],row.slice(1));
+  }
+  const verifyVersion=doc=>{
+    if(canonical(hierarchyVersion(doc,readTime))!==canonical(versions.get(doc.name)))
+      throw Error('hierarchy capture version mismatch');
+  };
   const parentOf=name=>name.slice(0,name.lastIndexOf('/'));
   for(const name of [...existing,...missing]){
     if(existing.has(name)&&missing.has(name))throw Error('ambiguous hierarchy document');
@@ -447,11 +479,12 @@ async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
   if(canonical(topNames)!==canonical([...top.keys()].sort()))throw Error('top-level inventory mismatch');
   const documents=[];
   for(const name of [...existing].sort()){
-    if(top.has(name)){documents.push(JSON.parse(canonical(top.get(name))));continue;}
+    if(top.has(name)){const doc=top.get(name);verifyVersion(doc);documents.push(JSON.parse(canonical(doc)));continue;}
     const doc=await readDocument({name,readTime});
     if(!doc||doc.name!==name||typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'||
        (Object.hasOwn(doc,'fields')&&(!doc.fields||typeof doc.fields!=='object'||Array.isArray(doc.fields))))
       throw Error('invalid descendant snapshot response');
+    verifyVersion(doc);
     documents.push(JSON.parse(canonical(doc)));
   }
   return {version:1,root,readTime,scope,documents,missingParents:[...missing].sort()};
@@ -489,7 +522,7 @@ async function hierarchyCaptureSelfTest(){
   const a=root+'/fleets/a',b=root+'/fleets/b',child=b+'/history/c';
   const row=name=>({name,createTime:readTime,updateTime:readTime,fields:{x:{integerValue:'0'}}});
   const snapshot={version:1,root,readTime,scope:['fleets','fleetaccounts'],collections:{fleets:[row(a)],fleetaccounts:[]}};
-  const inventory={readTime,scope:snapshot.scope,documents:[a,child],missingParents:[b],collections:[root+'/fleets',b+'/history']};
+  const inventory={root,readTime,scope:snapshot.scope,documents:[a,child],missingParents:[b],collections:[root+'/fleets',b+'/history'],versions:[a,child].map(name=>[name,...hierarchyVersion(row(name),readTime)])};
   const calls=[],args={snapshot,inventory,readDocument:async q=>{calls.push(q);return row(q.name);}};
   let checks=0;const assert=x=>{if(!x)throw Error('hierarchy capture fixture failed');checks++;};
   const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed);};
@@ -509,6 +542,13 @@ async function hierarchyCaptureSelfTest(){
   await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>null}));
   await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({name:child,fields:{}})}));
   await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,documents:[a,root+'/pros/x']}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,root:'projects/other/databases/(default)/documents'}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,versions:[]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,inventory:{...inventory,versions:[inventory.versions[0],inventory.versions[0]]}}));
+  await rejects(()=>captureHierarchyDocuments({...args,snapshot:{...snapshot,collections:{...snapshot.collections,fleets:[{...row(a),createTime:'2026-12-13T11:59:59Z'}]}}}));
+  await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),createTime:'2026-12-13T11:59:59Z'})}));
+  await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),updateTime:'2026-12-13T12:00:01Z'})}));
+  assert((await captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),updateTime:'2026-12-13T12:00:00.000000Z'})})).documents.length===2);
   return checks;
 }
 
@@ -962,8 +1002,8 @@ async function selfTest() {
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
-  if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
-  if(await hierarchySelfTest()!==14)throw Error('hierarchy fixture count mismatch');
+  if(await hierarchyCaptureSelfTest()!==22)throw Error('hierarchy capture fixture count mismatch');
+  if(await hierarchySelfTest()!==16)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 32) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 17) throw new Error('fleet split checks failed');
