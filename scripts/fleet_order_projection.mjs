@@ -158,6 +158,51 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
   return plan.action;
 }
 
+// Staging-only group adapter: it does not choose, authorize or accept a
+// dispatch offer. The eventual caller must validate group membership, offer,
+// driver, financial writes and all existing business invariants in this same
+// transaction. Never invoke this from a live application as-is.
+// Buffer all writes until ALL source/projection reads and plans have succeeded.
+// Firestore transactions prohibit reads after writes. A later invalid member
+// therefore cannot leave an earlier member scheduled for mutation.
+async function applyFleetProjectionGroupInTransaction(tx, entries, knownPlaces) {
+  if (!Array.isArray(entries) || entries.length < 2 || entries.length > 5 ||
+      !(knownPlaces instanceof Set) || !tx || typeof tx.get !== 'function' ||
+      typeof tx.update !== 'function' || typeof tx.set !== 'function')
+    throw new Error('invalid group projection transaction');
+  const list = [...entries];
+  const ids = new Set();
+  const firestore = list[0]?.sourceRef?.firestore;
+  if (!firestore) throw new Error('missing group database');
+  for (const entry of list) {
+    if (!entry || !validId(entry.id) || ids.has(entry.id) ||
+        entry.sourceRef?.firestore !== firestore || entry.projectionRef?.firestore !== firestore ||
+        entry.sourceRef?.path !== 'orders/'+entry.id ||
+        entry.projectionRef?.path !== 'fleetorderops/'+entry.id)
+      throw new Error('duplicate or invalid group scope');
+    ids.add(entry.id);
+  }
+  const catalog = new Set(knownPlaces);
+  const plans = list.map(entry => {
+    const writes = [];
+    // Each single-order adapter copies the validated scalar patch and catalog
+    // before its first asynchronous read. No real write method is exposed.
+    const action = applyFleetProjectionPatchInTransaction({
+      get: ref => tx.get(ref),
+      update: (...args) => { writes.push(['update', args]); },
+      set: (...args) => { writes.push(['set', args]); }
+    }, {...entry, knownPlaces: catalog});
+    return action.then(result => ({result,writes}));
+  });
+  const settled = await Promise.allSettled(plans);
+  if (settled.some(p => p.status !== 'fulfilled'))
+    throw new Error('group projection plan rejected');
+  const ready = settled.map(p => p.value);
+  for (const p of ready)
+    for (const [method,args] of p.writes) tx[method](...args);
+  return ready.map(p => p.result);
+}
+
 function reconciliationSelfTest() {
   const places = new Set(['soueida-centre','shahba']);
   const source = {fleet:'old-fleet',pid:'driver',status:1,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',total:90,fee:12};
@@ -298,4 +343,4 @@ function projectionSelfTest() {
   if (inventorySelfTest() !== 18) throw new Error('fleet order inventory count mismatch');
   return checks;
 }
-export {applyFleetProjectionPatchInTransaction, projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest, verifyFleetOrderInventory, inventorySelfTest};
+export {applyFleetProjectionGroupInTransaction, applyFleetProjectionPatchInTransaction, projectFleetOrder, verifyFleetOrderProjection, planFleetOrderProjection, reconcileFleetOrderInTransaction, reconciliationSelfTest, projectionSelfTest, verifyFleetOrderInventory, inventorySelfTest};
