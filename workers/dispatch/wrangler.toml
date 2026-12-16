@@ -1,0 +1,11 @@
+# Service séparé Smart Dispatch V2 — NON publié. Offre gratuite de Cloudflare (aucun service payant).
+# Publication manuelle seulement, après l'accord du propriétaire : `npx wrangler deploy` dans ce dossier, puis les secrets GCP_SA
+# (même compte de service que speed-security) et DISPATCH_SOLO = "1" sur speed-security pour qu'un seul des deux calcule.
+name = "speed-dispatch"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+[vars]
+TICK_MIN = "1"
+[triggers]
+crons = ["* * * * *"]

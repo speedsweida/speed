@@ -296,7 +296,7 @@ export function initFleet(ctx) {
       box.innerHTML = `<div class="fcon"><aside class="fside"><div class="fsn"><img src="icons/fleet.svg" alt="" width="30" height="30"><b>Speed <i>Fleet</i></b><span>${esc(F.name || '')}</span></div>
         <nav class="ftabs">${f('tabs').map((x, i) => tabOk(i) ? `<button data-ft="${i}" class="${i === tab ? 'on' : ''}">${fi(TI[i], 18)}<span>${esc(x)}</span></button>` : '').join('')}</nav>
         <button class="fghost fout" data-acc-out>${fi('out', 18)} <span>${esc(f('out'))}</span></button></aside>
-        <main class="fmain"><header class="fdash"><div><span class="fpt">${esc(F.name || '')}${own() ? '' : ' · ' + esc((ctx.fstaff() || {}).name || '')}</span><h1 id="fttl"></h1></div><button class="fghost fout" data-acc-out title="${esc(f('out'))}">${fi('out', 18)}</button></header>
+        <main class="fmain"><header class="fdash"><div><span class="fpt">${esc(F.name || '')}${own() ? '' : ' · ' + esc((ctx.fstaff() || {}).name || '')}</span><h1 id="fttl"></h1></div>${ctx.ctrBtn ? ctx.ctrBtn() : ''}<button class="fghost fout" data-acc-out title="${esc(f('out'))}">${fi('out', 18)}</button></header>
         <div id="fsvcf"></div><div id="fpane" class="fpane"></div><div id="fmapw" class="fpanel" hidden><div id="fmap"></div><p class="note" id="fmapn"></p></div></main></div>`;
       box.dataset.k = 'dash' + ctx.lang() + (own() ? '' : (ctx.fstaff().perms || []).join());
     }

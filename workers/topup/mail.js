@@ -46,13 +46,15 @@ export function adminHtml({ name, email, phone, amt, rate, ref, id }) {
 }
 
 // message MIME complet : HTML + logo intégré
-export function mime({ from, fromName = 'Speed', to, subject, html, msgId }) {
+export function mime({ from, fromName = 'Speed', to, subject, html, msgId, att }) {
   const bnd = 'spd' + crypto.randomUUID().replace(/-/g, '');
+  // pièce jointe (contrat signé) : { name (ASCII), type, b64 } ; sans pièce jointe, le message est exactement comme avant
+  const mx = att ? 'spm' + crypto.randomUUID().replace(/-/g, '') : '', rel = `Content-Type: multipart/related; boundary="${bnd}"; type="text/html"`;
   return [
     `From: ${subj(fromName)} <${from}>`, `To: <${to}>`, `Subject: ${subj(subject)}`, `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
     `Message-ID: <${msgId || crypto.randomUUID()}@speedsweida.com>`, 'MIME-Version: 1.0', 'Content-Language: ar', 'Auto-Submitted: auto-generated',
-    `Content-Type: multipart/related; boundary="${bnd}"; type="text/html"`, '',
+    ...(att ? [`Content-Type: multipart/mixed; boundary="${mx}"`, '', `--${mx}`, rel] : [rel]), '',
     `--${bnd}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(b64(html)), '',
     `--${bnd}`, 'Content-Type: image/png; name="speed.png"', 'Content-Transfer-Encoding: base64', 'Content-ID: <speedlogo>', 'Content-Disposition: inline; filename="speed.png"', '', wrap(LOGO_PNG_B64), '',
-    `--${bnd}--`, ''].join('\r\n');
+    `--${bnd}--`, '', ...(att ? [`--${mx}`, `Content-Type: ${att.type}; name="${att.name}"`, 'Content-Transfer-Encoding: base64', `Content-Disposition: attachment; filename="${att.name}"`, '', wrap(att.b64), '', `--${mx}--`, ''] : [])].join('\r\n');
 }

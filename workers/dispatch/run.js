@@ -3,6 +3,7 @@
 // le compare à l'ancien système (chauffeur le plus proche à vol d'oiseau) puis au choix réel, et l'enregistre dans « dsim ».
 // Il n'écrit JAMAIS dans les commandes, les paiements ni les soldes. Le mode « réel » reste désactivé sans l'accord du propriétaire.
 import { decide, DEFAULTS } from './engine.js';
+import { runV2 } from './run2.js';
 import { PLD } from '../../js/places.js';
 import { gtoken, fsdb, PROJECT } from '../security/core.js';
 
@@ -21,6 +22,8 @@ export async function runDispatch(env, deps = {}) {
   const db = fsdb(env, f);
   const conf = await db.get('config/dispatch'); const cfg = { ...DEFAULTS, ...((conf && conf.data) || {}) };
   if (cfg.mode !== 'sim' && cfg.mode !== 'live') return { skipped: 'off' };
+  // moteur choisi dans Speed Admin : V1 (par défaut) ou V2 (tournées de 1 à 5 commandes) ; un seul des deux tourne
+  if (cfg.engine === 'v2') return runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec });
   const query = async (coll, field, op, value, limit) => {
     const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) });
     if (!r.ok) throw new Error('lecture impossible ' + coll);

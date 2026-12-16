@@ -9,6 +9,7 @@ import { initSupport } from './support.js?v=__V__';
 import { initDesk, pubName } from './supportdesk.js?v=__V__';
 import { sortOrders } from './ordtabs.js?v=__V__';
 import { initConnectAdmin } from './connectadmin.js?v=__V__';
+import { initContractsAdmin } from './contractsadmin.js?v=__V__';
 import { initDispatchAdmin } from './dispatchadmin.js?v=__V__';
 import { TOPUP_URL, SEC_URL } from './config.js?v=__V__';
 import { estimate as costEst, activity as costAct, budget as costBud, alerts as costAlerts } from './costs.js?v=__V__';
@@ -25,6 +26,10 @@ export function initAdmin(ctx) {
     go: sec => { S.sec = sec; render(); }, eur: x => ctx.eur(x), comm: () => ctx.comm(), rcomm: () => ctx.rcomm(), tickets: () => S.tk || [], who: id => who(id) });
   const CXA = initConnectAdmin({ esc: ctx.esc, lang: () => ctx.lang(), store: () => ctx.store(), can: p => can(p), canR: p => canR(p), conf: () => S.conf, secUrl: SEC_URL, isOwner: () => isOwner(), rerender: () => { if (S.sec === 'connect') ctx.rerender(); },
     diag: async () => { const st = store(); if (st.mode !== 'firebase') return { ok: false, err: 'mode démo' }; const tk = await st.token(); const r = await fetch(SEC_URL + '/c/diag', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: '{}' }); return r.json(); } });
+  // Contrats et documents : l'activation des nouveaux comptes passe par cette rubrique quand elle est en service (config/contracts.on)
+  const KA = initContractsAdmin({ esc: ctx.esc, t: k => ctx.t(k), lang: () => ctx.lang(), store: () => ctx.store(), conf: () => (S.conf || {}).contracts, lists: { pro: () => (S.allPros.length ? S.allPros : ctx.pros()), resto: () => ctx.restos(), fleet: () => S.fleets }, priv: id => priv(id), can: p => can(p), canR: p => canR(p), isOwner: () => isOwner(),
+    comm: () => ctx.comm(), rcomm: id => ctx.rcomm(id), placeAr: id => ((ctx.P || {})[id] || {}).a || '', native: () => (ctx.native ? ctx.native() : null), rerender: () => ctx.rerender() });
+  const viaCtr = id => `<button class="pri" data-aa="ctr-go" data-id="${esc(id)}">📄 ${esc(t('s_contracts'))}</button>`;
   const HA = initHelpAdmin({ esc: ctx.esc, lang: () => ctx.lang(), conf: () => S.conf, canEdit: () => can('support') || can('settings'), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender() });
   const store = () => ctx.store();
   // Speed Support dans Speed Admin : la console des conversations est créée une fois (écoute en temps réel) et gardée entre les affichages
@@ -57,7 +62,7 @@ export function initAdmin(ctx) {
   const hasA = p => { const a = adm(); return !!a && !!(a.perms && a.perms[p]); };
   const canR = p => can(p) || hasA('audit');
   const roOnly = () => hasA('audit') && !isOwner() && !['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support'].some(p => hasA(p));
-  const secs = () => SECTIONS.filter(s => s === 'team' || s === 'tech' ? isOwner() : s === 'cities' ? canR('settings') : s === 'growth' ? can('marketing') || canR('settings') : s === 'dash' ? true : s === 'fleets' ? canR('drivers') : s === 'map' ? canR('drivers') || canR('orders') : s === 'cash' || s === 'treso' || s === 'billing' ? canR('finance') : s === 'company' ? canR('finance') || canR('settings') : s === 'settings' ? canR('settings') || can('marketing') : s === 'clients' || s === 'secu' ? canR('clients') || can('support') : s === 'help' ? can('support') || canR('settings') : s === 'support' ? can('support') || canR('orders') || can('clients') : s === 'connect' ? canR('settings') || canR('orders') || can('support') : s === 'dispatch' ? canR('orders') || canR('settings') : s === 'profit' ? canR('finance') || canR('orders') : canR(s));
+  const secs = () => SECTIONS.filter(s => s === 'team' || s === 'tech' ? isOwner() : s === 'contracts' ? canR('contracts') || (KA.on() && (canR('drivers') || canR('restos'))) : s === 'cities' ? canR('settings') : s === 'growth' ? can('marketing') || canR('settings') : s === 'dash' ? true : s === 'fleets' ? canR('drivers') : s === 'map' ? canR('drivers') || canR('orders') : s === 'cash' || s === 'treso' || s === 'billing' ? canR('finance') : s === 'company' ? canR('finance') || canR('settings') : s === 'settings' ? canR('settings') || can('marketing') : s === 'clients' || s === 'secu' ? canR('clients') || can('support') : s === 'help' ? can('support') || canR('settings') : s === 'support' ? can('support') || canR('orders') || can('clients') : s === 'connect' ? canR('settings') || canR('orders') || can('support') : s === 'dispatch' ? canR('orders') || canR('settings') : s === 'profit' ? canR('finance') || canR('orders') : canR(s));
   // motif obligatoire + historique de la commande (qui, quand, quoi, pourquoi)
   const why = () => { const r = (prompt(t('why_q')) || '').trim(); if (!r) { alert(t('why_req')); return null; } return r.slice(0, 200); };
   const hist = (o, act, w, x) => [...(o.hist || []), { at: Date.now(), by: (adm() || {}).name || ctx.uid(), act, why: w || '', ...(x || {}) }].slice(-40);
@@ -81,7 +86,7 @@ export function initAdmin(ctx) {
   const cph = o => o.cphone || (priv(o.cid).client && priv(o.cid).client.ph) || '';
   const qmatch = (k, ...vals) => { const q = (S.q[k] || '').trim().toLowerCase(); return !q || vals.some(v => String(v || '').toLowerCase().includes(q)); };
   // icônes de navigation (traits simples)
-  const IC = { company: '<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 10h1M14 10h1M9 14h1M14 14h1M10 21v-3h4v3"/>', billing: '<path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 12h7M9 16h7M9 8h3"/>', connect: '<path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="M15 3a6 6 0 0 1 6 6M15 7a2 2 0 0 1 2 2"/>', dispatch: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 0M7 8.3l1.6 7.3M16.6 10.2l-5.8 6"/>', profit: '<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>', support: '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/>', help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>', secu: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>', treso: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4M16 6V4H8v2"/>', growth: '<path d="M3 11l14-6v14L3 13zM17 8h2a2 2 0 0 1 0 4h-2M6 13l1 6h3l-1-5"/>', cities: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/>', tech: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  const IC = { contracts: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h3"/>', company: '<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 10h1M14 10h1M9 14h1M14 14h1M10 21v-3h4v3"/>', billing: '<path d="M6 2h9l4 4v16H6z"/><path d="M14 2v5h5M9 12h7M9 16h7M9 8h3"/>', connect: '<path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/><path d="M15 3a6 6 0 0 1 6 6M15 7a2 2 0 0 1 2 2"/>', dispatch: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="9" cy="18" r="2.5"/><path d="M8 7.5l7.6 0M7 8.3l1.6 7.3M16.6 10.2l-5.8 6"/>', profit: '<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>', support: '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19c0 1.5-2 2.5-5 2.5"/>', help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>', secu: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/>', treso: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4M16 6V4H8v2"/>', growth: '<path d="M3 11l14-6v14L3 13zM17 8h2a2 2 0 0 1 0 4h-2M6 13l1 6h3l-1-5"/>', cities: '<circle cx="12" cy="10" r="3"/><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/>', tech: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
     orders: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>', drivers: '<path d="M5 17h14M6 17l1.5-6h9L18 17"/><circle cx="8" cy="18.5" r="1.5"/><circle cx="16" cy="18.5" r="1.5"/><path d="M9 11l1-3h4l1 3"/>',
     fleets: '<rect x="2" y="7" width="12" height="9" rx="1.5"/><path d="M14 10h4l3 3v3h-7"/><circle cx="6" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>', restos: '<path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M3 9h18"/><path d="M10 20v-5h4v5"/>',
     clients: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.5c1.6.8 2.6 2.6 3 5.5"/>', finance: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><path d="M2.5 10h19"/><path d="M16 15h2"/>',
@@ -97,6 +102,7 @@ export function initAdmin(ctx) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
     await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
     await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+      ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
   const del2 = (kind, id) => S.confirm === kind + id ? `<button class="danger" data-aa="${kind}-del" data-id="${esc(id)}">${esc(t('a_confirmAcc'))}</button>` : `<button class="danger" data-aa="ask" data-k="${kind}" data-id="${esc(id)}">🗑 ${esc(t('a_delAcc'))}</button>`;
@@ -398,7 +404,7 @@ export function initAdmin(ctx) {
     return h;
   }
   const stButtons = (c, x) => {
-    const st = x.status || 'pending', id = esc(x.id); let b = '';
+    const st = x.status || 'pending', id = esc(x.id); let b = ''; if (KA.gated(c === 'd' ? 'pro' : 'resto', x)) return viaCtr(x.id);
     if (st !== 'approved') b += `<button class="pri" data-aa="${c}-st" data-s="approved" data-id="${id}">${esc(t(st === 'pending' ? 'a_ok' : 'a_reactivate'))}</button>`;
     if (st === 'pending') b += `<button data-aa="${c}-st" data-s="rejected" data-id="${id}">${esc(t('a_refuse'))}</button>`;
     if (st === 'approved') b += `<button data-aa="${c}-st" data-s="suspended" data-id="${id}">${esc(t('a_suspend'))}</button>`;
@@ -419,7 +425,7 @@ export function initAdmin(ctx) {
     return S.fleets.slice().sort((a, b) => (a.status === 'pending' ? -1 : 1) - (b.status === 'pending' ? -1 : 1)).map(x => {
       const dr = S.allPros.filter(p => p.fleet === x.id), ord = done.filter(o => o.fleet === x.id);
       return `<div class="card fleetadm"><div class="rq"><div><b>🚖 ${esc(x.name || '')}</b> · ${esc(stLabel(x.status))}<div class="note">${esc(x.owner || '')} · ${esc(x.phone || '')}${x.em ? ' · ' + esc(x.em) : ''}</div><div class="note">${esc(t('fl_n', x.nv || 0, dr.length))} · ${esc(t('fl_trips', ord.length, eur(ord.reduce((s, o) => s + (+o.total || 0), 0))))}</div></div>
-        <div class="acts">${x.status !== 'approved' ? `<button class="pri" data-aa="f-ok" data-id="${esc(x.id)}">${esc(t('a_ok'))}</button>` : ''}${x.status !== 'suspended' ? `<button data-aa="f-no" data-id="${esc(x.id)}">${esc(t('a_suspend'))}</button>` : ''}<button data-aa="f-file" data-id="${esc(x.id)}">${esc(S.open && S.open.id === x.id ? t('a_hide') : t('a_dossier'))}</button>${isOwner() ? del2('f', x.id) : ''}</div></div>${S.open && S.open.id === x.id ? fullFile(x.id, 'fleet', { em: x.em, co: x.name, ph: x.phone, nv: x.nv }) : ''}
+        <div class="acts">${KA.gated('fleet', x) ? viaCtr(x.id) : x.status !== 'approved' ? `<button class="pri" data-aa="f-ok" data-id="${esc(x.id)}">${esc(t('a_ok'))}</button>` : ''}${x.status !== 'suspended' && !KA.gated('fleet', x) ? `<button data-aa="f-no" data-id="${esc(x.id)}">${esc(t('a_suspend'))}</button>` : ''}<button data-aa="f-file" data-id="${esc(x.id)}">${esc(S.open && S.open.id === x.id ? t('a_hide') : t('a_dossier'))}</button>${isOwner() ? del2('f', x.id) : ''}</div></div>${S.open && S.open.id === x.id ? fullFile(x.id, 'fleet', { em: x.em, co: x.name, ph: x.phone, nv: x.nv }) : ''}
         ${fsvcCtl(x)}
         <details><summary>${esc(t('fl_drv'))} (${dr.length})</summary>${dr.length ? `<ul class="fldrv">${dr.map(p => `<li>${esc(p.name || '')} · <span class="note">${esc(stLabel(p.status || 'pending'))}${p.online ? ' · 🟢' : ''}</span></li>`).join('')}</ul>` : `<p class="note">${esc(t('fl_nodrv'))}</p>`}</details></div>`;
     }).join('');
@@ -667,9 +673,9 @@ export function initAdmin(ctx) {
     const pendD = S.allPros.filter(p => (p.status || 'pending') === 'pending').length, pendR = ctx.restos().filter(r => (r.status || 'pending') === 'pending').length, pendF = S.fleets.filter(x => (x.status || 'pending') === 'pending').length;
     const pendFin = S.buys.filter(x => x.status === 'pending').length + S.wds.filter(x => x.status === 'pending').length, pendDash = todoItems().reduce((a, x) => a + x.n, 0) + S.alerts.filter(x => !x.seen).length;
     const ivN = ctx.inv ? ctx.inv().list().filter(i => i.status === 'pending' || i.status === 'dispute').length : 0;
-    const badge = { billing: ivN, dash: pendDash, drivers: pendD, restos: pendR, fleets: pendF, finance: pendFin, support: supN.msgs || 0 };
+    const badge = { contracts: KA.badge(), billing: ivN, dash: pendDash, drivers: pendD, restos: pendR, fleets: pendF, finance: pendFin, support: supN.msgs || 0 };
     // menu latéral structuré par domaine (pilotage, opérations, finance, configuration)
-    const GR = [['g_pilot', ['dash', 'map']], ['g_sup', ['support', 'connect', 'help']], ['g_ops', ['orders', 'drivers', 'fleets', 'restos', 'clients']], ['g_fin', ['finance', 'billing', 'treso', 'cash']], ['g_mkt', ['growth']], ['g_conf', ['cities', 'company', 'settings', 'team', 'tech']]];
+    const GR = [['g_pilot', ['dash', 'map']], ['g_sup', ['support', 'connect', 'help']], ['g_ops', ['orders', 'contracts', 'drivers', 'fleets', 'restos', 'clients']], ['g_fin', ['finance', 'billing', 'treso', 'cash']], ['g_mkt', ['growth']], ['g_conf', ['cities', 'company', 'settings', 'team', 'tech']]];
     const nb = s => `<button data-asec="${s}" class="${s === S.sec ? 'on' : ''}" ${s === S.sec ? 'aria-current="page"' : ''}>${ico(s)}<span>${esc(t('s_' + s))}</span>${badge[s] ? `<i>${badge[s]}</i>` : ''}</button>`;
     $('#anav').innerHTML = GR.map(([g, L]) => { const x = L.filter(s => ss.includes(s)); return x.length ? `<div class="cx-nav-group">${esc(t(g))}</div>${x.map(nb).join('')}` : ''; }).join('') + ss.filter(s => !GR.some(([, L]) => L.includes(s))).map(nb).join('');
     const grp = (GR.find(([, L]) => L.includes(S.sec)) || [''])[0];
@@ -682,10 +688,11 @@ export function initAdmin(ctx) {
     const el = $('#as-' + S.sec), focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.aq : null, tvF = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tv : null;
     if (S.sec === 'map') { if (!el.querySelector('#amap')) el.innerHTML = `<div class="amapw"><div id="amap"></div></div><div id="amapl" class="fpanel"></div>`; drawMap(); }
     if (S.sec === 'tech' && !S.bugW && ctx.store) { S.bugW = true; const st = ctx.store(); st.watch('errlog', [['at', '>=', Date.now() - 14 * 864e5]], d => { S.errlog = d || []; if (S.sec === 'tech') render(); }, 1000); st.watch('bugs', [], d => { S.bugs = d || []; if (S.sec === 'tech') render(); }, 500); }
-    const fn = S.sec === 'map' ? null : { dash, orders, drivers, fleets, restos, clients, finance: () => topupTestCard() + books() + finance(), treso: () => TR.html(), billing: () => (ctx.inv ? ctx.inv().adminHtml() : ''), company: () => (ctx.inv ? ctx.inv().companyHtml() : ''), secu: secuSec, help: () => HA.html(), support: () => SP.html(), connect: () => CXA.html(), dispatch: () => DP.html(), profit: () => DP.profit(), team, cash: cashSec, cities, tech, growth }[S.sec];
+    const fn = S.sec === 'map' ? null : { dash, orders, drivers, fleets, restos, clients, finance: () => topupTestCard() + books() + finance(), treso: () => TR.html(), billing: () => (ctx.inv ? ctx.inv().adminHtml() : ''), company: () => (ctx.inv ? ctx.inv().companyHtml() : ''), secu: secuSec, contracts: () => KA.html(), help: () => HA.html(), support: () => SP.html(), connect: () => CXA.html(), dispatch: () => DP.html(), profit: () => DP.profit(), team, cash: cashSec, cities, tech, growth }[S.sec];
     { const v = document.getElementById('v-admin'); if (v) v.classList.toggle('ro', roOnly()); }
     if (S.sec === 'team' && el.querySelector('#tnew') && el.dataset.lang === lang()) { S.listOnly = true; $('#tlist').innerHTML = team(); S.listOnly = false; $('#tmsg').textContent = S.msg; }
     else if (S.sec === 'support' && SP.tab() === 'conv' && dkRoot && el.contains(dkRoot) && el.dataset.lang === lang()) { if (dkBack && DK.state.sel) DK.select(DK.state.sel); const ch = el.querySelector('.sptabs'); if (ch) { const tmp = document.createElement('div'); tmp.innerHTML = fn(); const nt = tmp.querySelector('.sptabs'); if (nt && nt.innerHTML !== ch.innerHTML) ch.innerHTML = nt.innerHTML; } }
+    else if (S.sec === 'contracts' && KA.typing() && el.dataset.lang === lang()) { /* saisie en cours : rien n'est redessiné */ }
     else if (fn) { el.innerHTML = fn(); el.dataset.lang = lang(); if (S.sec === 'support') { const slot = el.querySelector('#spdesk'); if (slot) { startDesk(); slot.replaceWith(dkRoot); DK.draw(); if (DK.state.sel) DK.select(DK.state.sel); } } }
     const bk = $('#v-admin .back'); if (bk) bk.hidden = true;
     if (focus) { const i = el.querySelector(`[data-aq="${focus}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
@@ -799,6 +806,7 @@ export function initAdmin(ctx) {
     if (a === 'del-go') { S.confirm = null; await delAccount(id); ctx.rerender(); }
     if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(() => {}); }
     if (a === 'd-st' || a === 'r-st') ctx.put(a === 'd-st' ? 'pros' : 'restos', id, { status: b.dataset.s, ...(b.dataset.s !== 'approved' ? (a === 'd-st' ? { online: false } : { open: false }) : {}) }, true);
+    if (a === 'ctr-go') { S.sec = 'contracts'; S.open = null; KA.openFor(id); render(); window.scrollTo(0, 0); return; }
     if (a === 'r-close') ctx.put('restos', id, { open: false }, true);
     if (a === 'v-pre') { $('#vamt').value = b.dataset.v; return; }
     if (a === 'v-copy') { try { await navigator.clipboard.writeText(S.card.code); b.textContent = '✓'; } catch (x) {} return; }
@@ -939,8 +947,8 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v28-2026-12-14').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
-    st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
+    if (isOwner() && st.get) st.get('rulesv', 'v29-2026-12-15').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });
     if (isOwner()) st.watch('admins', [], d => { S.admins = d; ctx.rerender(); });
@@ -952,7 +960,7 @@ export function initAdmin(ctx) {
     if (can('marketing') || canR('finance')) st.watch('coupons', [], d => { S.cpns = d || []; ctx.rerender(); });
     if (can('orders')) st.watch('sos', [], d => { S.sos = d || []; ctx.rerender(); });
     // Smart Dispatch : décisions de la simulation et compteurs du jour
-    if (canR('orders') || canR('settings')) { st.watch('dsim', [], d => { S.dsim = d || []; if (S.sec === 'dispatch' || S.sec === 'profit') ctx.rerender(); }, 200); st.watch('dstat', [], d => { S.dstat = d || []; }, 60); }
+    if (canR('orders') || canR('settings')) { st.watch('dsim', [['at', '>=', Date.now() - 2 * 864e5]], d => { S.dsim = d || []; if (S.sec === 'dispatch' || S.sec === 'profit') ctx.rerender(); }, 200); st.watch('dstat', [['day', '>=', new Date(Date.now() - 32 * 864e5).toISOString().slice(0, 10)]], d => { S.dstat = d || []; if (S.sec === 'dispatch') ctx.rerender(); }, 60); }
     // Speed Support : employés disponibles et commandes accompagnées
     if (can('support') || can('orders') || can('clients')) { st.watch('agents', [], d => { S.agents = d || []; if (S.sec === 'support') ctx.rerender(); }); st.watch('assist', [], d => { S.assist = d || []; if (S.sec === 'support') ctx.rerender(); }, 200); }
     if (canR('finance') && ctx.inv) { ctx.inv().startAdmin(); st.watch('refresp', [], d => { S.resp = d || []; ctx.rerender(); }); }
