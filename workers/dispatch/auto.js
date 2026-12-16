@@ -150,7 +150,7 @@ export async function autoTick(env, deps = {}) {
   deps = { ...deps, fetch: f }; // offre gratuite : 50 requêtes par passage au plus ; le reste attend la minute suivante
   if (!await isAuto(env, await conf(db, clock()))) return { off: true };
   const min = Math.floor(clock() / 60e3), maxN = deps.max || 6, maxC = deps.calls || 32; let n = 0;
-  if (deps.sweep || min % 10 === 0) {
+  if (deps.sweep || (min % 10 === 0 && !deps.noSweep)) {
     const now = clock(), L = await db.query('orders', [['status', 'EQUAL', 0], ['service', 'IN', SVC]], 60), young = L.filter(o => !o.pid && now - Math.max(+o.createdAt || 0, +o.sched || 0) < 3 * 3600e3);
     if (young.length) await db.each(young.map(o => db.up('dq/' + o.id, { at: now, why: 'sweep' }, { exists: false })));
     out.sweep = young.length;
