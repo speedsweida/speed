@@ -120,6 +120,11 @@ function expectedFleetSplit(before) {
   const privacyKnown = before.scope.includes('fleetPrivacy');
   const privacyState = (expected.collections.fleetPrivacy || []).find(d => id(d) === 'state');
   const complete = privacyState?.fields?.complete;
+  // A malformed marker is not a verified migration state, even if every
+  // account happens to exist. Refuse certification as well as planning.
+  if (privacyState && canonical(complete ?? null) !== canonical({booleanValue:false}) &&
+      canonical(complete ?? null) !== canonical({booleanValue:true}))
+    throw new Error('invalid fleet privacy marker');
   const beforeCutover = privacyKnown && (!privacyState ||
     canonical(complete ?? null) === canonical({booleanValue:false}));
   for (const fleet of fleets) {
@@ -643,6 +648,10 @@ function hierarchyForSplit(snapshot) {
     }
   }
   for(const name of missing)if(!parents.has(name))throw Error('missing hierarchy split parent without child');
+  // A missing marker parent with surviving descendants is not the same as
+  // an untouched migration namespace. Stop instead of assuming pre-cutover.
+  if(missing.has(root+'/fleetPrivacy/state'))
+    throw Error('unresolved fleet privacy marker descendants');
   return {root,scope,docs,missing,top};
 }
 // Production must never plan writes from a top-level-only inventory: a missing
@@ -1127,10 +1136,16 @@ async function emptyLegacyAccountSelfTest(){
   bad=clone(a);bad.documents.push(d('fleetaccounts/a/history/x',{}));bad.missingParents.push(root+'/fleetaccounts/a');await rejects(()=>planFleetHierarchyWrites(bad));
   bad=clone(a);bad.documents.push(d('fleetaccounts/a',{share:{integerValue:'7'}}));assert(planFleetHierarchyWrites(bad).length===0);
   bad=clone(a);delete bad.documents[0].updateTime;await rejects(()=>planFleetHierarchyWrites(bad));
+  // Existing accounts cannot turn a malformed state into a certified state.
+  bad=clone(b);bad.documents.push(d('fleetPrivacy/state',{complete:{stringValue:'true'}}));await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(b);bad.documents.push(d('fleetPrivacy/state',{}));await rejects(()=>verifyFleetHierarchySplit(bad,bad));
+  bad=clone(b);bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:true}}));assert(planFleetHierarchyWrites(bad).length===0&&verifyFleetHierarchySplit(bad,bad));
+  bad=clone(a);bad.documents[0].fields.share={integerValue:'0'};bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:true}}));await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(a);bad.documents.push(d('fleetPrivacy/state/history/x',{}));bad.missingParents.push(root+'/fleetPrivacy/state');await rejects(()=>planFleetHierarchyWrites(bad));
   return checks;
 }
 async function selfTest() {
-  if(await emptyLegacyAccountSelfTest()!==17)throw Error('empty legacy account fixture count mismatch');
+  if(await emptyLegacyAccountSelfTest()!==22)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==9)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
