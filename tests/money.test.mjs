@@ -12,6 +12,10 @@ const eq = (a, b) => Math.abs(a - b) < 1e-9;
 t('exemple du rapport : 15 000 livres, 20 %, commission 15 % → 12 450 à reverser', eq(cashDue(food({ fee: 150, stack: true, stackPct: 20 }), 15, 1), 124.5));
 t('commande seule : commission seulement, comme avant', eq(cashDue(food(), 15, 1), .3) && eq(cashDue(food(), 15, 0), .3));
 t('avant la date choisie (ou sans date) : ancien montant gardé, aucun ancien solde ne change', eq(cashDue(food({ stack: true, stackPct: 20 }), 15, 0), .3) && eq(cashDue(food({ stack: true, stackPct: 20, doneAt: 5 }), 15, 10), .3));
+{ const O = []; for (let i = 0; i < 3000; i++) { const st = i % 2 ? { stack: true, stackPct: 10 + i % 91 } : {}, o = i % 3 ? food({ fee: 1 + i / 37, ...st }) : taxi({ total: 2 + i / 50, tip: i % 4 ? 0 : .5, cdisc: i % 7 ? 0 : .3, ...st }); O.push(o); }
+  const oldDrv = o => (o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) + (+o.cdisc || 0) - Math.max(0, +o.tip || 0)) * 15 / 100 * (o.stack ? +o.stackPct / 100 : 1), P = o => o.stack ? +o.stackPct / 100 : 1;
+  t('chauffeur : avant l’activation, sa dette ne bouge pas (3 000 courses, groupées et codes promo compris) : jamais bloqué par un recalcul', O.every(o => Math.abs(cashDue(o, 15, 0, P(o)) - oldDrv(o)) < .0016) && Math.abs(O.reduce((a, o) => a + cashDue(o, 15, 0, P(o)) - oldDrv(o), 0)) < .5);
+  t('après l’activation : même montant pour tous', O.every(o => cashDue(o, 15, 1, P(o)) === cashDue(o, 15, 1))); }
 t('écart ancien affiché pour information', eq(oldGap([food({ stack: true, stackPct: 20 }), food(), food({ stack: true, stackPct: 20, paid: 'wallet' })], 15, 0), 1.36), oldGap([food({ stack: true, stackPct: 20 })], 15, 0));
 t('annulée, refusée, en cours ou payée par solde : rien à reverser en espèces', [{ status: -1 }, { status: 0 }, { status: 1 }, { status: 2 }, { paid: 'wallet' }].every(x => cashDue(food({ stack: true, stackPct: 20, ...x }), 15, 1) === 0));
 t('remboursement du client par Speed : la part du chauffeur et ce qu’il reverse ne changent pas', eq(cashDue(food({ refund: { amt: 7 } }), 15, 1), cashDue(food(), 15, 1)));

@@ -15,6 +15,12 @@ export const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'intege
 
 // textes courts (arabe simple, anglais, français)
 export const MSG = {
+  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
+  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
+  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
+  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
+  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
+  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   order_new: { ar: ['طلب جديد 🔔', n => `وصل طلب جديد رقم ${n}`], en: ['New order 🔔', n => `New order #${n}`], fr: ['Nouvelle commande 🔔', n => `Nouvelle commande n° ${n}`] },
   offer: { ar: ['عرض توصيل 🛵', n => `طلب رقم ${n} بانتظارك، اقبله بسرعة`], en: ['Delivery offer 🛵', n => `Order #${n} is waiting for you`], fr: ['Proposition de course 🛵', n => `La commande n° ${n} vous attend`] },
   acc: { ar: ['تم قبول طلبك ✅', n => `السائق جايي لطلبك رقم ${n}`], en: ['Order accepted ✅', n => `A driver is coming for order #${n}`], fr: ['Commande acceptée ✅', n => `Un chauffeur arrive pour la commande n° ${n}`] },
@@ -103,6 +109,8 @@ export async function wsAllowed(db, pid, service) {
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
   return svcState(p, fp, fd)[service].on;
 }
+// mots d'une course de taxi quand ils existent
+export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
@@ -117,13 +125,13 @@ export async function pushEvent(env, deps, tok, b) {
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, 'offer', o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
-      if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, k, o.no || '', { id, url: '/?app=go' }));
+      if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, wordOf(k, o), o.no || '', { id, url: '/?app=go' }));
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
-      if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, 'cancel', o.no || '', { id, url: '/?app=driver' }));
+      if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
     }
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)

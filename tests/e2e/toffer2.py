@@ -37,7 +37,7 @@ with sync_playwright() as p:
     col=G.evaluate("[getComputedStyle(document.querySelector('.mk.stp.r i')).backgroundColor,getComputedStyle(document.querySelector('.mk.stp.c i')).backgroundColor]"); assert col==['rgb(30, 136, 255)','rgb(34, 197, 94)'], col
     G.wait_for_timeout(800); visible(G); G.screenshot(path=f'{SHOT}/v2-group.png'); G.click('.ofacc'); G.wait_for_timeout(1200)
     s=st(G); assert all(s[k][0]==1 and s[k][1]=='drvX' for k in s) and s['o1'][2] is None and s['o2'][2]==27 and s['o3'][2]==25, s
-    sq=G.inner_text('.stk.seq'); order=[l for l in sq.split('\n') if 'n°' in l]; assert [l.split('n° ')[1][:3] for l in order]==['101','102','103','102','101','103'], order
+    sq=G.inner_text('.stk.seq'); order=[l for l in sq.split('\n') if 'رقم' in l]; assert [l.split('رقم ')[1][:3] for l in order]==['101','102','103','102','101','103'], order
     G.screenshot(path=f'{SHOT}/v2-trip.png')
     # 2) ajout de DEUX commandes à une tournée en cours ; livraison d'abord (o1 déjà récupérée), puis nouveaux retraits
     sq2=['d:o1','p:o4','p:o5','d:o4','d:o5']
@@ -52,7 +52,7 @@ with sync_playwright() as p:
     assert not d['pros']['drvX'].get('refAt'), 'pas de pénalité'; assert not G.query_selector('.of2')
     # … et acceptation : la livraison en cours reste la première étape, puis les nouveaux retraits
     G=page(cur()); G.wait_for_selector('.of2.add'); G.click('.ofacc'); G.wait_for_timeout(1200); s=st(G); assert s['o4'][0]==1 and s['o5'][0]==1 and s['o1'][0]==2, s
-    o=[l.split('n° ')[1][:3] for l in G.inner_text('.stk.seq').split('\n') if 'n°' in l]; assert o==['101','104','105','104','105'], o
+    o=[l.split('رقم ')[1][:3] for l in G.inner_text('.stk.seq').split('\n') if 'رقم' in l]; assert o==['101','104','105','104','105'], o
     G.screenshot(path=f'{SHOT}/v2-after-add.png')
     # 4) une commande du groupe est annulée pendant l'offre : tout ou rien, aucune commande prise à moitié
     G=page(three()); G.wait_for_selector('.of2'); G.evaluate("()=>{const g=document.querySelector('.ofacc');const d=JSON.parse(localStorage.getItem('osgo-demo-db'));d.orders.o2.status=-1;localStorage.setItem('osgo-demo-db',JSON.stringify(d));window.dispatchEvent(new StorageEvent('storage',{key:'osgo-demo-db'}));g.click()}"); G.wait_for_timeout(1500)

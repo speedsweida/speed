@@ -3,6 +3,7 @@
 // L'assistant automatique répond d'abord aux questions simples ; « التحدث مع موظف الدعم » transmet toute la conversation
 // et les informations de la commande à un employé. Hors connexion : les messages partent automatiquement au retour du réseau.
 // Données : sup/{id} (conversation), sup/{id}/m (messages), sup/{id}/f (pièces jointes) — chacun ne voit que ses conversations.
+import { morph } from './morph.js?v=__V__';
 const UI = {
   ar: { ordT: 'الطلب المعني', ordSt: 'الحالة', ordTot: 'المجموع', start: 'اكتب مشكلتك هون، وموظف من فريق Speed رح يرد عليك بهالمحادثة.', sentTeam: 'وصلت رسالتك لفريق الدعم ✓ رح نرد عليك هون بأسرع وقت.', endC: 'إنهاء المحادثة', endQ: 'بدك تنهي هالمحادثة؟ فيك ترجع تكتب بأي وقت.', endedU: 'أنهيت المحادثة.', resolved: 'تم حل المشكلة ✓ إذا لسا في شي، اكتب هون.', more: 'خيارات', old: 'شكاوى سابقة', stx: { bot: 'مع المساعد', wait: 'بانتظار الرد', open: 'جارية', res: 'محلولة', closed: 'منتهية' }, gone: 'ما قدرنا نبعت الرسالة. جرّب مرة تانية.', mine: 'محادثاتي', title: 'دعم Speed', bot: 'المساعد الآلي', wait: 'بانتظار موظف الدعم…', agent: n => `${n} · فريق دعم Speed`, human: 'التحدث مع موظف الدعم', ph: 'اكتب رسالتك…', send: 'إرسال', hist: 'محادثاتي', newC: 'محادثة جديدة', typing: 'موظف الدعم عم يكتب…', read: 'مقروءة', sent: 'أُرسلت', ord: n => `طلب رقم ${n}`, hello: 'أهلين! أنا مساعد Speed 🤖 كيف فيني ساعدك؟ إذا بدك تحكي مع موظف، اضغط «التحدث مع موظف الدعم».', helloO: n => `أهلين! وصلتنا رسالتك عن الطلب رقم ${n}. اكتب شو المشكلة، وموظف من Speed رح يرد عليك هون.`, toHuman: 'تمام، حوّلنا المحادثة لموظف من فريق الدعم مع كل التفاصيل. رح يرد عليك هون بأسرع وقت 🙏', dunno: 'ما قدرت افهم عليك منيح 🙏 عم حوّلك لموظف من فريق الدعم.', closed: 'انتهت المحادثة. اكتب رسالة لتفتحها من جديد.', photo: '📷 صورة', doc: '📄 ملف', voice: '🎤 رسالة صوتية', rec: 'جارٍ التسجيل… اضغط للإرسال', big: 'الملف كبير جداً (الحد 650 كيلوبايت).', micNo: 'ما في إذن للميكروفون.', none: 'ما في محادثات بعد.', newMsg: 'رسالة جديدة من دعم Speed', back: 'رجوع', offline: 'غير متصل: رح تنبعت رسالتك لما يرجع الانترنت.', att: 'إرفاق', you: 'أنت', team: 'فريق دعم Speed' },
   en: { ordT: 'Order concerned', ordSt: 'Status', ordTot: 'Total', start: 'Describe your problem here; a Speed agent will answer in this conversation.', sentTeam: 'Your message reached the support team ✓ We will answer here very soon.', endC: 'End conversation', endQ: 'End this conversation? You can write again at any time.', endedU: 'You ended the conversation.', resolved: 'Problem solved ✓ If anything is left, write here.', more: 'Options', old: 'Previous complaints', stx: { bot: 'with assistant', wait: 'awaiting reply', open: 'ongoing', res: 'resolved', closed: 'closed' }, gone: 'The message could not be sent. Please try again.', mine: 'My conversations', title: 'Speed Support', bot: 'Automatic assistant', wait: 'Waiting for a support agent…', agent: n => `${n} · Speed Support team`, human: 'Talk to a support agent', ph: 'Type your message…', send: 'Send', hist: 'My conversations', newC: 'New conversation', typing: 'The support agent is typing…', read: 'Read', sent: 'Sent', ord: n => `Order #${n}`, hello: 'Hi! I am the Speed assistant 🤖 How can I help? To talk to a person, tap “Talk to a support agent”.', helloO: n => `Hi! We received your message about order #${n}. Tell us the problem and a Speed agent will answer here.`, toHuman: 'OK, the conversation and all details were passed to a support agent. They will answer here very soon 🙏', dunno: 'Sorry, I did not understand 🙏 I am passing you to a support agent.', closed: 'This conversation is closed. Write a message to reopen it.', photo: '📷 Photo', doc: '📄 File', voice: '🎤 Voice message', rec: 'Recording… tap to send', big: 'File too large (650 KB max).', micNo: 'No microphone permission.', none: 'No conversation yet.', newMsg: 'New message from Speed Support', back: 'Back', offline: 'Offline: your message will be sent when the connection is back.', att: 'Attach', you: 'You', team: 'Speed Support team' },
@@ -107,7 +108,11 @@ export function initLiveChat(ctx) {
   function markRead() { const c = conv(); if (!c || !isOpen()) return; if ((c.rU || 0) < (c.cA || 0) || !c.rUt || (c.last && c.last.by === 'a' && c.last.at > (c.rUt || 0))) st().put('sup', c.id, { rU: c.cA || 0, rUt: Date.now() }, true).catch(() => {}); }
 
   // ----- envoyer (un envoi à la fois : un double appui ne crée pas deux conversations) -----
-  function send(txt, att) { const p = q.then(() => doSend(txt, att)).catch(e => { console.warn(e); ctx.toast && ctx.toast(U('gone')); }); q = p; return p; }
+  let pend = [];
+  function send(txt, att) {
+    const w = String(txt || '').trim() && cur && cur.id ? { id: 'tmp', by: 'u', txt: String(txt).trim().slice(0, 2000), at: Date.now(), c: cur.id } : null;
+    if (w) { pend.push(w); draw(); }
+    const p = q.then(() => { pend = pend.filter(x => x !== w); return doSend(txt, att); }).catch(e => { console.warn(e); ctx.toast && ctx.toast(U('gone')); }); q = p; return p; }
   async function doSend(txt, att) {
     txt = String(txt || '').trim().slice(0, 2000); if ((!txt && !att) || !cur) return;
     const label = txt || (att ? U(att.kind === 'img' ? 'photo' : att.kind === 'voice' ? 'voice' : 'doc') : '');
@@ -178,6 +183,7 @@ export function initLiveChat(ctx) {
     if (!oid) return ''; const o = ctx.order ? ctx.order(oid) : null;
     return `<div class="lcord"><span class="lcoi">🧾</span><div><b>${esc(U('ord')(o && o.no || ono || ''))}</b>${o ? `<small>${esc([o.svc, o.what].filter(Boolean).join(' · '))}</small><small>${o.st ? esc(U('ordSt')) + colon() + '<b>' + esc(o.st) + '</b>' : ''}${o.total ? ' · ' + esc(U('ordTot')) + colon() + esc(o.total) : ''}${o.when ? ' · ' + esc(o.when) : ''}</small>` : ''}</div></div>`;
   }
+  const grow = i => { if (!i) return; i.style.height = 'auto'; i.style.height = Math.min(120, i.scrollHeight) + 'px'; };
   function draw() {
     if (!cur && view !== 'list') return;
     let o = document.getElementById('lchat');
@@ -193,26 +199,29 @@ export function initLiveChat(ctx) {
     const c = conv() || { st: cur.human ? 'wait' : 'bot', oid: cur.oid, ono: cur.ono }, ag = safeName(c.aname), now = Date.now();
     const status = !cur.id ? (cur.oid || cur.human ? '' : U('bot')) : c.st === 'open' && ag ? U('agent')(ag) : c.st === 'wait' || c.st === 'open' ? U('wait') : c.st === 'bot' ? U('bot') : (U('stx') || {})[c.st] || '';
     const greet = !cur.id ? [{ by: 'bot', txt: cur.oid ? U('start') : cur.human ? U('start') : U('hello'), at: now }] : [];
-    const list = [...greet, ...msgs], rAt = c.rAt || 0;
+    const list = [...greet, ...msgs, ...pend.filter(x => x.c === cur.id)], rAt = c.rAt || 0;
     const keep = (document.getElementById('lcin') || {}).value || '';
     let lastDay = '';
     const bubbles = list.map(m => { const d = day(m.at), sep = d !== lastDay ? `<div class="lcday">${esc(d)}</div>` : ''; lastDay = d;
-      return sep + (m.by === 'sys' ? `<div class="lcsys">${esc(m.txt)}</div>` : `<div class="lcm ${m.by === 'u' ? 'me' : m.by}">${m.by === 'a' ? `<small class="lcwho">${safeName(m.aname) ? esc(safeName(m.aname)) + ' · ' : ''}${esc(U('team'))}</small>` : m.by === 'bot' ? `<small class="lcwho">🤖 ${esc(U('bot'))}</small>` : ''}${attHtml(m)}${m.txt ? `<p>${esc(m.txt)}</p>` : ''}<small class="lct">${esc(fmt(m.at))}${m.by === 'u' && m.id !== 'tmp' ? ` <span class="lcrd ${rAt >= m.at ? 'on' : ''}" title="${esc(rAt >= m.at ? U('read') : U('sent'))}">${rAt >= m.at ? '✓✓' : '✓'}</span>` : m.by === 'u' ? ' <span class="lcrd">🕓</span>' : ''}</small></div>`); }).join('');
-    o.innerHTML = `<div class="lchead"><button type="button" class="lcx" data-lc="close" aria-label="${esc(U('back'))}">←</button>
+      return sep + (m.by === 'sys' ? `<div class="lcsys">${esc(m.txt)}</div>` : `<div class="lcm ${m.by === 'u' ? 'me' : m.by}">${m.by === 'a' ? `<small class="lcwho">${safeName(m.aname) ? esc(safeName(m.aname)) + ' · ' : ''}${esc(U('team'))}</small>` : m.by === 'bot' ? `<small class="lcwho">🤖 ${esc(U('bot'))}</small>` : ''}${attHtml(m)}${m.txt ? `<p dir="auto">${esc(m.txt)}</p>` : ''}<small class="lct">${esc(fmt(m.at))}${m.by === 'u' && m.id !== 'tmp' ? ` <span class="lcrd ${rAt >= m.at ? 'on' : ''}" title="${esc(rAt >= m.at ? U('read') : U('sent'))}">${rAt >= m.at ? '✓✓' : '✓'}</span>` : m.by === 'u' ? ' <span class="lcrd">🕓</span>' : ''}</small></div>`); }).join('');
+    const box0 = document.getElementById('lcmsgs'), bot = !box0 || box0.dataset.c !== (cur.id || '') || box0.scrollTop + box0.clientHeight >= box0.scrollHeight - 40, top0 = box0 ? box0.scrollTop : 0;
+    // le champ de saisie n'est jamais recréé pendant la frappe (curseur, clavier et mot en cours conservés)
+    morph(o, `<div class="lchead"><button type="button" class="lcx" data-lc="close" aria-label="${esc(U('back'))}">←</button>
       <div class="lcav" aria-hidden="true">S</div><div class="lcti"><b>${esc(U('title'))}</b><small>${esc(status)}</small></div>
       ${cur.id && c.asg && ctx.canCall && ctx.canCall() ? `<button type="button" class="lch" data-lc="call" aria-label="📞">📞</button>` : ''}<button type="button" class="lch" data-lc="hist" aria-label="${esc(U('mine'))}">☰</button>${cur.id && live(c) ? `<button type="button" class="lch" data-lc="menu" aria-label="${esc(U('more'))}" aria-expanded="${menu}">⋮</button>` : ''}
       ${menu ? `<div class="lcmenu" role="menu"><button type="button" role="menuitem" data-lc="end">✕ ${esc(U('endC'))}</button></div>` : ''}</div>
       ${ordHtml(c.oid || cur.oid, c.ono || cur.ono)}
       ${c.st === 'bot' && !cur.human ? `<button type="button" class="lchuman" data-lc="human">🙋 ${esc(U('human'))}</button>` : ''}
-      <div class="lcmsgs" id="lcmsgs" aria-live="polite">${bubbles}
+      <div class="lcmsgs" id="lcmsgs" data-c="${esc(cur.id || '')}" aria-live="polite">${bubbles}
       ${c.tA && now - c.tA < 6000 ? `<div class="lctyping"><i></i><i></i><i></i> ${esc(U('typing'))}</div>` : ''}${c.st === 'res' ? `<div class="lcsys">${esc(U('resolved'))}</div>` : c.st === 'closed' && cur.id ? `<div class="lcsys">${esc(U('closed'))}</div>` : ''}</div>
       ${navigator.onLine === false ? `<div class="lcoff">${esc(U('offline'))}</div>` : ''}
       <div class="lcfoot"><label class="lcbtn" aria-label="${esc(U('photo'))}">📷<input type="file" accept="image/*" data-lcf="img" hidden></label><label class="lcbtn" aria-label="${esc(U('doc'))}">📎<input type="file" accept="application/pdf,image/*,.doc,.docx,.txt" data-lcf="doc" hidden></label>
-      <textarea id="lcin" rows="1" maxlength="2000" placeholder="${esc(U('ph'))}">${esc(keep)}</textarea><button type="button" class="pri lcsend" data-lc="send" aria-label="${esc(U('send'))}">➤</button></div>`;
-    const box = document.getElementById('lcmsgs'); if (box) box.scrollTop = box.scrollHeight;
+      <textarea id="lcin" rows="1" dir="auto" enterkeyhint="send" maxlength="2000" placeholder="${esc(U('ph'))}">${esc(keep)}</textarea><button type="button" class="pri lcsend" data-lc="send" aria-label="${esc(U('send'))}">➤</button></div>`);
+    // on suit la conversation, sauf si la personne relit des messages plus haut
+    const box = document.getElementById('lcmsgs'); if (box) box.scrollTop = bot ? box.scrollHeight : top0;
     // anciens messages vocaux : même lecteur conservé d'un affichage à l'autre (sinon la lecture s'interrompt)
     if (box) box.querySelectorAll('[data-aud]').forEach(x => { const id = x.dataset.aud; let au = auds[id]; if (!au) { au = auds[id] = document.createElement('audio'); au.controls = true; au.preload = 'metadata'; au.src = files[id]; } x.replaceWith(au); });
-    const f = document.activeElement; if (keep) { const i = document.getElementById('lcin'); if (i && (!f || f === document.body)) i.focus(); }
+    if (keep) grow(document.getElementById('lcin'));
   }
 
   document.addEventListener('click', async e => {
@@ -226,11 +235,14 @@ export function initLiveChat(ctx) {
     if (k === 'new') { draft({}); view = 'chat'; draw(); return; }
     if (k === 'pick') { if (stopM) { stopM(); stopM = null; } cur = { id: b.dataset.id }; view = 'chat'; listen(); draw(); return; }
     if (k === 'human') { b.disabled = true; cur.human = true; await toHuman(); draw(); return; }
-    if (k === 'send') { const i = document.getElementById('lcin'), v = i ? i.value : ''; if (!v.trim()) return; if (i) i.value = ''; await send(v); return; }
+    if (k === 'send') { const i = document.getElementById('lcin'), v = i ? i.value : ''; if (!v.trim()) return; if (i) { i.value = ''; grow(i); } await send(v); return; }
   });
-  document.addEventListener('keydown', e => { if (e.target.id === 'lcin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = e.target.value; if (!v.trim()) return; e.target.value = ''; send(v); }
+  // toucher « envoyer » ne ferme pas le clavier
+  document.addEventListener('pointerdown', e => { if (e.target.closest('#lchat .lcsend') && document.activeElement && document.activeElement.id === 'lcin') e.preventDefault(); });
+  document.addEventListener('mousedown', e => { if (e.target.closest('#lchat .lcsend')) e.preventDefault(); });
+  document.addEventListener('keydown', e => { if (e.target.id === 'lcin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = e.target.value; if (!v.trim()) return; e.target.value = ''; grow(e.target); send(v); }
     if (e.key === 'Escape' && isOpen()) { if (menu) { menu = false; draw(); } else closeUI(); } });
-  document.addEventListener('input', e => { if (e.target.id === 'lcin') { typing(); e.target.style.height = 'auto'; e.target.style.height = Math.min(120, e.target.scrollHeight) + 'px'; } });
+  document.addEventListener('input', e => { if (e.target.id === 'lcin') { typing(); grow(e.target); } });
   document.addEventListener('change', e => { const f = e.target.closest('#lchat [data-lcf]'); if (f && f.files && f.files[0]) { attach(f.files[0], f.dataset.lcf); f.value = ''; } });
   window.addEventListener('online', () => { if (isOpen()) draw(); }); window.addEventListener('offline', () => { if (isOpen()) draw(); });
   setInterval(() => { if (isOpen() && cur && cur.id) { const c = conv(); if (c && c.tA && Date.now() - c.tA < 7000) draw(); } }, 2500);

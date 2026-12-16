@@ -11,6 +11,7 @@ F = dict(service='food', rid='resX', rname='Chez Sami', rstatus='picked')
 OLD = {'seule': od(1, **F, sub=40, fee=20, total=60), 'groupee': od(2, **F, sub=50, fee=30, total=80, stack=True, stackPct=20), 'solde': od(3, **F, sub=50, fee=30, total=80, stack=True, stackPct=20, paid='wallet'),
        'annulee': od(4, service='taxi', total=50, status=-1), 'remboursee': od(5, service='taxi', total=20, refund={'amt': 20}), 'pourboire': od(6, service='taxi', total=22, tip=2), 'promo': od(7, service='taxi', total=15, cdisc=5)}
 before = 20*.15 + 30*.15 + 20*.15 + 20*.15 + 15*.15   # code promo : ancien montant (sans la réduction) ; ancienne commande groupée : ancien montant (4,5), pas 24,9
+before_drv = 20*.15 + 30*.15*.2 + 20*.15 + 20*.15 + 20*.15   # Speed Driver : SON ancien montant (groupée × 20 %, code promo rajouté) : la dette affichée au chauffeur ne bouge pas
 seed = {'private': {'drvX': {'role': 'pro', 'pro': {'fn': 'Kamal', 'ln': 'K', 'ph': '099', 'em': 'k@k.kk'}}}, 'pros': {'drvX': {'name': 'Kamal K', 'status': 'approved', 'skills': ['food', 'taxi'], 'veh': 1, 'at': 'soueida-centre', 'rad': 10, 'cashMax': 1, 'fleet': 'flX'}},
         'restos': {'resX': {'name': 'Chez Sami', 'status': 'approved', 'at': 'soueida-centre'}}, 'config': {'tarifs': {'comm': C, 'rcomm': 10}}, 'orders': OLD}
 num = lambda s: [float(x.replace(',', '.')) for x in re.findall(r'\d+(?:[.,]\d+)?', re.sub(r'[\s \xa0]', '', s))]
@@ -30,8 +31,8 @@ with sync_playwright() as p:
         ban = [x.inner_text() for x in D.query_selector_all('.banner.no') if 'espèces' in x.inner_text()]; assert ban, D.inner_text('body')[:300]
         n = num(ban[0]); D.close(); return n[0] / n[1]   # limite = 1 $ : le rapport donne le montant dû en $
     A = admin(); a0 = cell(A); d0 = driver(); R = a0 / before
-    assert abs(d0 - before) < .02, (d0, before); assert A.locator('#cgrp').is_visible(); A.locator('#cgrp').screenshot(path='/tmp/money_off.png')
-    print('Avant activation : Admin = Driver =', round(d0, 2), '(anciens montants gardés)')
+    assert abs(d0 - before_drv) < .02, (d0, before_drv); assert A.locator('#cgrp').is_visible(); A.locator('#cgrp').screenshot(path='/tmp/money_off.png')
+    print('Avant activation : Admin', round(before, 2), '| Driver', round(d0, 2), '(chaque appli garde son ancien montant)')
     A.click('[data-aa="c-grp"]'); A.wait_for_timeout(900)
     db = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); fr = db['config']['cash']['grpFrom']; assert fr >= now
     assert abs(cell(A) - a0) < 1e-6 * a0 + 1, 'l’ancien solde a changé'; assert not A.locator('[data-aa="c-grp"]').count(); A.screenshot(path='/tmp/money_on.png')
@@ -39,9 +40,9 @@ with sync_playwright() as p:
     A.fill('#cglim', '500'); A.click('[data-aa="c-glim"]'); A.wait_for_timeout(500); assert json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['cash']['grpFrom'] == fr; A.close()
     # une nouvelle commande groupée en espèces terminée après l'activation
     s = ctx.new_page(); route(s); s.goto('http://localhost:8766/legal.html'); db['orders']['nouvelle'] = od(9, **F, sub=50, fee=30, total=80, stack=True, stackPct=20, doneAt=fr + 1000); s.evaluate("d=>localStorage.setItem('osgo-demo-db',d)", json.dumps(db))
-    want = before + 30 * (1 - .2 * .85); calc = s.evaluate(DUEJS, [None, fr]); s.close()
+    plus = 30 * (1 - .2 * .85); want = before + plus; calc = s.evaluate(DUEJS, [None, fr]); s.close()
     A = admin(); a1 = cell(A); d1 = driver(); print('Après une nouvelle commande groupée : attendu', round(want, 2), '| Admin', round(a1 / R, 2), '| Driver', round(d1, 2), '| formule (Fleet, relevé)', round(calc, 2))
-    assert abs(a1 / R - want) < .02 and abs(d1 - want) < .02 and abs(calc - want) < .001
+    assert abs(a1 / R - want) < .02 and abs(d1 - before_drv - plus) < .02 and abs(calc - want) < .001
     A.screenshot(path='/tmp/money_admin.png'); w = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); assert not w.get('cashset') and not w.get('wallets') and all(w['orders'][k] == {**OLD[k]} for k in OLD), 'données modifiées'
     A.set_viewport_size({'width': 360, 'height': 740}); A.evaluate("localStorage.setItem('osgo-lang','ar')"); A.close()
     print('errs', errs); b.close(); assert not errs

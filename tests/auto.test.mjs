@@ -45,7 +45,7 @@ db = fake({ 'orders/t1': taxi(), 'pros/d1': drv(1), 'config/dispatch': { auto: f
 db = fake({ 'orders/t1': taxi(), 'pros/d1': drv(1), 'config/dispatch': { mode: 'sim', engine: 'v2' } }); r = await go(db); t('simulation V2 en cours : l’envoi actuel continue normalement', r.offers === 1);
 // 5) coût au repos et tâche planifiée
 db = fake({}); r = await autoCron({ EMU: '1', FS_BASE: db.B, PROJECT: 'p' }, { fetch: db.f, now, sleep: async () => {} }); t('aucune commande : 1 lecture, 0 écriture', db.c.r === 1 && !db.c.w, db.c);
-db = fake({ 'orders/t1': taxi() }); let k = 0; await autoCron({ EMU: '1', FS_BASE: db.B, PROJECT: 'p' }, { fetch: db.f, now, sleep: async () => { k++; } }); t('commande en attente : 3 contrôles en 2 minutes', k === 2);
+db = fake({ 'orders/t1': taxi() }); let k = 0; await autoCron({ EMU: '1', FS_BASE: db.B, PROJECT: 'p' }, { fetch: db.f, now, sleep: async () => { k++; } }); t('commande en attente : 2 contrôles par minute', k === 1);
 // 6) horloge des téléphones
 const d0 = Date.UTC(2027, 0, 1, 12); t('horloge juste : aucune correction', offsetOf(new Date(d0).toUTCString(), d0 + 400, d0 + 600) === 0); t('téléphone en avance de 2 min : corrigé', Math.abs(offsetOf(new Date(d0).toUTCString(), d0 + 120e3, d0 + 120e3 + 200) + 120e3) < 1500); t('réponse trop lente ou sans date : ignorée', offsetOf(new Date(d0).toUTCString(), d0, d0 + 9000) === null && offsetOf('', 1, 2) === null);
 { const O = {}; for (let i = 0; i < 25; i++) { O['orders/b' + i] = taxi({ createdAt: now - 60e3 - i }); O['pros/z' + i] = drv(i % 5); O['push/z' + i] = { t: { a: { tok: 'tk', k: 'and', app: 'driver', lang: 'ar', at: 1 } } }; }

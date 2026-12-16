@@ -1,7 +1,7 @@
 /* support.speedsweida.com — poste de travail Speed Support (couleurs officielles, clair / sombre, arabe RTL) */
 body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column}
 .sdtop{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--blk);color:#fff;border-bottom:2px solid var(--gold)}
-.sdlogo{display:flex;align-items:center;gap:8px;font-size:20px}.sdlogo i{color:var(--gold);font-style:normal;font-weight:800}.sdlogo img{border-radius:8px}
+.sdlogo{display:flex;align-items:center;gap:8px;font-size:20px}.sdlogo i{color:var(--gold);font-style:normal;font-weight:800}.sdlogo img{border-radius:8px} .sdname{display:inline-flex;gap:.28em}
 .sdtools{display:flex;gap:8px}.sdtools button{background:transparent;color:#fff;border:1px solid #444;border-radius:10px;min-height:38px;padding:0 12px}
 .sdlogin{flex:1;display:grid;place-items:center;padding:20px}.sdform{width:min(420px,100%);gap:12px;text-align:center}.sdform label{text-align:start}
 .desk{flex:1;display:grid;grid-template-columns:300px 1fr 340px;min-height:0}
@@ -64,4 +64,11 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
 .tpub{align-items:flex-end}
 .dkcall{min-width:40px;min-height:36px;border-radius:10px;border:1px solid #16a34a;background:none;font-size:18px}
 
-@media (max-width:400px){.sdtop{padding:8px 10px;gap:6px}.sdlogo{font-size:16px;gap:5px;min-width:0;flex:none}.sdlogo img{width:26px;height:26px}.sdtop button{padding:0 8px;font-size:13px;min-width:0;width:auto}}
+/* ==================== Stabilisation avant lancement (déc. 2026) ==================== */
+.sdtop{gap:8px}.sdlogo{min-width:0;white-space:nowrap}.sdtools{flex:none}
+.dkquick button{flex:none}
+.dkm.a,.dkm.a small,.dkf button.on,.dkf button.on i,.desk .pri{color:#04222b!important}.dkm.a small{opacity:.75}
+body.sdesk{height:var(--vvh,100dvh)}
+@media (max-width:480px){.sdtop{padding:8px 10px}.sdlogo{font-size:16px;gap:5px}.sdlogo img{width:26px;height:26px}.sdtools{gap:5px}.sdtools button{padding:0 8px;font-size:12.5px;min-height:38px}
+  .dkhead .dkacts{gap:6px}.dkfoot textarea{min-height:46px}}
+@media (max-width:374px){.sdlogo b{display:none}}

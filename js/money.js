@@ -11,11 +11,14 @@ export function split(o, comm) { const b = baseC(o), dr = Math.round((b - Math.r
 /**
  * Ce que le chauffeur doit reverser à Speed pour une course payée en ESPÈCES (0 si annulée, non terminée ou payée par le solde).
  * from : date (ms) à partir de laquelle la formule unique s'applique, fixée une seule fois par le propriétaire (config/cash.grpFrom).
- * Avant cette date — ou tant qu'elle n'est pas fixée — l'ancien montant de Speed Admin est gardé : aucun ancien solde ne change tout seul.
+ * Avant cette date — ou tant qu'elle n'est pas fixée — CHAQUE appli garde son ancien montant, au centime : aucun ancien solde ne change, dans aucune appli.
+ * drvPart : part groupée, donnée par Speed Driver et Speed Fleet seulement (ancien calcul : prix, code promo rajouté × commission × part) ; sans elle,
+ * ancien calcul de Speed Admin. Ces deux anciens calculs diffèrent pour les commandes groupées et les codes
+ * promo ; les réunir rétroactivement relèverait la dette des chauffeurs et pourrait les bloquer (limite d'espèces). L'écart est affiché à part (oldGap).
  */
-export function cashDue(o, comm, from) {
+export function cashDue(o, comm, from, drvPart = null) {
   if (o.status !== 3 || o.paid === 'wallet') return 0;
-  return from && (+o.doneAt || 0) >= from ? split(o, comm).speed : legacy(o, comm);
+  return from && (+o.doneAt || 0) >= from ? split(o, comm).speed : drvPart != null ? baseC(o) / 100 * comm / 100 * drvPart : legacy(o, comm);
 }
 /** ancien calcul de Speed Admin : ni la part des commandes groupées, ni la réduction du code promo */
 const legacy = (o, comm) => Math.round((o.service === 'food' && o.fee != null ? c100(o.fee) : Math.max(0, c100(o.total) - tipC(o))) * comm / 100) / 100;

@@ -19,7 +19,7 @@ jobs:
       - working-directory: tests
         run: npm install --no-audit --no-fund
       - working-directory: tests
-        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node contracts_flow.test.mjs && node dispatch.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node auto.test.mjs && node cron_token.test.mjs && node dispatch2.test.mjs && node money.test.mjs && node dispatch2_rules.test.mjs && node dispatch2_live_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
+        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node contracts_flow.test.mjs && node dispatch.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node auto.test.mjs && node cron_token.test.mjs && node ordmerge.test.mjs && node clock.test.mjs && node dispatch2.test.mjs && node money.test.mjs && node dispatch2_rules.test.mjs && node dispatch2_live_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
       - name: Propriétaire identifié par son UID Firebase (règles = appli)
         if: always()
         working-directory: tests
@@ -64,7 +64,7 @@ jobs:
       - run: |
           python3 scripts/build_site.py /tmp/_site testv | tee /tmp/build.txt
           grep -q "fichiers minifiés" /tmp/build.txt
-      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts
+      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts taffich
 
   # tous les parcours de commande dans un vrai navigateur (Speed Go, Driver, Store, Fleet, Pro, Admin), en 4 groupes en parallèle
   e2e:
@@ -77,8 +77,9 @@ jobs:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2 tcashgrp tmoney"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts"
-          - "ttaxiauto tarabic tlistfood tupdride"
+          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts taffich"
+          - "ttaxiauto tarabic tlistfood tupdride tentree tmessage"
+          - "tsaisie tgps taudit"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
