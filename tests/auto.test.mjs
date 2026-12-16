@@ -48,4 +48,8 @@ db = fake({}); r = await autoCron({ EMU: '1', FS_BASE: db.B, PROJECT: 'p' }, { f
 db = fake({ 'orders/t1': taxi() }); let k = 0; await autoCron({ EMU: '1', FS_BASE: db.B, PROJECT: 'p' }, { fetch: db.f, now, sleep: async () => { k++; } }); t('commande en attente : 3 contrôles en 2 minutes', k === 2);
 // 6) horloge des téléphones
 const d0 = Date.UTC(2027, 0, 1, 12); t('horloge juste : aucune correction', offsetOf(new Date(d0).toUTCString(), d0 + 400, d0 + 600) === 0); t('téléphone en avance de 2 min : corrigé', Math.abs(offsetOf(new Date(d0).toUTCString(), d0 + 120e3, d0 + 120e3 + 200) + 120e3) < 1500); t('réponse trop lente ou sans date : ignorée', offsetOf(new Date(d0).toUTCString(), d0, d0 + 9000) === null && offsetOf('', 1, 2) === null);
+{ const O = {}; for (let i = 0; i < 25; i++) { O['orders/b' + i] = taxi({ createdAt: now - 60e3 - i }); O['pros/z' + i] = drv(i % 5); O['push/z' + i] = { t: { a: { tok: 'tk', k: 'and', app: 'driver', lang: 'ar', at: 1 } } }; }
+  db = fake(O); let n = 0; const real = db.f, env = { EMU: '1', FS_BASE: db.B, PROJECT: 'p', FAKE_PUSH: '1' }, deps = { fetch: (...a) => { n++; return real(...a); }, sent: [], sleep: async () => {} };
+  r = await autoCron(env, deps); t('25 commandes d’un coup : sous la limite gratuite de 50 requêtes par tâche', n < 45 && r.offers >= 5, [n, r]); console.log('  requêtes :', n, '| offres :', r.offers);
+  let left = 25, k = 0; while (left && k++ < 10) { await autoCron(env, { ...deps, now: now + 1e3 * k }); left = [...Array(25)].filter((_, i) => !db.get('orders/b' + i).disp).length; } t('les autres partent aux contrôles suivants, aucune oubliée', !left, [left, k]); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

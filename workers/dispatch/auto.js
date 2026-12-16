@@ -48,7 +48,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   const pros = await query('pros', 'online', 'EQUAL', true, 300), busy = new Set(open.filter(o => o.disp && (o.disp.until || 0) > now).map(o => o.disp.pid));
   const out = { open: open.length, todo: todo.length, drivers: pros.length, offers: 0, lost: 0, none: 0 }, perm = new Map();
   const allowed = async (p, s) => { if (!isWS(s)) return true; const fl = p.fleet || ''; if (!fl) return svcState(p, null, null)[s].on; let k = perm.get(p.id); if (!k) { k = [await db.get('fleetperm/' + fl).catch(() => null), await db.get('fdsvc/' + p.id).catch(() => null)]; perm.set(p.id, k); } return svcState(p, k[0], k[1])[s].on; };
-  for (const o of todo.slice(0, 20)) {
+  for (const o of todo.slice(0, opt.max || 5)) { // plafond : 50 requêtes par exécution sur l'offre gratuite Cloudflare ; le reste part au contrôle suivant
     if (cf.mode === 'live' && env.DISPATCH_LIVE === '1' && o.service === 'food') continue; // moteur V2 autorisé plus tard : il s'occupe des repas
     const all = rankDrivers(o, pros, now, busy); let tried = [...new Set([...(o.tried || []), ...(o.disp && o.disp.pid ? [o.disp.pid] : [])])];
     if (all.length && all.every(x => tried.includes(x.p.id))) tried = []; // tous ont laissé passer : on recommence le tour, la commande n'est jamais bloquée
@@ -66,6 +66,6 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
 /** Tâche planifiée (2 min) : 3 contrôles espacés de 40 s tant qu'une commande attend ; un seul (1 lecture) quand il n'y a rien. */
 export async function autoCron(env, deps = {}) {
   const sleep = deps.sleep || (ms => new Promise(r => setTimeout(r, ms))); let last = null, n = 0;
-  for (let i = 0; i < 3; i++) { if (i) await sleep(40e3); last = await autoDispatch(env, deps); n += last.offers || 0; if (last.skipped || !last.open) break; }
+  for (let i = 0; i < 3; i++) { if (i) await sleep(40e3); last = await autoDispatch(env, deps, { max: Math.min(5, 7 - n) }); n += last.offers || 0; if (last.skipped || !last.open || n >= 7) break; }
   return { ...last, offers: n };
 }
