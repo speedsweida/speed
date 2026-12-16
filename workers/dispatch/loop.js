@@ -8,9 +8,9 @@ export async function tick(env, deps = {}, max = 44) {
   if (!a.live || !(a.open > 0) || budget.n + 16 > budget.max) return [a];
   await sleep(30e3); return [a, await runDispatch(env, { ...deps, budget, ...(deps.now ? { now: deps.now + 30e3 } : {}) })];
 }
-/** Recherche immédiate. Si un autre passage est en cours, on réessaie quelques secondes : la demande n'attend pas la minute suivante. */
+/** Recherche immédiate (max plus bas : l'événement lui-même a déjà fait quelques requêtes). Si un autre passage est en cours, on réessaie quelques secondes : la demande n'attend pas la minute suivante. */
 export async function kick(env, deps = {}) {
-  const budget = deps.budget || { n: 0, max: 44 }, sleep = deps.sleep || wait; let r;
+  const budget = deps.budget || { n: 0, max: 34 }, sleep = deps.sleep || wait; let r;
   for (let i = 0; i < 6; i++) { r = await runDispatch(env, { ...deps, budget }); if (r.skipped !== 'busy' || budget.n + 16 > budget.max) return r; await sleep(1200 + Math.random() * 1200); }
   return r;
 }

@@ -109,7 +109,7 @@ export async function runV2(env, { f, now, base, H, db, cfg, live, ptOf, enc, de
   const noted = (id, pid, until) => up(`pushlog/${id}_offer_${pid}_${until}`, { at: now });
   const notify = async () => { const L = told; told = []; if (L.length) inc('push', await notifyOffers(env, { f, sent: pushed, getDocs, room }, L)); };
   if (live) { taxiDue.forEach(o => { o.tried = nextTried(o, drivers, allow, now); });
-    for (const { o, pid } of planTaxi({ taxis: taxiDue, drivers, ptOf, allow, now })) { if (!room(6)) { more = true; break; } if (stop) break; const until = at() + v.offerSec * 1000;
+    for (const { o, pid } of planTaxi({ taxis: taxiDue, drivers, ptOf, allow, now })) { if (!room(6 + told.length * 2)) { more = true; break; } if (stop) break; const until = at() + v.offerSec * 1000;
       const k = await offer([up('orders/' + o.id, { disp: { pid, until, srv: 1, at: now }, tried: o.tried }, { updateTime: o._ut }), noted(o.id, pid, until)]); if (k === 'stop') { stop = true; break; } if (k !== 'ok') continue;
       drivers = drivers.filter(d => d.id !== pid); taxiOffers++; inc('taxi'); told.push({ o, pid }); }
     await notify(); }
@@ -140,7 +140,7 @@ export async function runV2(env, { f, now, base, H, db, cfg, live, ptOf, enc, de
   if (live) {
     // les plus urgentes d'abord
     const first = x => Math.min(...x.oids.map(i => readyAt(open.find(o => o.id === i), 0)));
-    for (const x of [...R.offers].sort((a, b) => first(a) - first(b))) { if (!x.go || stop) continue; if (!room(6)) { more = true; break; }
+    for (const x of [...R.offers].sort((a, b) => first(a) - first(b))) { if (!x.go || stop) continue; if (!room(6 + told.length * 2)) { more = true; break; }
       const until = at() + v.offerSec * 1000, prim = x.primary || (cur.find(o => x.with.includes(o.id) && !o.stack) || {}).id || x.with[0] || '', L = x.oids.map(i => open.find(o => o.id === i));
       // toutes les commandes du groupe, ou aucune : chaque document doit être exactement dans l'état lu (sinon une acceptation, une annulation ou une attribution manuelle a eu lieu)
       const W = L.flatMap(o => [up('orders/' + o.id, { disp: { pid: x.pid, until, srv: 2, at: now, n: x.oids.length, grp: x.oids[0], prim, seq: x.seq, dkm: x.dkm, dmin: x.dmin, km: x.km, min: x.min, ...(x.sp[o.id] ? { stack: 1, sp: x.sp[o.id] } : {}) }, tried: o.tried }, { updateTime: o._ut }), noted(o.id, x.pid, until)]);
