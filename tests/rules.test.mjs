@@ -154,9 +154,10 @@ await t('approved driver opens a chat on an open order', drv.doc('chats/s2_drv')
 await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/s6').set({ cid: 'cli', pid: 'drv', status: 1, total: 5, service: 'taxi' }));
 await t('client cannot cancel once a driver took the order', cli.doc('orders/s6').update({ status: -1 }), false);
 await t('client cancels a waiting order', cli.doc('orders/s5').update({ status: -1 }), true);
-await t('anyone signed in can signal rush hour', cli.doc('rush/now').set({ at: Date.now(), vil: 'shahba' }), true);
-await t('rush signal must be recent', cli.doc('rush/now').set({ at: 1, vil: 'x' }), false);
-await t('rush signal at most every 10 minutes', drv.doc('rush/now').set({ at: Date.now(), vil: 'qanawat' }), false);
+await t('v30: a client can no longer announce a fake rush hour', cli.doc('rush/now').set({ at: Date.now(), vil: 'shahba' }), false);
+await t('v30: the team announces a rush hour', boss.doc('rush/now').set({ at: Date.now(), vil: 'admin' }), true);
+await t('rush signal must be recent', boss.doc('rush/now').set({ at: 1, vil: 'x' }), false);
+await t('rush signal at most every 10 minutes', boss.doc('rush/now').set({ at: Date.now(), vil: 'admin' }), false);
 // --- prix minimum, envoi des courses, étapes de mission (contrôle de sécurité) ---
 await t('client cannot send a taxi price below the tariff', mko(cli, 'cli', 'p1', { cid: 'cli', status: 0, total: 0.2, service: 'taxi', km: 3 }), false);
 await t('client cannot underpay a long taxi ride', mko(cli, 'cli', 'p2', { cid: 'cli', status: 0, total: 1, service: 'taxi', km: 20 }), false);
@@ -343,7 +344,8 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('cash settlements cannot be deleted', fin.doc('cashset/c1').delete(), false);
   await t('driver sees his own settlements', drv.doc('cashset/c1').get(), true);
   await t('driver cannot record a settlement', drv.doc('cashset/c2').set({ who: 'drv', kind: 'd', amt: 99, by: 'drv', at: 1 }), false);
-  await t('finance sets the cash limit', fin.doc('config/cash').set({ cashMax: 50 }), true);
+  await t('v30: finance reads but cannot change the cash limit or the cash formula', fin.doc('config/cash').set({ cashMax: 50, grpFrom: 1 }), false);
+  await t('v30: the owner sets the cash limit', boss.doc('config/cash').set({ cashMax: 50 }), true);
   await t('finance cannot change the tariffs', fin.doc('config/tarifs').set({ tb: 0.1 }, { merge: true }), false);
   await t('marketing creates a coupon', mkt.doc('coupons/MKT10').set({ on: true, pct: 10, max: 1, until: 9e12 }), true);
   await t('marketing cannot read wallets', mkt.doc('wallets/cli').get(), false);
@@ -418,7 +420,18 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
 // --- villes, tarifs par ville, maintenance ---
 { await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/setx').set({ role: 'staff', active: true, perms: { settings: true } }); });
   const setx = as('setx');
-  await t('settings team configures cities', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('v30: settings team cannot change city prices', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), false);
+  await t('v30: the owner configures cities', boss.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('v30: settings team still reads prices', setx.doc('config/tarifs').get(), true);
+  await t('v30: settings team cannot change prices or commissions', setx.doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
+  await t('v30: settings team cannot log a commission change', setx.doc('commlog/cz').set({ k: 'comm', from: 10, v: 1, at: 5, by: 'setx' }), false);
+  await t('v30: settings team cannot touch Smart Dispatch', setx.doc('config/dispatch').set({ mode: 'sim' }), false);
+  await t('v30: a driver cannot touch Smart Dispatch', drv.doc('config/dispatch').set({ auto: true }), false);
+  await t('v30: the owner saves simulation settings', boss.doc('config/dispatch').set({ mode: 'sim', auto: false, liveOn: false }), true);
+  await t('v30: even the owner account cannot switch automatic assignment on from an app (server only)', boss.doc('config/dispatch').set({ mode: 'off', auto: true }), false);
+  await t('v30: V2 real mode cannot be switched on from an app', boss.doc('config/dispatch').set({ mode: 'live', liveOn: true }), false);
+  await t('v30: the owner can always switch off', boss.doc('config/dispatch').set({ mode: 'off', auto: false }), true);
+  await t('v30: dispatch queue and driver locks are invisible to apps', cli.doc('dq/o1').get(), false); await t('v30: driver locks cannot be written', drv.doc('dlock/drv').set({ until: 1 }), false);
   await t('settings team cannot set maintenance (owner only)', setx.doc('config/maint').set({ all: true }), false);
   await t('owner sets maintenance', boss.doc('config/maint').set({ all: false, go: false, msg: 'x' }), true);
   await t('city tariff is enforced on new orders (too cheap refused)', mko(cli, 'cli', 'ct1', { cid: 'cli', status: 0, service: 'taxi', total: 3, km: 2, from: 'shahba', to: 'x' }), false);
@@ -1020,7 +1033,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await can('audit', 'change a balance', as('tm_audit').doc('wallets/res').set({ bal: 1, op: 'adm', ref: 'x', at: 1 }), false);
   // modification des droits personnalisés effectivement appliquée
   await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: { ...permsOf('marketing'), settings: true }, preset: '' });
-  await can('marketing + settings (custom)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), true);
+  await can('marketing + settings (custom)', 'edit prices (v30: owner only)', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), false);
   await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: permsOf('marketing'), preset: 'marketing' });
   await can('marketing (right removed again)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), false);
   // membre désactivé : plus aucun droit
@@ -1147,7 +1160,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
-  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-16').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- contrats électroniques (v29) ----------
@@ -1182,7 +1195,9 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('active driver: suspended…', K.kd.doc('pros/kact').update({ status: 'suspended' }), true); await t('…then reactivated, as before', K.kd.doc('pros/kact').update({ status: 'approved' }), true);
   await t('active driver still saves his profile', K.kact.doc('pros/kact').update({ online: true, seen: 5 }), true);
   await t('active restaurant still saves its menu', K.kold.doc('restos/kold').update({ menu: [], open: false }), true);
-  await t('team still edits an active restaurant (commission field unchanged by this feature)', K.kr.doc('restos/kold').update({ comm: 10 }), true);
+  await t('team still edits an active restaurant (commission field unchanged by this feature)', K.kr.doc('restos/kold').update({ cat: 'grill' }), true);
+  await t('v30: team cannot change a restaurant commission', K.kr.doc('restos/kold').update({ comm: 10 }), false);
+  await t('v30: the owner changes a restaurant commission', boss.doc('restos/kold').update({ comm: 10 }), true);
   await t('pending driver still saves his profile', K.kdrv.doc('pros/kdrv').update({ seen: 5 }), true);
   // documents
   await t('restaurant sends a document', K.kres.doc('pdocs/kres/f/lic').set(pic), true); await t('fleet sends a document', K.kflt.doc('pdocs/kflt/f/vehs').set(pic), true);

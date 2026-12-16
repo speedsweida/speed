@@ -1,7 +1,10 @@
 // Attribution automatique côté serveur (workers/dispatch/auto.js) : parcours taxi et repas, refus, expirations, doubles attributions.
 // Base Firestore simulée en mémoire, avec les vraies conditions d'écriture (updateTime, exists) et des écritures « tout ou rien ».
 import { pushEvent } from '../workers/push/push.js';
-import { autoOne, autoTick, dueAt, retryIn, resetCfg } from '../workers/dispatch/auto.js';
+import { autoOne, autoTick, dueAt, retryIn, resetCfg, countDemand } from '../workers/dispatch/auto.js';
+import { setDispatch } from '../workers/dispatch/guard.js';
+import { signed, KEY } from './sim/fakedb.mjs';
+const ON = await signed({ auto: true });
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x).slice(0, 400)); };
 const enc = v => v === null ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) } : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
 const dec = v => 'nullValue' in v ? null : 'booleanValue' in v ? v.booleanValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? v.doubleValue : 'stringValue' in v ? v.stringValue : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)]));
@@ -21,8 +24,8 @@ function mk() {
   };
   return { D, fetch, set: (p, o) => D.set(p, { o, v: 'v' + ++ver }), get: p => (D.get(p) || {}).o, stat: () => ({ reads, writes }), zero: () => { reads = writes = 0; }, hook: g => { before = g; } };
 }
-const T0 = 1766000000000, C = { lat: 32.709, lon: 36.5695 }, ENV = { EMU: '1', FS_BASE: 'http://x/v1/projects/x/databases/(default)/documents' };
-const world = (n = 3) => { resetCfg(); const w = mk(); w.sent = []; for (let i = 1; i <= n; i++) drv(w, 'd' + i, i * 0.005); return w; };
+const T0 = 1766000000000, C = { lat: 32.709, lon: 36.5695 }, ENV = { EMU: '1', CODE_KEY: KEY, FS_BASE: 'http://x/v1/projects/x/databases/(default)/documents' };
+const world = (n = 3) => { resetCfg(); const w = mk(); w.sent = []; w.set('config/dispatch', ON); for (let i = 1; i <= n; i++) drv(w, 'd' + i, i * 0.005); return w; };
 const drv = (w, id, off, p = {}, pos = {}) => { w.set('pros/' + id, { status: 'approved', online: true, skills: ['taxi', 'food'], rad: 10, seen: T0, at: 'soueida-centre', ...p }); if (pos) w.set('pos/' + id, { lat: C.lat + off, lon: C.lon, on: true, at: T0, vis: [], ...pos }); };
 const deps = (w, now) => ({ fetch: w.fetch, now, notify: async (pid, o) => { w.sent.push(pid + ':' + o.id); } });
 const taxi = x => ({ service: 'taxi', status: 0, cid: 'c1', from: 'soueida-centre', to: 'shahba', createdAt: T0, no: '0231', total: 7.4, ...x });
@@ -31,16 +34,16 @@ const food = x => ({ service: 'food', status: 0, cid: 'c1', rid: 'r1', rstatus: 
 // ---------- taxi ----------
 let w = world(); w.set('orders/t1', taxi());
 let r = await autoOne(ENV, deps(w, T0), 't1'), o = w.get('orders/t1');
-t('taxi immédiat : proposé tout de suite au chauffeur le plus proche, sans aucune appli ouverte', r.act === 'offer' && o.disp.pid === 'd1' && o.disp.until === T0 + 30e3 && o.disp.srv === 1, [r, o]);
+t('taxi immédiat : proposé tout de suite au chauffeur le plus proche, sans aucune appli ouverte', r.act === 'offer' && o.disp.pid === 'd1' && o.disp.until === T0 + 45e3 && o.disp.srv === 1, [r, o]);
 t('le chauffeur est prévenu par notification (appli fermée)', w.sent.join() === 'd1:t1', w.sent);
 t('aucun montant modifié, commande non attribuée tant que le chauffeur n’a pas accepté', o.total === 7.4 && o.status === 0 && !o.pid);
 r = await autoOne(ENV, deps(w, T0 + 5e3), 't1'); t('offre en cours : aucune deuxième proposition', r.act === 'running' && w.get('orders/t1').disp.pid === 'd1' && w.sent.length === 1, r);
 w.set('orders/t1', { ...w.get('orders/t1'), disp: null, tried: ['d1'] }); r = await autoOne(ENV, deps(w, T0 + 8e3), 't1');
 t('refus : le chauffeur suivant est proposé tout de suite', r.act === 'offer' && r.pid === 'd2', r);
-r = await autoTick(ENV, { ...deps(w, T0 + 40e3), passes: 1 }); o = w.get('orders/t1');
+r = await autoTick(ENV, { ...deps(w, T0 + 55e3), passes: 1 }); o = w.get('orders/t1');
 t('expiration sans réponse : passage automatique au troisième, sans Speed Admin', o.disp.pid === 'd3' && o.tried.includes('d1') && o.tried.includes('d2'), o);
-await autoTick(ENV, { ...deps(w, T0 + 75e3), passes: 1 }); o = w.get('orders/t1'); const n1 = o.disp;
-for (let k = 1; k < 6; k++) { ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 75e3 + k * 30e3; w.get('pros/' + d).seen = T0 + 75e3 + k * 30e3; }); await autoTick(ENV, { ...deps(w, T0 + 75e3 + k * 30e3), passes: 1 }); }
+await autoTick(ENV, { ...deps(w, T0 + 102e3), passes: 1 }); o = w.get('orders/t1'); const n1 = o.disp;
+for (let k = 1; k < 6; k++) { ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 102e3 + k * 30e3; w.get('pros/' + d).seen = T0 + 102e3 + k * 30e3; }); await autoTick(ENV, { ...deps(w, T0 + 102e3 + k * 30e3), passes: 1 }); }
 t('tous ont laissé passer : nouveau tour automatique, la commande ne reste jamais bloquée', n1 === null && w.get('orders/t1').disp && ['d1', 'd2', 'd3'].includes(w.get('orders/t1').disp.pid) && w.sent.length >= 4, [n1, w.get('orders/t1')]);
 w.set('orders/t1', { ...w.get('orders/t1'), status: 1, pid: 'd1' }); r = await autoOne(ENV, deps(w, T0 + 400e3), 't1'); t('course acceptée : sortie de la file', r.act === 'closed' && !w.get('dq/t1'), r);
 
@@ -101,4 +104,25 @@ await Promise.all(Array.from({ length: 200 }, (_, i) => autoOne(ENV, deps(w, T0)
 w = world(0); for (let i = 0; i < 12; i++) drv(w, 'k' + i, i * 0.002 + 0.001); for (let i = 0; i < 8; i++) w.set('orders/z' + i, taxi({ cid: 'c' + i }));
 await Promise.all(Array.from({ length: 8 }, (_, i) => autoOne(ENV, deps(w, T0), 'z' + i))); await autoTick(ENV, { ...deps(w, T0 + 6e3), passes: 1 });
 { const P = [...w.D].filter(([k, d]) => k.startsWith('orders/') && d.o.disp).map(([, d]) => d.o.disp.pid); t('8 commandes simultanées, 12 chauffeurs : toutes proposées, à 8 chauffeurs différents', P.length === 8 && new Set(P).size === 8, P); }
+// ---------- activation réservée au propriétaire, trois interrupteurs indépendants ----------
+const OFF = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); z.set('orders/a', taxi()); z.zero(); const r1 = await autoOne(ENV, deps(z, T0), 'a'), r2 = await autoTick(ENV, { ...deps(z, T0), sweep: true }); return r1.act === 'off' && r2.off === true && !z.get('orders/a').disp && z.stat().writes === 0; };
+t('après la publication, sans réglage : ÉTEINTE, aucune écriture', await OFF(null));
+t('anciens réglages de simulation : ÉTEINTE', await OFF({ mode: 'sim', engine: 'v2' }));
+t('« auto » écrit à la main par un employé (sans sceau) : ÉTEINTE', await OFF({ auto: true }) && await OFF({ ...ON, offerSec: 99 }) && await OFF({ ...ON, by: 'employe' }));
+t('V2 (simulation, ou « réel » verrouillé) n’allume pas l’attribution automatique', await OFF(await signed({ auto: false, mode: 'live', liveOn: true, engine: 'v2' })));
+{ const z = world(1); z.set('config/dispatch', await signed({ auto: true, mode: 'live', liveOn: true, engine: 'v2' })); resetCfg(); z.set('orders/f', food({ rstatus: 'ready' })); z.set('orders/x', taxi({ cid: 'c9' }));
+  t('V2 verrouillé (aucun DISPATCH_LIVE) : l’attribution automatique garde les repas', (await autoOne(ENV, deps(z, T0), 'f')).act === 'offer'); z.set('orders/f', food({ rstatus: 'ready' })); z.D.delete('dlock/d1'); resetCfg();
+  t('V2 réellement allumé plus tard : repas à V2, taxis ici, jamais deux moteurs', (await autoOne({ ...ENV, DISPATCH_LIVE: '1' }, deps(z, T0), 'f')).act === 'v2' && (await autoOne({ ...ENV, DISPATCH_LIVE: '1' }, deps(z, T0), 'x')).act === 'offer'); }
+{ const z = world(0), E = { ...ENV, API_KEY: 'x' }, f = async (u, q) => /accounts:lookup/.test(u) ? { ok: true, status: 200, json: async () => ({ users: [{ localId: JSON.parse(q.body).idToken }] }) } : z.fetch(u, q), O = globalThis.__SPEED_OWNER; z.D.delete('config/dispatch');
+  z.set('admins/' + O, { role: 'owner' }); z.set('admins/emp', { role: 'staff', perms: { settings: true } }); z.set('admins/faux', { role: 'owner' });
+  const C1 = { auto: true, mode: 'sim', engine: 'v2', lead: 12, v2: { maxOrders: 3, peak: [{ a: 12, b: 15 }, { a: 18, b: 22 }] } };
+  t('employé « réglages » et faux propriétaire : refusés par le serveur, rien n’est écrit', (await setDispatch(E, { fetch: f }, 'emp', { cfg: C1 }))[0] === 403 && (await setDispatch(E, { fetch: f }, 'faux', { cfg: C1 }))[0] === 403 && !z.get('config/dispatch'));
+  const R1 = await setDispatch(E, { fetch: f }, O, { cfg: C1 }), K = z.get('config/dispatch'); t('propriétaire : réglages V2 enregistrés (heures de pointe comprises) et relus à l’identique', R1[0] === 200 && K.v2.maxOrders === 3 && JSON.stringify(K.v2.peak) === JSON.stringify(C1.v2.peak) && K.lead === 12 && K.auto === true && K.liveOn === false, K);
+  resetCfg(); drv(z, 'd1', 0.005); z.set('orders/a', taxi()); t('allumée par le propriétaire : prise en compte', (await autoOne(E, deps(z, T0), 'a')).act === 'offer');
+  t('mode réel V2 : refusé, même au propriétaire, tant que le service est verrouillé', (await setDispatch(E, { fetch: f }, O, { cfg: { ...C1, mode: 'live' } }))[0] === 409 && z.get('config/dispatch').mode === 'sim');
+  const raw = JSON.stringify(z.get('config/dispatch')); t('aucune liste de listes (refusée par Firestore)', !/\[\[/.test(raw)); }
+{ const z = world(1); z.set('orders/cours', food({ status: 1, pid: 'd1', cid: 'c7' })); z.set('orders/a', taxi()); t('chauffeur qui livre un repas (même si sa position ne le dit pas) : jamais de taxi en plus', (await autoOne(ENV, deps(z, T0), 'a')).act === 'none'); }
+{ const z = world(0); drv(z, 'x', 0, { cl: { lat: C.lat, lon: C.lon } }, { lat: 49.6, lon: 6.1 }); z.set('orders/a', taxi()); t('GPS hors de la zone Speed (téléphone de test) : village choisi, comme dans l’appli', (await autoOne(ENV, deps(z, T0), 'a')).act === 'offer'); }
+{ const z = world(0), T = { fetch: z.fetch }; await Promise.all([1, 2, 3].map(() => countDemand(ENV, T, { ...taxi(), id: 'a' }))); await countDemand(ENV, T, { ...food(), id: 'b' }); const D = [...z.D].filter(([k]) => k.startsWith('demand/')).map(([, d]) => d.o.n);
+  t('attribution éteinte : demande réelle comptée une seule fois par commande, commande intacte', D.length === 2 && D.every(n => n === 1) && !z.get('orders/a'), D); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v29-2026-12-15 — 29e version (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v30-2026-12-16 — 30e version (tarifs, commissions, villes, limite d'espèces et Smart Dispatch : propriétaire seulement ; « heure de pointe » : équipe et serveur seulement) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -710,7 +710,7 @@ service cloud.firestore {
     match /restos/{uid} {
       allow read: if true;
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && request.resource.data.open == false && !('comm' in request.resource.data) && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'resto') == 'resto';
-      allow update: if (can('restos') && ctrGate(false)) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
+      allow update: if (can('restos') && ctrGate(false) && (isOwner() || request.resource.data.get('comm', null) == resource.data.get('comm', null))) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
                         && request.resource.data.get('branches', []) is list && request.resource.data.get('branches', []).size() <= 5
                         && request.resource.data.get('name', '') == resource.data.get('name', '')
                         && request.resource.data.get('phone', '') == resource.data.get('phone', '')
@@ -964,7 +964,7 @@ service cloud.firestore {
     match /commlog/{id} {
       allow read: if canR('finance') || canR('restos') || canR('settings');
       allow create: if request.resource.data.by == me() && request.resource.data.at is int && request.resource.data.k in ['comm', 'rcomm', 'resto']
-                    && ((request.resource.data.k == 'resto' && can('restos')) || (request.resource.data.k != 'resto' && can('settings')));
+                    && isOwner(); // les commissions ne sont modifiées que par le propriétaire
       allow update, delete: if false;
     }
     // logos de Speed (factures) : identifiant = empreinte de l'image, jamais remplacé (les anciennes factures gardent leur logo)
@@ -989,10 +989,10 @@ service cloud.firestore {
                     && request.resource.data.txt is string && request.resource.data.txt.size() <= 300;
       allow delete: if can('drivers') || can('orders');
     }
-    // Heure de pointe : signal public lu par les applis chauffeur ; écrit par un client qui attend ou par l'équipe
+    // Heure de pointe : signal public lu par les applis chauffeur ; écrit par l'équipe ou par le serveur seulement (avant : n'importe quel client pouvait l'annoncer)
     match /rush/{id} {
       allow read: if true;
-      allow write: if authed() && id == 'now' && request.resource.data.keys().hasOnly(['at', 'vil'])
+      allow write: if (can('orders') || can('drivers') || can('settings') || can('marketing')) && id == 'now' && request.resource.data.keys().hasOnly(['at', 'vil'])
                    && request.resource.data.at is int && request.resource.data.vil is string && request.resource.data.vil.size() <= 60
                    && request.resource.data.at > request.time.toMillis() - 120000 && request.resource.data.at < request.time.toMillis() + 120000
                    && (resource == null || resource.data.get('at', 0) < request.time.toMillis() - 600000); // au plus une alerte toutes les 10 min
@@ -1089,7 +1089,7 @@ service cloud.firestore {
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
     match /rulesv/{v} {
-      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15'];
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-16'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {
@@ -1110,8 +1110,12 @@ service cloud.firestore {
     match /connectusage/{m} { allow read: if canR('settings') || canR('orders') || can('support'); allow write: if false; }
     match /config/{id} {
       allow read: if true;
-      // maintenance : propriétaire seulement ; villes et tarifs : équipe « settings »
-      allow write: if (id in ['maint', 'contracts'] && isOwner()) || (!(id in ['maint', 'contracts']) && (can('settings') || (id == 'billing' && can('finance')) || (id == 'cash' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
+      // réglages sensibles (maintenance, contrats, tarifs et commissions, tarifs par ville, limite et calcul des espèces, Smart Dispatch) :
+      // propriétaire seulement ; les employés autorisés les consultent. L'attribution automatique (auto) et le mode réel V2 (liveOn) ne
+      // s'allument que par le serveur, qui vérifie le compte et scelle le réglage (workers/dispatch/guard.js) ; ici on peut seulement éteindre.
+      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'dispatch']; }
+      allow write: if (own() && isOwner() && (id != 'dispatch' || request.method == 'delete' || (request.resource.data.get('auto', false) != true && request.resource.data.get('liveOn', false) != true && request.resource.data.get('mode', '') != 'live')))
+          || (!own() && (can('settings') || (id == 'billing' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
       // contenus d'aide (guide, conseils, messages, questions) : équipe « assistance » aussi
     }
     // Équipe : chacun lit son propre document ; seul le propriétaire gère l'équipe.

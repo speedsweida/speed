@@ -11,7 +11,7 @@ import { runInvoices } from '../invoices/run.js';
 import { runContracts } from '../contracts/contracts.js';
 const ODD = '1-59/2 * * * *';
 export default {
-  fetch: (req, env) => handle(req, env, { connect }),
+  fetch: (req, env) => handle(req, env, { connect, auto: autoDispatch }),
   // + Speed Connect : appels oubliés (coupés), consommation Cloudflare et seuils du quota
   // + facturation hebdomadaire des restaurants (lundi 00:15–06:00, heure de Syrie ; factures « en attente de validation » seulement)
   // + contrats : une fois par heure, échéances et copies en attente (rien tant que config/contracts.on est éteint)

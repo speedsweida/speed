@@ -10,11 +10,13 @@
 // Jamais deux attributions : la commande ET le verrou du chauffeur (dlock) sont écrits ensemble, à condition que rien n'ait changé.
 // Aucun montant n'est lu pour décider ni modifié ; pas de regroupement ici (celui des applis est inchangé).
 // Coût : la file « dq » ne contient que les commandes à traiter → 1 lecture par passage quand il n'y a rien à faire.
-// Arrêt immédiat : config/dispatch.auto = false (Speed Admin › Smart Dispatch) ; les téléphones reprennent l'envoi, comme avant.
+// ÉTEINT par défaut : ne démarre que si le PROPRIÉTAIRE l'allume dans Speed Admin › Smart Dispatch (config/dispatch.auto, scellé par
+// workers/dispatch/guard.js). Éteint : les téléphones envoient les commandes, comme avant.
 import { hav } from './engine.js';
 import { svcState } from '../../js/svcperm.js';
 import { PLD } from '../../js/places.js';
 import { gtoken, PROJECT } from '../security/core.js';
+import { isAuto, isLive } from './guard.js';
 
 const PLACES = Object.fromEntries(PLD.map(([id, , , lat, lon]) => [id, { lat, lon }]));
 const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
@@ -23,7 +25,7 @@ const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'integerValue'
   : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : null;
 const obj = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, dec(v)]));
 
-export const AUTO = { lead: 10, offerSec: 30, stale: 10 * 60e3, refuse: 10 * 60e3, maxTry: 6 };
+export const AUTO = { lead: 10, offerSec: 45, stale: 10 * 60e3, refuse: 10 * 60e3, maxTry: 6 };
 export const SVC = ['taxi', 'food'];
 const place = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat: +g.lat, lon: +g.lon } : PLACES[o[w]] || null; };
 const inZone = p => p && p.lat > 32.2 && p.lat < 33.25 && p.lon > 36.1 && p.lon < 37.25;
@@ -66,7 +68,7 @@ async function around(db, A, o, skip, now) {
   const all = await db.query('pos', [['at', 'GREATER_THAN_OR_EQUAL', now - AUTO.stale]], 300), D = all.filter(p => p.on === true && p.lat != null && inZone(p) && !(p.vis || []).length && (!Array.isArray(p.svc) || p.svc.includes(o.service)));
   const L = D.map(p => ({ id: p.id, km: hav(p, A) }));
   if (!L.some(x => !skip.has(x.id) && x.km <= 25)) {
-    const seen = new Set(all.map(x => x.id)); // position connue : déjà jugé ci-dessus (en course, hors ligne, autre service)
+    const seen = new Set(all.filter(inZone).map(x => x.id)); // position connue : déjà jugé ci-dessus (en course, hors ligne, autre service) ; GPS hors de la zone Speed : village choisi, comme dans l'appli
     (await db.query('pros', [['online', 'EQUAL', true]], 60)).forEach(p => { if (seen.has(p.id) || now - (p.seen || 0) > 6 * 60e3) return; const at = p.cl && p.cl.lat != null ? p.cl : PLACES[p.at]; if (inZone(at)) L.push({ id: p.id, km: hav(at, A), p }); });
   }
   return L.filter(x => x.id !== o.cid).sort((a, b) => a.km - b.km);
@@ -78,18 +80,20 @@ async function eligible(db, c, o, now) {
   if (!svcState(p, fp, fd)[o.service].on) return null;
   // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
   if (p.homeOn && PLACES[p.home]) { const H = PLACES[p.home], A = place(o, 'from'), B = place(o, 'to') || A; if (hav(B, H) >= hav(A, H) + 0.5) return null; }
+  // dernière vérification, sur les commandes elles-mêmes : jamais une course de taxi et une livraison en même temps
+  if ((await db.query('orders', [['pid', 'EQUAL', c.id], ['status', 'IN', [1, 2]]], 1)).length) return null;
   return { id: c.id, km: c.km, late: p.refAt && now - p.refAt < AUTO.refuse };
 }
 
 /** Décide et agit pour UNE commande. notify(pid, o, until) : notification push au chauffeur choisi. */
 export async function autoOne(env, deps, oid, opt = {}) {
   const f = deps.fetch || fetch, now = deps.now || Date.now(), db = rest(env, f), cfg = await conf(db, now);
-  if (cfg.auto === false) return { act: 'off' };
+  if (!await isAuto(env, cfg)) return { act: 'off' };
   const o = await db.get('orders/' + oid), q = 'dq/' + oid, plan = (at, why) => db.commit([db.up(q, { at: Math.round(at), why })]);
   const stop = async act => { await db.commit([db.rm(q)]).catch(() => {}); return { act }; };
   if (!o || o.status !== 0 || o.pid || !SVC.includes(o.service)) return stop('closed');
   // Smart Dispatch V2 en mode réel gère déjà les repas : jamais deux moteurs sur la même commande
-  if (o.service === 'food' && cfg.mode === 'live' && cfg.liveOn === true && env.DISPATCH_LIVE === '1') return stop('v2');
+  if (o.service === 'food' && cfg.engine === 'v2' && await isLive(env, cfg)) return stop('v2');
   if (o.disp && o.disp.pid && (o.disp.until || 0) > now) { await plan(o.disp.until + 1500, 'offer'); return { act: 'running' }; }
   const due = dueAt(o, now, Math.max(0, +cfg.lead >= 0 && cfg.lead != null ? +cfg.lead : AUTO.lead));
   if (due === null) return stop('resto');
@@ -124,11 +128,17 @@ export async function autoOne(env, deps, oid, opt = {}) {
   return { act: 'offer', pid: best.id, until };
 }
 
+/** Attribution éteinte : la demande réelle est quand même comptée une fois par commande (taxi et repas séparés), pour les statistiques. */
+export async function countDemand(env, deps, o) {
+  if (o.dm || !SVC.includes(o.service)) return false; const db = rest(env, deps.fetch || fetch), k = `demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || Date.now()) + 3 * 3600e3).getUTCHours()}`;
+  return db.commit([db.up(`pushlog/${o.id}_dm`, { at: Date.now() }, { exists: false }), db.inc(k, 'n')]); // la commande elle-même n'est pas touchée
+}
+
 /** Chaque minute : commandes arrivées à échéance ; toutes les 10 minutes : commandes oubliées (événement perdu) et vraie heure de pointe. */
 export async function autoTick(env, deps = {}) {
   let calls = 0; const f0 = deps.fetch || fetch, f = (...a) => { calls++; return f0(...a); }, clock = () => deps.now || Date.now(), db = rest(env, f), out = { done: 0 };
   deps = { ...deps, fetch: f }; // offre gratuite : 50 requêtes par passage au plus ; le reste attend la minute suivante
-  if ((await conf(db, clock())).auto === false) return { off: true };
+  if (!await isAuto(env, await conf(db, clock()))) return { off: true };
   const min = Math.floor(clock() / 60e3);
   if (deps.sweep || min % 10 === 0) {
     const now = clock(), L = await db.query('orders', [['status', 'EQUAL', 0], ['service', 'IN', SVC]], 60), young = L.filter(o => !o.pid && now - Math.max(+o.createdAt || 0, +o.sched || 0) < 3 * 3600e3);

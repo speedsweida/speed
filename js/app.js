@@ -1,4 +1,5 @@
 // Speed — application principale (client, chauffeur/prestataire, administration)
+import './clock.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
 import { T } from './i18n.js?v=__V__';
 import { TARIFS, COMMISSION, GPS_JOB_MS, GPS_MIN_M, ADMIN_ROUTE, SEC_URL } from './config.js?v=__V__';
@@ -513,7 +514,7 @@ const maps = {};
 const getMap = id => maps[id] || (maps[id] = makeMap(document.getElementById(id)));
 // Position GPS prise en compte seulement dans le gouvernorat de Soueïda ; ailleurs (téléphone de test à l'étranger, GPS faux), on prend le village choisi
 const inZone = q => q && q.lat > 32.2 && q.lat < 33.25 && q.lon > 36.1 && q.lon < 37.25;
-const proPos = () => inZone(live) ? live : { lat: P[me.at].lat, lon: P[me.at].lon };
+const proPos = () => { if (inZone(live)) return live; const V = P[me.at] || P['soueida-centre']; return { lat: V.lat, lon: V.lon }; };
 // ---- économie Firebase : position précise dans pos/{uid} (lue seulement par le client de la course, la flotte et l'équipe) ;
 // dans pros/{uid}, seulement une position approchée (≈ 200 m) et la case géographique « ogh » quand le chauffeur est en ligne
 const GH32 = '0123456789bcdefghjkmnpqrstuvwxyz';
@@ -523,10 +524,10 @@ function geohash(lat, lon, n) { let a = [-90, 90], o = [-180, 180], h = '', bit 
 const nearCells = (pt, km) => { const dl = km / 111, dn = km / (111 * Math.cos(pt.lat * Math.PI / 180)), S = new Set();
   for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) S.add(geohash(pt.lat + a * dl, pt.lon + b * dn, 4)); return [...S].sort(); };
 const coarse = v => Math.round(v * 250) / 250; // ≈ 400 m
-const prosPos = p => p.cl && p.cl.lat != null ? { lat: p.cl.lat, lon: p.cl.lon } : p.lat != null && inZone(p) ? { lat: p.lat, lon: p.lon } : P[p.at] ? { lat: P[p.at].lat, lon: P[p.at].lon } : null;
+const prosPos = p => p.cl && p.cl.lat != null && inZone(p.cl) ? { lat: p.cl.lat, lon: p.cl.lon } : p.lat != null && inZone(p) ? { lat: p.lat, lon: p.lon } : P[p.at] ? { lat: P[p.at].lat, lon: P[p.at].lon } : null;
 
 function mergeOrders() {
-  const m = new Map();[...W.all, ...W.act, ...W.open, ...W.offd, ...W.mine, ...W.pro, ...W.resto, ...W.fleet].forEach(o => { if (P[o.from]) m.set(o.id, o); });
+  const m = new Map();[...W.all, ...W.act, ...W.open, ...W.offd, ...W.mine, ...(W.job || []), ...W.pro, ...(W.rcur || []), ...W.resto, ...W.fleet].forEach(o => { if (P[o.from]) m.set(o.id, o); });
   orders = [...m.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // (supprimé : un seul client sans chauffeur pendant 90 s déclenchait « heure de pointe : beaucoup de clients attendent » chez tous
   //  les chauffeurs. Le signal vient maintenant du serveur, seulement si au moins 3 commandes attendent vraiment : workers/dispatch/auto.js)
@@ -598,7 +599,10 @@ function quote() {
   const tip = (svc === 'taxi' || svc === 'food') && tipP > 0 ? Math.round((sub + fee - cdisc) * tipP) / 100 : 0;
   return { from: f, to, a, b, rt, sub, total: sub + fee - cdisc + tip, det, cut, cdisc, tip };
 }
-const fresh = p => Date.now() - (p.seen || p.gpsAt || p.updatedAt || 0) < 6 * 60e3; // signe de vie toutes les 2 min
+const fresh = p => Date.now() - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) < 10 * 60e3; // signe de vie toutes les 2 min (la date la plus récente compte)
+// commande immédiate restée sans chauffeur depuis plus de 3 h : ancienne commande oubliée, elle ne compte plus comme une demande réelle (l'équipe la voit toujours)
+const oldReq = o => o.status === 0 && Date.now() - Math.max(+o.createdAt || 0, +o.sched || 0, +o.prepAt || 0) > 3 * 3600e3;
+const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
 const nearFrom = (L, at, skills) => L.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 const nearPros = (at, skills) => pros.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 // « vers la maison » : le chauffeur ne reçoit que les courses qui le rapprochent de chez lui
@@ -712,7 +716,7 @@ function supInline() {
 // frais et délai affichés sur les cartes des restaurants : mêmes formules qu'avant, partagées avec l'accueil (aucun calcul changé)
 const foodDest = () => toPin || P[$('#to').value] || P['soueida-centre'];
 const foodKm = (r, d) => { const dest = d || foodDest(); return haversine(P[r.at] || dest, dest) * 1.3; };
-const foodFee = (r, d) => cfg.fb + cfg.fk * foodKm(r, d), foodEta = (r, d) => { const m = 15 + (r.busy || 0) + Math.round(foodKm(r, d) * 2); return `${m}–${m + 10} min`; };
+const foodFee = (r, d) => cfg.fb + cfg.fk * foodKm(r, d), foodEta = (r, d) => { const m = 15 + (r.busy || 0) + Math.round(foodKm(r, d) * 2); return `${m}–${m + 10} ${lang === 'ar' ? 'د' : 'min'}`; };
 const homeDest = () => (acct && acct.client && P[acct.client.vil]) || foodDest();
 function renderFood(q) {
   const tov = $('#to').value;
@@ -1226,7 +1230,7 @@ function sendPos(now) {
   // secours (« pos » refusé) : position aussi dans la fiche du chauffeur, seulement pendant une course
   if (POSOK === false && act.length) store.put('pros', UID, { lat: +L.lat.toFixed(6), lon: +L.lon.toFixed(6), hd: myHd, gpsAt: now, seen: now }, true).catch(() => {});
   // pros : position approchée (≈ 400 m) au plus une fois par minute, ou signe de vie toutes les 2 min
-  const g = geohash(L.lat, L.lon, 6), cl = { lat: coarse(L.lat), lon: coarse(L.lon) };
+  const Z = proPos(), g = geohash(Z.lat, Z.lon, 6), cl = { lat: coarse(Z.lat), lon: coarse(Z.lon) }; // hors de la zone Speed : village choisi, comme sur la carte du chauffeur
   if (!lastPros || ((lastPros.g !== g || lastPros.cl.lat !== cl.lat || lastPros.cl.lon !== cl.lon) && now - lastPros.t >= 60e3) || now - lastPros.t > 2 * 60e3) { lastPros = { g, cl, t: now }; lastBeat = now; store.put('pros', UID, { ogh: g, cl, seen: now, approx: false }, true).catch(() => saveMe()); }
   // partage de la course en direct (lien envoyé par le client) : la position va aussi dans le partage
   SHR.filter(x => x.exp > now && act.some(o => o.id === x.oid)).forEach(x => store.put('shares', x.id, { lat: +L.lat.toFixed(5), lon: +L.lon.toFixed(5), hd: myHd, at: now }, true).catch(() => {}));
@@ -2025,7 +2029,9 @@ async function writeOrder(o, ops) {
   await store.batch(ops);
 }
 async function put(c, id, data, merge) { try { await store.put(c, id, data, merge); if (c === 'orders' && data && ('disp' in data || 'status' in data || 'rstatus' in data)) pushEv('order', id); return true; } catch (e) { console.warn(e); window.__wrej = { c, at: Date.now(), code: (e && e.code) || String(e), keys: Object.keys(data || {}).join(',') }; if (window.__repErr && !/unavailable|network/i.test(window.__wrej.code)) window.__repErr('write-refused ' + c + ' ' + window.__wrej.code + ' [' + window.__wrej.keys + ']', 'put:' + c); sync(false, 'refused'); setTimeout(() => sync(true, store.mode === 'demo' ? 'demo' : 'syncFb'), 3000); return false; } }
-function saveMe(create) { ls.set('osgo-pro', JSON.stringify(me)); if (me.name && store && isReg('pro')) put('pros', UID, { ...(create ? { status: 'pending', docs: me.docs || [], av: me.av || '' } : {}), name: me.name, phone: '', busy: !!me.busy, seen: Date.now(), skills: proSt === 'approved' && PROD && Array.isArray(PROD.skills) ? PROD.skills : me.skills, at: me.at, rad: me.rad, online: me.online, veh: me.veh, updatedAt: (me.updatedAt = Date.now()), ...(me.online && live ? { ogh: geohash(live.lat, live.lon, 6), cl: { lat: coarse(live.lat), lon: coarse(live.lon) } } : { ogh: null }) }, !create); if (!create && store && isReg('pro') && !me.online) put('pos', UID, { on: false, vis: [], at: Date.now() }, 'set'); }
+// case géographique publiée : toujours présente quand le chauffeur est en ligne (avant, un GPS coupé un instant l'effaçait et plus personne ne le trouvait)
+const prosCell = () => { const Z = proPos(); return { ogh: geohash(Z.lat, Z.lon, 6), cl: { lat: coarse(Z.lat), lon: coarse(Z.lon) } }; };
+function saveMe(create) { ls.set('osgo-pro', JSON.stringify(me)); if (me.name && store && isReg('pro')) put('pros', UID, { ...(create ? { status: 'pending', docs: me.docs || [], av: me.av || '' } : {}), name: me.name, phone: '', busy: !!me.busy, seen: Date.now(), skills: proSt === 'approved' && PROD && Array.isArray(PROD.skills) ? PROD.skills : me.skills, at: me.at, rad: me.rad, online: me.online, veh: me.veh, updatedAt: (me.updatedAt = Date.now()), ...(me.online ? prosCell() : { ogh: null }) }, !create); if (!create && store && isReg('pro') && !me.online) put('pos', UID, { on: false, vis: [], at: Date.now() }, 'set'); }
 
 // ---------- événements ----------
 document.addEventListener('click', async e => {
@@ -2741,7 +2747,9 @@ route_();
   // numéros du client et du chauffeur de ses commandes (lisibles par le restaurant seulement, règles Firebase)
   RW.stop.push(store.watch('contacts', [['rid', '==', rid]], d => { RC = Object.fromEntries(d.map(c => [c.id, c])); if (view() === 'resto') renderResto(); }));
   RW.stop.push(store.watch('dphone', [['rid', '==', rid]], d => { RD = Object.fromEntries(d.map(c => [c.id, c])); if (view() === 'resto') renderResto(); }));
-  RW.stop.push(store.watch('orders', [['rid', '==', rid]], d => { W.resto = d; W.restoAt = Date.now(); mergeOrders(); }));
+  RW.stop.push(store.watch('orders', [['rid', '==', rid]], d => { W.resto = d; W.restoAt = Date.now(); mergeOrders(); }, 2000));
+  // commandes en cours du restaurant : écoute à part, jamais coupée par la limite de l'historique
+  RW.stop.push(store.watch('orders', [['rid', '==', rid], ['status', 'in', [0, 1, 2]]], d => { W.rcur = d; mergeOrders(); }));
   if (!STF) { RW.stop.push(store.watch('staff', [['rid', '==', rid]], d => { STAFF = d || []; renderStaff(); })); RW.stop.push(store.watch('sinv', [['rid', '==', rid]], d => { SINV = (d || []).filter(x => !x.used); renderStaff(); })); }
   RW.stop.push(store.watchDoc('restos', rid, d => { restoSt = d ? d.status || 'pending' : null; ls.set('osgo-restost', restoSt || '');
     if (d && !STF && rme.name && (+rme.updatedAt || 0) > (+d.updatedAt || 0) + 1000) setTimeout(() => saveResto(), 0); // modifié hors ligne : on envoie
@@ -2757,8 +2765,10 @@ route_();
   sync(true, store.mode === 'demo' ? 'demo' : 'syncFb');
   store.watch('orders', [['cid', '==', UID]], d => { W.mine = d; mergeOrders(); });
   // missions libres : lisibles seulement par un chauffeur validé (règle Firestore) → écoute lancée à la validation
-  window.__speedOpenWatch = () => { if (!offStop && proSt === 'approved') { offStop = store.watch('orders', [['disp.pid', '==', UID]], d => { W.offd = d; mergeOrders(); }); store.watch('cashset', [['who', '==', UID]], d => { CASHS = d || []; renderPro(); }); store.watch('refresp', [['who', '==', UID]], d => { RESP = d || []; renderPro(); }); } nearTick(); }; window.__speedOpenWatch();
-  if (NEED.pro) store.watch('orders', [['pid', '==', UID]], d => { W.pro = d; mergeOrders(); });
+  window.__speedOpenWatch = () => { if (!offStop && proSt === 'approved') { offStop = store.watch('orders', [['disp.pid', '==', UID], ['status', '==', 0]], d => { W.offd = d; mergeOrders(); }); store.watch('cashset', [['who', '==', UID]], d => { CASHS = d || []; renderPro(); }); store.watch('refresp', [['who', '==', UID]], d => { RESP = d || []; renderPro(); }); } nearTick(); }; window.__speedOpenWatch();
+  if (NEED.pro) { store.watch('orders', [['pid', '==', UID]], d => { W.pro = d; mergeOrders(); }, 2000);
+    // course en cours : écoute à part, jamais coupée par la limite de l'historique
+    store.watch('orders', [['pid', '==', UID], ['status', 'in', [1, 2]]], d => { W.job = d; mergeOrders(); }); }
   // équipe : commandes des 90 derniers jours (plus ancien : exports et relevés), au lieu de « tout » limité à 300
   if (store.isAdmin && (ADMIN.canR('orders') || ADMIN.canR('finance'))) { store.watch('orders', [['createdAt', '>=', Date.now() - 90 * 864e5]], d => { W.all = d; window.__admOrdAt = Date.now(); mergeOrders(); }, 20000);
     // commandes en cours, quelle que soit la date de leur téléphone (horloge fausse, créées hors de la période) : toujours visibles
@@ -2778,7 +2788,7 @@ route_();
 // ---------- envoi automatique au chauffeur libre le plus proche (taxi, repas) ----------
 // Sans serveur : l'appli du client, et celle du chauffeur le plus proche, font avancer la proposition.
 // Le chauffeur a OFFER_MS pour accepter ; s'il refuse ou ne répond pas, la course passe au suivant.
-const OFFER_MS = 30000, lastW = {}, noAns = new Set(); const expSent = new Set(); let lastBeat = 0, noAnsAt = 0;
+const OFFER_MS = 45000, lastW = {}, noAns = new Set(); const expSent = new Set(); let lastBeat = 0, noAnsAt = 0;
 // Commandes groupées : un livreur qui a déjà UNE commande repas se voit proposer une commande repas proche de son trajet
 // (récupération à moins de 1,5 km de sa récupération ou de sa position, livraison à moins de 2,5 km de sa livraison)
 let lastStack = 0;
@@ -2794,7 +2804,7 @@ function stackTick(now) {
   const P = here; if (!P || !Ds.length) return; const D1 = Ds.reduce((a, b) => haversine(P, b) > haversine(P, a) ? b : a);
   let best = null;
   orders.forEach(o => {
-    if (!(o.status === 0 && o.service === 'food' && o.cid !== UID && ['accepted', 'ready'].includes(o.rstatus) && foodDue(o, now, leadMin()) && !(o.disp && o.disp.until > now) && !myRefused(o.id))) return;
+    if (!(o.status === 0 && !oldReq(o) && o.service === 'food' && o.cid !== UID && ['accepted', 'ready'].includes(o.rstatus) && foodDue(o, now, leadMin()) && !(o.disp && o.disp.until > now) && !myRefused(o.id))) return;
     const A = pt(o, 'from'), D2 = pt(o, o.to !== o.from || o.toPos ? 'to' : 'from'); if (!A || !D2) return;
     // retrait : au même endroit que la 1re commande (ou là où il est, s'il l'a déjà récupérée)
     if (Math.min(haversine(A, here), c.status === 1 && cA ? haversine(A, cA) : 99) > 2) return;
@@ -2825,7 +2835,7 @@ function nearFor(pt, maxAge = 20e3) {
         // une seule requête pour la case de ≈ 5 km du point (30 chauffeurs au plus) ; les 8 cases voisines seulement s'il y a moins de 3 chauffeurs
         const c5 = geohash(pt.lat, pt.lon, 5); L = await store.query('pros', [['ogh', '>=', c5], ['ogh', '<', c5 + '~']], 30);
         if (L.filter(p => p.online).length < 3) L = L.concat(await q(ghCells(pt, 5, 1).filter(x => x !== c5))); } catch (e) { console.warn(e); }
-      const m = new Map(); L.forEach(p => { if (p.online && P[p.at]) m.set(p.id, p); }); e.list = [...m.values()]; e.at = Date.now(); e.busy = false;
+      const m = new Map(); L.forEach(p => { if (p.online && prosPos(p)) m.set(p.id, p); }); e.list = [...m.values()]; e.at = Date.now(); e.busy = false;
       if (NQ.size > 40) NQ.delete(NQ.keys().next().value); render(); })();
   }
   return (NQ.get(k) || {}).list || [];
@@ -2868,13 +2878,13 @@ function dispatchTick() {
   stackTick(now);
   // Attribution automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements et n'envoient eux-mêmes
   // qu'en secours (service arrêté, injoignable, ou aucune offre depuis une minute). Jamais deux envois en parallèle.
-  const auto = store.mode === 'firebase' && !(DISPC && DISPC.auto === false) && !srvNo;
+  const auto = store.mode === 'firebase' && !!DISPC && DISPC.auto === true && !srvNo;
   if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
     if (!auto && noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
-      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
+      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && !oldReq(o) && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
         && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
@@ -2882,7 +2892,7 @@ function dispatchTick() {
   try { wsDrop(); } catch (e) {}
   if (me.online && proSt === 'approved' && now - lastBeat > 2 * 60e3) { lastBeat = now; store.put('pros', UID, { seen: now }, true).catch(() => {}); }
   for (const o of orders) {
-    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food')) continue;
+    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food') || oldReq(o)) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
     if (!foodDue(o, now, leadMin())) continue; // repas : 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
@@ -2899,8 +2909,10 @@ function dispatchTick() {
     const near = nearFrom(nearFor(A), A, SV[o.service].s).filter(p => !p.busy && p.id !== o.cid && homeOk(p, o) && vehOk(p, o) && (p.id === UID ? wk(o.service) : pubOk(p.wsvc, o.service)));
     // tous les chauffeurs proches ont laissé passer l'offre : on recommence le tour (sinon la commande resterait bloquée)
     if (near.length && near.every(p => tried.includes(p.id))) tried.length = 0;
-    const c = near.filter(p => !tried.includes(p.id) && !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k)[0];
-    if (!amC && (!c || c.p.id !== UID)) continue; // un chauffeur ne se propose la course que s'il est le plus proche
+    const rank = near.filter(p => !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k); let c = rank.find(x => !tried.includes(x.p.id));
+    // secours : le plus proche d'abord ; s'il ne réagit pas (téléphone en veille, réseau coupé), le suivant peut se proposer 15 s plus tard, etc.
+    // (avant, tout s'arrêtait si le téléphone du chauffeur le plus proche dormait : la commande attendait l'équipe)
+    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < (auto ? 80e3 : 45e3) + k * 15e3) continue; c = mine; } }
     if (!c && !d) continue;
     const sibs = !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
     lastW[o.id] = now;
