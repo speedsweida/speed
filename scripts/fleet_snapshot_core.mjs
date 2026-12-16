@@ -25,8 +25,16 @@ function checkScope(scope) {
 function checkRoot(root) {
   if (typeof root !== "string" || !/^projects\/[^/]+\/databases\/[^/]+\/documents$/.test(root)) throw new Error("invalid document root");
 }
+// The injected transports must return the actual REST document shape. An
+// error/status wrapper carrying a coincidental name is not a document.
+function validDocumentEnvelope(doc) {
+  return !!doc && typeof doc === 'object' && !Array.isArray(doc) &&
+    (Object.getPrototypeOf(doc) === Object.prototype || Object.getPrototypeOf(doc) === null) &&
+    Object.keys(doc).every(k => ['name','fields','createTime','updateTime'].includes(k)) &&
+    Object.hasOwn(doc,'name') && typeof doc.name === 'string';
+}
 function checkDoc(doc, root, collection) {
-  if (!doc || typeof doc !== "object" || typeof doc.name !== "string") throw new Error("invalid document");
+  if (!validDocumentEnvelope(doc)) throw new Error("invalid document");
   const prefix = root + "/" + collection + "/";
   if (!doc.name.startsWith(prefix) || !doc.name.slice(prefix.length) || doc.name.slice(prefix.length).includes("/")) throw new Error("unexpected document path");
   if (doc.fields !== undefined && (!doc.fields || typeof doc.fields !== "object" || Array.isArray(doc.fields))) throw new Error("invalid fields");
@@ -44,7 +52,12 @@ async function captureSnapshot({root, scope, readTime, readPage}) {
       if (pages.has(pageToken)) throw new Error("repeated page token");
       pages.add(pageToken);
       const page = await readPage({root, collection, pageToken, readTime});
-      if (!page || typeof page !== "object" || Array.isArray(page) || page.error || (page.documents !== undefined && !Array.isArray(page.documents)) || (page.nextPageToken !== undefined && typeof page.nextPageToken !== "string")) throw new Error("collection read failed");
+      if (!page || typeof page !== "object" || Array.isArray(page) ||
+          (Object.getPrototypeOf(page) !== Object.prototype && Object.getPrototypeOf(page) !== null) ||
+          Object.keys(page).some(k => k !== "documents" && k !== "nextPageToken") ||
+          (Object.hasOwn(page,"documents") && !Array.isArray(page.documents)) ||
+          (Object.hasOwn(page,"nextPageToken") && typeof page.nextPageToken !== "string"))
+        throw new Error("collection read failed");
       for (const doc of page.documents || []) {
         const copy = checkDoc(doc, root, collection);
         if (names.has(copy.name)) throw new Error("duplicate document");
@@ -485,7 +498,7 @@ async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
   for(const name of [...existing].sort()){
     if(top.has(name)){const doc=top.get(name);verifyVersion(doc);documents.push(JSON.parse(canonical(doc)));continue;}
     const doc=await readDocument({name,readTime});
-    if(!doc||doc.name!==name||typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'||
+    if(!validDocumentEnvelope(doc)||doc.name!==name||typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'||
        (Object.hasOwn(doc,'fields')&&(!doc.fields||typeof doc.fields!=='object'||Array.isArray(doc.fields))))
       throw Error('invalid descendant snapshot response');
     verifyVersion(doc);
@@ -1026,7 +1039,35 @@ function retiredFleetSelfTest() {
   return checks;
 }
 
+// An unexpected response wrapper must never be treated as an empty collection
+// or a valid document. The genuine empty REST response remains supported.
+async function snapshotEnvelopeSelfTest() {
+  const root='projects/fixture/databases/(default)/documents', readTime='2026-12-16T00:00:00Z';
+  const name=root+'/fleets/a', doc={name,createTime:readTime,updateTime:readTime};
+  const base={root,scope:['fleets'],readTime};
+  let checks=0;
+  const assert=x=>{if(!x)throw Error('snapshot envelope fixture failed');checks++};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed)};
+  const run=readPage=>captureSnapshot({...base,readPage});
+  assert((await run(async()=>({}))).collections.fleets.length===0);
+  assert((await run(async()=>({documents:[doc]}))).collections.fleets.length===1);
+  await rejects(()=>run(async()=>({status:403})));
+  await rejects(()=>run(async()=>({documents:[],error:null})));
+  await rejects(()=>run(async()=>({documents:undefined})));
+  await rejects(()=>run(async()=>({documents:[{...doc,error:{code:403}}]})));
+  await rejects(()=>run(async()=>Object.create({documents:[doc]})));
+  const child=name+'/history/b';
+  const snapshot=await run(async()=>({documents:[doc]}));
+  const inventory={root,readTime,scope:base.scope,documents:[name,child],missingParents:[],
+    collections:[root+'/fleets',name+'/history'],versions:[name,child].map(n=>[n,...hierarchyVersion(doc,readTime)])};
+  const capture=readDocument=>captureHierarchyDocuments({snapshot,inventory,readDocument});
+  assert((await capture(async()=>({...doc,name:child}))).documents.length===2);
+  await rejects(()=>capture(async()=>({...doc,name:child,error:{code:403}})));
+  return checks;
+}
+
 async function selfTest() {
+  if(await snapshotEnvelopeSelfTest()!==9)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
