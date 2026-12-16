@@ -19,7 +19,7 @@ with sync_playwright() as p:
         if own: A.fill('#comm', '16'); A.wait_for_timeout(400); assert cfg()['tarifs']['comm'] == 16
         go('cities'); st = A.eval_on_selector_all('#as-cities input[data-cty]', 'l=>l.map(x=>x.disabled)'); assert st and all(x == (not own) for x in st), uid
         go('cash'); assert (A.query_selector('[data-aa="c-glim"]') is not None) == own and (A.query_selector('[data-clim]') is not None) == own and (A.query_selector('[data-aa="c-grp"]') is not None) == own, uid
-        go('restos'); x = A.query_selector('[data-rcm="r1"]'); assert x and x.is_disabled() == (not own) and x.input_value() == '9', uid
+        go('restos'); A.click('[data-af="restos"][data-v="approved"]'); A.wait_for_timeout(400); x = A.query_selector('[data-rcm="r1"]'); assert x and x.is_disabled() == (not own) and x.input_value() == '9', uid
         if own: A.fill('[data-rcm="r1"]', '8'); A.press('[data-rcm="r1"]', 'Tab'); A.wait_for_timeout(400); assert db(A)['restos']['r1']['comm'] == 8
         go('dispatch'); m = A.query_selector('#as-dispatch [data-dpf="mode"]'); assert m and m.is_disabled() == (not own), 'Smart Dispatch'
         if not own: assert cfg()['tarifs'] == seed['config']['tarifs'] and cfg()['cash'] == seed['config']['cash']
