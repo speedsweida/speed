@@ -69,6 +69,6 @@ with sync_playwright() as p:
         for i in range(3): old[f'old{i+2}']=dict(old['old1'],no=str(i))
         c=ctx(seed(now,extra=dict(orders=old,rush={'now':{'at':now-60000,'vil':'shahba'}},demand={'h%d'%h:{'n':1} for h in range(0,24,5)}))); D=page(c,'drvA','k@k.kk','?app=driver'); D.wait_for_timeout(3500); D.screenshot(path=f'{SHOT}/driver-idle.png'); tx=D.inner_text('#psheet')
         assert not D.query_selector('.drush') and not D.query_selector('.dlv.l3') and not D.query_selector('.dchart'), ('fausse pointe',tx[:200]); assert not D.query_selector('.offer'), 'vieille commande proposée'; c.close()
-        c=ctx(seed(now,extra=dict(rush={'now':{'at':int(time.time()*1000),'vil':'admin'}}))); D=page(c,'drvA','k@k.kk','?app=driver'); D.wait_for_timeout(3000); assert not D.query_selector('.drush'), 'aucune commande en attente : aucune alerte, même signalée'; c.close()
+        c=ctx(seed(now,extra=dict(rush={'now':{'at':int(time.time()*1000),'vil':'admin'}}))); D=page(c,'drvA','k@k.kk','?app=driver'); D.wait_for_timeout(3000); assert D.query_selector('.dlv.l3'), 'alerte envoyée par l’équipe : toujours affichée'; c.close()
     for n,f in ((1,s1),(2,s2),(3,s3),(4,s4)): step(n,f)
     print(rep); print('errs',errs); b.close(); assert not errs and all(v=='OK' for v in rep.values()), rep; print('OK ttaxiauto')
