@@ -1,6 +1,7 @@
 // Speed Support — poste de travail des employés (support.speedsweida.com) : Live Chat avec les clients, chauffeurs,
 // restaurants et flottes. Conversations nouvelles / en cours / non lues / urgentes, employés disponibles, attribution,
 // fiche complète de la commande (client, chauffeur, restaurant, paiement, historique, suivi GPS en direct), notes internes.
+import { keepCaret } from './typing.js?v=__V__';
 import { makeMap, carIcon, placeIcon } from './maps.js?v=__V__';
 import { shrinkImage } from './livechat.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
@@ -147,9 +148,10 @@ export function initDesk(root, ctx) {
     if (live) { if (!carM) carM = L.marker([p.lat, p.lon], { icon: carIcon(p.veh || 0, p.hd || 0), zIndexOffset: 900 }).addTo(map.m); else carM.setLatLng([p.lat, p.lon]); }
     setTimeout(() => map && map.m.invalidateSize(), 0);
   }
-  function draw() {
+  function draw() { keepCaret(root, draw0); } // le curseur reste à sa place pendant la mise à jour de l'écran
+  function draw0() {
     { const a = document.activeElement; if (a && a.tagName === 'SELECT' && root.contains(a)) { S.later = true; return; } } S.later = false;
-    const c = conv(), me = (S.agents || []).find(a => a.id === ctx.uid()) || {}, keep = (root.querySelector('#dkin') || {}).value || '', nkeep = (root.querySelector('#dknote') || {}).value || '', foc = document.activeElement && document.activeElement.id;
+    const c = conv(), me = (S.agents || []).find(a => a.id === ctx.uid()) || {}, keep = (root.querySelector('#dkin') || {}).value || '', nkeep = (root.querySelector('#dknote') || {}).value || '';
     const cnt = f => S.convs.filter(x => FL[f](x) && (S.app === 'all' || appOf(x) === S.app)).length;
     const L1 = S.convs.filter(match), on = S.agents.filter(isOn);
     root.dir = ctx.lang() === 'ar' ? 'rtl' : 'ltr';
@@ -175,7 +177,6 @@ export function initDesk(root, ctx) {
     { const ph = root.querySelector('#dkmap'); if (keepMap && ph && map && map.el === keepMap) ph.replaceWith(keepMap); }
     { const l = root.querySelector('.dkconvs'); if (l) l.scrollTop = sc; }
     const b = root.querySelector('#dkmsgs'); if (b) b.scrollTop = b.scrollHeight;
-    if (foc) { const x = root.querySelector('#' + foc); if (x) { x.focus(); try { x.setSelectionRange(x.value.length, x.value.length); } catch (e) {} } }
     if (S.order) drawGps();
   }
 
