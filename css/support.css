@@ -63,3 +63,5 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
 .dkresp{font-size:13px}.dktr{display:inline-flex;gap:4px;align-items:center}.dktr button:disabled{opacity:.5}
 .tpub{align-items:flex-end}
 .dkcall{min-width:40px;min-height:36px;border-radius:10px;border:1px solid #16a34a;background:none;font-size:18px}
+
+@media (max-width:400px){.sdtop{padding:8px 10px;gap:6px}.sdlogo{font-size:16px;gap:5px;min-width:0;flex:none}.sdlogo img{width:26px;height:26px}.sdtop button{padding:0 8px;font-size:13px;min-width:0;width:auto}}
