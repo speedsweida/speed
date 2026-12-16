@@ -38,6 +38,8 @@ for c in ['private', 'pros', 'restos', 'fleets', 'fleetaccounts', 'staff', 'fsta
 for c in ['wallets', 'wd', 'cashset', 'buyreq', 'vouchers', 'coupons', 'config']: out[c] = all_docs(c)
 # facturation hebdomadaire (factures, historique, anciens soldes, remboursements, commissions, état du service)
 for c in ['inv', 'invlog', 'invprev', 'refresp', 'commlog', 'invgen']: out[c] = all_docs(c)
+# contrats électroniques : modèles, contrats, signatures, dossiers et journal (archive)
+for c in ['ctpl', 'contracts', 'ctrsig', 'onb', 'ctrlog', 'ctrend']: out[c] = all_docs(c)
 # relevés hebdomadaires figés, historique des recharges, coupons utilisés (lisibles par le droit « audit » du Robot)
 for c in ['stmts', 'topuplog', 'cpnuse']: out[c] = all_docs(c)
 # trésorerie du propriétaire (apports, dépenses, remboursements) et justificatifs : sauvegardés en entier, chaque jour

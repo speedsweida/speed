@@ -99,7 +99,7 @@ export function draw(map, s, key) {
   if (key !== map.key) {
     map.key = key;
     const [t, r, b, l] = s.fitPad || [40, 40, 40, 40];
-    if (pts.length > 1) m.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [l, t], paddingBottomRight: [r, b], maxZoom: 15 });
+    if (pts.length > 1) m.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [l, t], paddingBottomRight: [r, b], maxZoom: 15, ...(s.still ? { animate: false } : {}) }); // still : cadrage immédiat (une animation interrompue laissait le trajet caché)
     else if (pts.length === 1) m.setView(pts[0], s.zoom || 13);
   }
   setTimeout(() => m.invalidateSize(), 0);

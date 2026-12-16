@@ -2417,8 +2417,71 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true);
+  await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-16').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
+// ---------- contrats électroniques (v29) ----------
+{ const W = f => env.withSecurityRulesDisabled(c => f(c.firestore())), Q = (db, c, u) => db.collection(c).where('uid', '==', u).get();
+  await W(async d => {
+    await d.doc('admins/kd').set({ role: 'staff', active: true, perms: { drivers: true } }); await d.doc('admins/kr').set({ role: 'staff', active: true, perms: { restos: true } });
+    await d.doc('admins/kc').set({ role: 'staff', active: true, perms: { contracts: true } }); await d.doc('admins/ks').set({ role: 'staff', active: true, perms: { settings: true } });
+    await d.doc('private/kres').set({ role: 'resto', resto: { fn: 'S' } }); await d.doc('private/kflt').set({ role: 'fleet', fleet: { fn: 'N' } }); await d.doc('private/kdrv').set({ role: 'pro', pro: { fn: 'K' } });
+    for (const x of ['kres', 'kres2']) await d.doc('restos/' + x).set({ name: 'R', phone: '1', owner: 'S', status: 'pending', open: false }); await d.doc('restos/kold').set({ name: 'O', phone: '1', owner: 'S', status: 'approved', open: true, comm: 9 });
+    await d.doc('fleets/kflt').set({ name: 'F', status: 'pending' }); for (const x of ['kdrv', 'kdrv2']) await d.doc('pros/' + x).set({ name: 'K', status: 'pending', skills: ['food'], veh: 1 });
+    await d.doc('pros/kspro').set({ name: 'P', status: 'pending', kind: 'spro', skills: ['plumb'] }); await d.doc('pros/kfake').set({ name: 'P', status: 'pending', kind: 'spro', skills: ['taxi'] }); await d.doc('pros/kact').set({ name: 'A', status: 'approved', skills: ['food'] });
+    await d.doc('contracts/kc1').set({ uid: 'kres', st: 'sent', body: 'x', comm: 12 }); await d.doc('contracts/kc2').set({ uid: 'kres', st: 'signed', body: 'x' }); await d.doc('ctrsig/kc2').set({ uid: 'kres', path: 'M1 1' });
+    await d.doc('ctpl/resto').set({ v: 1 }); await d.doc('ctrlog/l1').set({ uid: 'kres', op: 'x' }); await d.doc('ctrcnt/n').set({ n: 1 }); });
+  const K = Object.fromEntries(['kres', 'kflt', 'kdrv', 'kdrv2', 'kspro', 'kfake', 'kact', 'kold', 'kd', 'kr', 'kc', 'ks'].map(x => [x, as(x)])), pic = { img: 'data:image/jpeg;base64,AAAA', at: 1 };
+  // interrupteur absent : comme avant
+  await t('contracts off: team approves a driver directly, as before', K.kd.doc('pros/kdrv2').update({ status: 'approved' }), true);
+  await t('contracts off: team approves a restaurant directly, as before', K.kr.doc('restos/kres2').update({ status: 'approved' }), true);
+  await t('staff « settings » cannot switch contracts on or off', K.ks.doc('config/contracts').set({ on: true }), false);
+  await t('partner cannot switch contracts on or off', K.kres.doc('config/contracts').set({ on: false }), false);
+  await t('owner switches contracts on', boss.doc('config/contracts').set({ on: true }), true);
+  await t('staff « settings » still edits the other settings', K.ks.doc('config/ktest').set({ a: 1 }), true);
+  // allumé : personne n'active un nouveau compte depuis une appli
+  for (const [n, db] of [['partner', K.kres], ['staff', K.kr], ['owner', boss]]) await t(`ATTACK refused: ${n} activates a pending restaurant without a signed contract`, db.doc('restos/kres').update({ status: 'approved' }), false);
+  for (const [n, db] of [['driver', K.kdrv], ['staff', K.kd], ['owner', boss]]) await t(`ATTACK refused: ${n} activates a pending driver without a signed contract`, db.doc('pros/kdrv').update({ status: 'approved' }), false);
+  for (const [n, db] of [['fleet', K.kflt], ['staff', K.kd]]) await t(`ATTACK refused: ${n} activates a pending fleet without a signed contract`, db.doc('fleets/kflt').update({ status: 'approved' }), false);
+  await t('ATTACK refused: pending → suspended → approved shortcut', K.kd.doc('pros/kdrv').update({ status: 'suspended' }), false);
+  await t('ATTACK refused: driver disguised as Speed Pro', K.kdrv.doc('pros/kdrv').update({ kind: 'spro' }), false);
+  await t('ATTACK refused: « Speed Pro » with taxi approved without a contract', K.kd.doc('pros/kfake').update({ status: 'approved' }), false);
+  await t('Speed Pro trades: approved as before', K.kd.doc('pros/kspro').update({ status: 'approved' }), true);
+  await t('team can still refuse', K.kr.doc('restos/kres2').update({ status: 'rejected', open: false }), true);
+  // comptes déjà actifs : rien ne change
+  await t('active driver: suspended…', K.kd.doc('pros/kact').update({ status: 'suspended' }), true); await t('…then reactivated, as before', K.kd.doc('pros/kact').update({ status: 'approved' }), true);
+  await t('active driver still saves his profile', K.kact.doc('pros/kact').update({ online: true, seen: 5 }), true);
+  await t('active restaurant still saves its menu', K.kold.doc('restos/kold').update({ menu: [], open: false }), true);
+  await t('team still edits an active restaurant (commission field unchanged by this feature)', K.kr.doc('restos/kold').update({ comm: 10 }), true);
+  await t('pending driver still saves his profile', K.kdrv.doc('pros/kdrv').update({ seen: 5 }), true);
+  // documents
+  await t('restaurant sends a document', K.kres.doc('pdocs/kres/f/lic').set(pic), true); await t('fleet sends a document', K.kflt.doc('pdocs/kflt/f/vehs').set(pic), true);
+  await t('unknown document kind refused', K.kres.doc('pdocs/kres/f/virus').set(pic), false); await t('not an image refused', K.kres.doc('pdocs/kres/f/id').set({ img: 'javascript:x', at: 1 }), false);
+  await t('nobody sends a document for someone else', K.kflt.doc('pdocs/kres/f/id').set(pic), false); await t('another partner cannot read the documents', K.kflt.doc('pdocs/kres/f/lic').get(), false);
+  await t('staff « restos » reads restaurant documents', K.kr.doc('pdocs/kres/f/lic').get(), true); await t('staff « restos » cannot read fleet documents', K.kr.doc('pdocs/kflt/f/vehs').get(), false); await t('staff « drivers » cannot read restaurant documents', K.kd.doc('pdocs/kres/f/lic').get(), false);
+  await W(d => d.doc('onb/kres').set({ uid: 'kres', st: 'review' })); await W(d => d.doc('onb/kdrv').set({ uid: 'kdrv', st: 'docsok' }));
+  await t('documents locked once submitted', K.kres.doc('pdocs/kres/f/lic').set(pic), false); await t('driver photos locked once approved', K.kdrv.doc('ids/kdrv/photos/id').set(pic), false);
+  await W(d => d.doc('onb/kres').update({ st: 'more' })); await t('documents open again when completion is requested', K.kres.doc('pdocs/kres/f/lic').set(pic), true);
+  // compte actif : seul le document demandé par l'équipe se rouvre ; contrat terminé : plus de réactivation directe
+  await W(async d => { await d.doc('onb/kold').set({ uid: 'kold', st: 'active', rst: 'open', redo: ['lic'] }); await d.doc('private/kold').set({ role: 'resto', resto: { fn: 'O' } }); await d.doc('onb/kact').set({ uid: 'kact', st: 'active', rst: 'open', redo: ['reg'] }); });
+  await t('active restaurant: requested document can be replaced', K.kold.doc('pdocs/kold/f/lic').set(pic), true); await t('active restaurant: no other document', K.kold.doc('pdocs/kold/f/id').set(pic), false);
+  await t('active driver: requested document can be replaced', K.kact.doc('ids/kact/photos/reg').set(pic), true); await t('active driver: no other document', K.kact.doc('ids/kact/photos/lic').set(pic), false);
+  await W(d => d.doc('onb/kold').update({ rst: 'review' })); await t('locked again once sent', K.kold.doc('pdocs/kold/f/lic').set(pic), false);
+  await W(async d => { await d.doc('onb/kold').set({ uid: 'kold', st: 'ended', re: true }); await d.doc('restos/kold').update({ status: 'suspended' }); await d.doc('ctrend/e1').set({ uid: 'kold', why: 'x' }); });
+  for (const [n, db] of [['partner', K.kold], ['staff', K.kr], ['owner', boss]]) await t(`ATTACK refused: ${n} reactivates after the contract ended`, db.doc('restos/kold').update({ status: 'approved' }), false);
+  await t('partner reads the decision that ended his contract', K.kold.doc('ctrend/e1').get(), true); await t('another partner cannot', K.kres.doc('ctrend/e1').get(), false); await t('nobody rewrites or deletes it', boss.doc('ctrend/e1').delete(), false);
+  // dossier, contrats, signatures : lecture limitée, aucune écriture (propriétaire compris)
+  for (const c of ['onb/kres', 'contracts/kc1', 'contracts/kc2', 'ctrsig/kc2', 'ctpl/resto', 'ctrlog/l1', 'ctrcnt/n']) for (const [n, db] of [['partner', K.kres], ['owner', boss]]) {
+    await t(`ATTACK refused: ${n} modifies ${c}`, db.doc(c).set({ st: 'signed', uid: 'kres' }, { merge: true }), false); await t(`ATTACK refused: ${n} deletes ${c}`, db.doc(c).delete(), false); }
+  await t('ATTACK refused: partner invents a signature', K.kres.doc('ctrsig/kc1').set({ uid: 'kres' }), false); await t('ATTACK refused: partner invents a contract', K.kres.doc('contracts/new').set({ uid: 'kres', st: 'signed' }), false);
+  await t('partner lists his own contracts', Q(K.kres, 'contracts', 'kres'), true); await t('partner reads his signature', K.kres.doc('ctrsig/kc2').get(), true); await t('partner reads his file', K.kres.doc('onb/kres').get(), true);
+  await t('another partner cannot list them', Q(K.kflt, 'contracts', 'kres'), false); await t('another partner cannot read a signature', K.kflt.doc('ctrsig/kc2').get(), false); await t('another partner cannot read the file', K.kflt.doc('onb/kres').get(), false);
+  await t('partner cannot list everything', K.kres.collection('contracts').get(), false); await t('partner cannot read templates or the journal', K.kres.doc('ctpl/resto').get(), false); await t('partner cannot read the journal', K.kres.doc('ctrlog/l1').get(), false);
+  await t('staff « contracts » reads contracts', K.kc.collection('contracts').get(), true); await t('staff « drivers » cannot read contracts', K.kd.collection('contracts').get(), false);
+  // seul le serveur (compte de service) active : le compte fonctionne ensuite normalement
+  await W(d => d.doc('restos/kres').update({ status: 'approved' })); await t('activated by the server: the restaurant opens', K.kres.doc('restos/kres').update({ open: true }), true);
+  await W(d => d.doc('config/contracts').delete()); }
 // rules.html, surveillance et vérification lisent le marqueur de version le plus récent (« v == 'x' » ou « v in [...] »)
 { const R = readFileSync('../firestore.rules', 'utf8'), H = readFileSync('../rules.html', 'utf8'), M = readFileSync('../scripts/monitor.py', 'utf8');
   const L = (/match \/rulesv\/\{v\}\s*\{\s*allow get: if v (?:==|in) ([^;]+);/.exec(R) || [])[1] || '', last = ((L.match(/'[^']+'/g) || []).pop() || '').slice(1, -1);
