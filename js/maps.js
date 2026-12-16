@@ -22,10 +22,12 @@ const STY = ['sat', 'plan'];
 let STYLE = 'sat'; try { const v = localStorage.getItem('osgo-map'); if (STY.includes(v)) STYLE = v; else if (document.documentElement.classList.contains('lite') || liteMode()) STYLE = 'plan'; } catch (e) {}
 export function baseLayers(m) {
   const E = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  // écran haute définition : images satellite plus fines (la carte paraissait floue), sauf mode léger, économie de données ou réseau lent
+  const C0 = (typeof navigator !== 'undefined' && navigator.connection) || {}, hd = L.Browser.retina && !liteMode() && !C0.saveData && (!C0.effectiveType || C0.effectiveType === '4g'), Z = hd ? { maxZoom: 20, maxNativeZoom: 17, detectRetina: true } : { maxZoom: 19, maxNativeZoom: 18 };
   const L3 = {
     sat: L.layerGroup([
-      L.tileLayer(E + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery © Esri' }),
-      L.tileLayer(E + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18 })]),
+      L.tileLayer(E + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...Z, attribution: 'Imagery © Esri' }),
+      L.tileLayer(E + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { ...Z })]),
     plan: L.tileLayer(TILES.url, { maxZoom: TILES.maxZoom, attribution: TILES.attribution })
   };
   L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE;
@@ -58,6 +60,8 @@ const TOP = {
 const topOf = veh => +veh === 1 || +veh === 2 ? TOP.moto : +veh === 3 || +veh === 4 ? TOP.van : TOP.car;
 export const carIcon = (veh, hd) => L.divIcon({ className: 'mk veh', html: `<div class="vt" style="transform:rotate(${Math.round(+hd || 0)}deg)">${topOf(veh)}</div>`, iconSize: [44, 44], iconAnchor: [22, 22] });
 export const placeIcon = (label, kind) => icon('pl ' + kind, `<b>${esc(label)}</b><em></em>`, 0, 0);
+// adresse longue (« point précis près de… ») : seulement le lieu sur la carte
+const short = p => p.s && p.label === p.l0 ? p.s : p.label;
 export const pinIcon = (label, sel) => icon('pin' + (sel ? ' sel' : ''), `<b>${esc(label)}</b><em></em>`, 0, 0);
 
 /**
@@ -86,8 +90,8 @@ export function draw(map, s, key) {
   });
   // étapes numérotées : restaurants en bleu, clients en vert
   (s.stops || []).forEach(p => { L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'mk stp ' + p.kind, html: `${p.label ? `<b>${esc(p.label)}</b>` : ''}<i>${p.kind === 'r' && !p.n ? '<svg viewBox="0 0 24 24"><path d="M4 10h16l-1-5H5zM5 10v9h14v-9M10 19v-5h4v5"/></svg>' : esc(p.n)}</i>`, iconSize: [34, 34], iconAnchor: [17, 17] }), zIndexOffset: 600 }).addTo(layer); pts.push([p.lat, p.lon]); });
-  if (s.from) { L.marker([s.from.lat, s.from.lon], { icon: placeIcon(s.from.label, 'a') }).addTo(layer); pts.push([s.from.lat, s.from.lon]); }
-  if (s.to) { L.marker([s.to.lat, s.to.lon], { icon: placeIcon(s.to.label, 'b') }).addTo(layer); pts.push([s.to.lat, s.to.lon]); }
+  if (s.from) { L.marker([s.from.lat, s.from.lon], { icon: placeIcon(short(s.from), 'a') }).addTo(layer); pts.push([s.from.lat, s.from.lon]); }
+  if (s.to) { L.marker([s.to.lat, s.to.lon], { icon: placeIcon(short(s.to), 'b') }).addTo(layer); pts.push([s.to.lat, s.to.lon]); }
   (s.pins || []).forEach(p => {
     const mk = L.marker([p.lat, p.lon], { icon: pinIcon(p.label, p.sel), zIndexOffset: p.sel ? 500 : 0 }).addTo(layer);
     if (s.onPin) mk.on('click', () => s.onPin(p.id));

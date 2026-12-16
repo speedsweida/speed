@@ -1587,3 +1587,24 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .of2s{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 0 8px}.of2s small{color:var(--mut);margin-inline-end:6px;font-size:13px}
 .of2s i{font-style:normal;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:14px;background:#1e88ff}.of2s i.c{background:#22c55e}.of2s em{width:10px;height:2px;background:var(--line)}
 .of2k{margin:0}
+
+/* ---- affichage arabe et petits écrans (décembre 2026) ---- */
+.bname{display:inline-flex;align-items:baseline;gap:.28em;white-space:nowrap}
+.slk bdi{display:block;line-height:1}
+/* suivi du chauffeur (client) : carte à la largeur de l'écran, texte lisible en thème clair et sombre */
+#ctrackw.tx{width:calc(100% + 32px);max-width:none}
+#ctrackw.tx .oh{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+/* étiquettes des cartes : longues adresses coupées proprement */
+.mk.pl b,.mk.rst b{max-width:min(46vw,190px);overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
+/* onglets des commandes : tous visibles, jamais coupés au bord */
+.otabs{flex-wrap:wrap;overflow:visible}
+@media (max-width:420px){.otabs .ot{min-height:38px;padding:0 10px;font-size:13px;gap:5px}}
+/* bouton d'aide et diagnostic : jamais posés sur un autre bouton */
+.gfab.mini.map{top:calc(126px + env(safe-area-inset-top))}
+.gfab.mini.bar{position:relative;inset:auto;top:auto;width:38px;height:38px;min-height:38px;font-size:16px;flex:none}
+#ctrackw.tx .leaflet-bottom.leaflet-left{bottom:auto;top:10px}
+#v-pro:not(:has(#p-map.on)) .dgbtn,.hasoffer .dgbtn{display:none}
+@media (max-width:400px){#v-pro .drive>.pill .pst{padding:5px 8px;gap:5px}#v-pro .drive>.pill .pst b{font-size:14px}#v-pro .drive>.pill .earnchip{font-size:13px;padding-inline:9px}}
+#v-resto .rtabs button{position:relative}
+@media (max-width:899px){#v-resto .rtabs #rbadge:not(:empty){position:absolute;top:4px;inset-inline-end:8px}}
+@media (max-width:400px){#v-resto .top .logo{font-size:17px!important}#v-resto .top .tl{gap:6px}#v-resto .top .lang{padding:0 8px;font-size:13px}.gfab.mini.bar{width:34px;height:34px;min-height:34px}}
