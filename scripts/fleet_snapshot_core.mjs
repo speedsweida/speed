@@ -771,6 +771,11 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   if(!original||!current||!/^projects\/demo-[a-z0-9-]+\/databases\/\(default\)\/documents$/.test(original.root)||
      current.root!==original.root||typeof commitAtomic!=='function'||typeof captureCurrent!=='function')
     throw Error('demo migration step only');
+  // Pin the verified inputs before any asynchronous callback. The injected
+  // transport must not be able to change the backup baseline or the read pin
+  // while a commit is in flight. Offline demo only; no production transport.
+  original=JSON.parse(canonical(original));
+  current=JSON.parse(canonical(current));
   // Compare fractional seconds without losing Firestore microsecond precision.
   const stamp=t=>{
     if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
@@ -935,6 +940,18 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({captureCurrent:async()=>move(a,'b','exp')}));
   const tampered=clone(mid);tampered.documents.find(x=>x.name===root+'/orders/o').fields.total={integerValue:'1'};
   await rejects(()=>run({captureCurrent:async()=>tampered}));
+  // Mutation of a caller-owned backup during an async commit cannot redefine
+  // what constitutes an unchanged unrelated document in the post-commit proof.
+  const mutableBackup=clone(a), forgedAfter=clone(mid);
+  forgedAfter.documents.find(x=>x.name===root+'/orders/o').fields.total={integerValue:'1'};
+  await rejects(()=>run({original:mutableBackup,commitAtomic:async()=>{
+    mutableBackup.documents.find(x=>x.name===root+'/orders/o').fields.total={integerValue:'1'};
+    return receipt;
+  },captureCurrent:async()=>forgedAfter}));
+  const mutableCurrent=clone(a);
+  assert((await run({current:mutableCurrent,commitAtomic:async()=>{
+    mutableCurrent.readTime='2026-12-15T00:00:00Z';return receipt;
+  }})).completed===1);
   const wrongVersion=clone(mid);wrongVersion.documents.find(x=>x.name===root+'/fleets/a').updateTime=at;
   await rejects(()=>run({captureCurrent:async()=>wrongVersion}));
   const missingVersion=clone(mid);delete missingVersion.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime;
@@ -997,7 +1014,7 @@ function retiredFleetSelfTest() {
 
 async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==45)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
