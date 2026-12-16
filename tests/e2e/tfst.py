@@ -176,9 +176,24 @@ with sync_playwright() as p:
       fp.cb(null);app.render();select().focus();fd.err();app.render();checks.push(!!select()&&box.textContent.includes('vérification'));
       f.err();app.render();checks.push(!select()&&!box.textContent.includes('PrivateDriver')&&!box.querySelector('[data-fr]'));
       f.cb(fleet);app.render();checks.push(!!select());
+      // An authoritative missing account must not be interpreted as zero.
+      // Synthetic callbacks, separate from Firestore rules/emulator tests.
+      const fin=calls.filter(x=>x.kind==='fleetaccounts').at(-1), ord=calls.filter(x=>x.kind==='orders').at(-1);
+      ord.cb([]);p.cb([driver],true);app.render();box.querySelector('[data-ft="5"]').click();
+      const share=()=>box.querySelector('#fshare');
+      const unavailable=()=>!share()&&box.textContent.includes('Comptabilité indisponible');
+      fin.cb(null);app.render();checks.push(unavailable());
+      fin.cb({id:'other',share:77});app.render();checks.push(unavailable());
+      fin.cb({id:'fleet1',unexpected:77});app.render();checks.push(unavailable());
+      fin.cb({id:'fleet1'});app.render();checks.push(!!share()&&share().value==='0');
+      fin.cb({id:'fleet1',share:0});app.render();checks.push(!!share()&&share().value==='0');
+      fin.cb({id:'fleet1',share:37});app.render();checks.push(!!share()&&share().value==='37');
+      share()?.focus();fin.cb(null);app.render();checks.push(unavailable());
+      fin.cb({id:'fleet1',share:37});app.render();checks.push(!!share()&&share().value==='37');
+      share()?.focus();fin.err();app.render();checks.push(unavailable());
       return checks;
     }""")
-    assert len(verification)==11 and all(verification), verification
+    assert len(verification)==20 and all(verification), verification
     V.close()
     T=ctx.new_page(); route(T); T.goto('http://localhost:8766/legal.html')
     team_checks=T.evaluate("""async () => {

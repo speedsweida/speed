@@ -221,7 +221,12 @@ export function initFleet(ctx) {
     const generation = ++finEpoch;
     finStop = st().watchVerifiedDoc('fleetaccounts', uid, d => {
       if (generation !== finEpoch || !financeAllowed()) return;
-      A = Object.fromEntries(financialKeys.filter(k => d && Object.prototype.hasOwnProperty.call(d, k)).map(k => [k, d[k]]));
+      // A server-confirmed missing document is NOT an initialized empty account.
+      // Never show default balances or recreate a missing destination from the UI.
+      if (!d || d.id !== uid || Object.keys(d).some(k => k !== 'id' && !financialKeys.includes(k))) {
+        clearPrivate(); ctx.rerender(); return;
+      }
+      A = Object.fromEntries(financialKeys.filter(k => Object.prototype.hasOwnProperty.call(d, k)).map(k => [k, d[k]]));
       ctx.rerender();
     }, () => {
       if (generation !== finEpoch) return;
@@ -230,7 +235,8 @@ export function initFleet(ctx) {
   }
   function saveFinance(patch) {
     if (!financialReady() || !Object.keys(patch).every(k => financialKeys.includes(k))) return Promise.reject(new Error('fleet accounting unavailable'));
-    return st().put('fleetaccounts', uid, patch, 'set');
+    // updateDoc requires an existing document, even if it disappears after verification.
+    return st().put('fleetaccounts', uid, patch, true);
   }
   const privateUnavailable = () => '<p class="note">' + esc(({fr:'Comptabilité indisponible ou en cours de vérification.', ar:'الحسابات غير متاحة أو قيد التحقق.', en:'Accounts unavailable or being verified.'})[ctx.lang()] || 'Accounts unavailable') + '</p>';
   const ordersUnavailable = () => '<p class="note">' + esc(({fr:'Commandes indisponibles ou en cours de vérification.', ar:'الطلبات غير متاحة أو قيد التحقق.', en:'Orders unavailable or being verified.'})[ctx.lang()] || 'Orders unavailable') + '</p>';
