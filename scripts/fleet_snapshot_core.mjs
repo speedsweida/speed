@@ -367,7 +367,9 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
       if(tokens.has(pageToken)||++requests>maxRequests)throw Error('hierarchy inventory budget or pagination failure');
       tokens.add(pageToken);
       const page=await adapter({...params,readTime,pageToken,pageSize:100});
-      if(!page||typeof page!=='object'||Array.isArray(page)||Object.keys(page).some(k=>k!==key&&k!=='nextPageToken')||
+      if(!page||typeof page!=='object'||Array.isArray(page)||
+        (Object.getPrototypeOf(page)!==Object.prototype&&Object.getPrototypeOf(page)!==null)||
+        Object.keys(page).some(k=>k!==key&&k!=='nextPageToken')||
         (Object.hasOwn(page,key)&&!Array.isArray(page[key]))||(Object.hasOwn(page,'nextPageToken')&&typeof page.nextPageToken!=='string'))throw Error('invalid hierarchy response');
       for(const row of page[key]||[])consume(row);
       pageToken=page.nextPageToken||'';
@@ -391,7 +393,8 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
     collections.push(parent+'/'+collectionId);
     const rows=new Map();
     await pages(listDocuments,{parent,collectionId,showMissing:true},'documents',doc=>{
-      if(!doc||typeof doc.name!=='string'||!doc.name.startsWith(prefix)||!validSegment(doc.name.slice(prefix.length))||rows.has(doc.name))throw Error('invalid or duplicate hierarchy document');
+      if(!validDocumentEnvelope(doc)||!doc.name.startsWith(prefix)||!validSegment(doc.name.slice(prefix.length))||rows.has(doc.name)||
+         (Object.hasOwn(doc,'fields')&&(!doc.fields||typeof doc.fields!=='object'||Array.isArray(doc.fields))))throw Error('invalid or duplicate hierarchy document');
       const absent=!Object.hasOwn(doc,'createTime')&&!Object.hasOwn(doc,'updateTime')&&!Object.hasOwn(doc,'fields');
       if(!absent&&(typeof doc.createTime!=='string'||typeof doc.updateTime!=='string'))throw Error('incomplete hierarchy document metadata');
       if(!absent)versions.push([doc.name,...hierarchyVersion(doc,readTime)]);
@@ -433,6 +436,10 @@ async function hierarchySelfTest(){
   await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async()=>({collectionIds:['fleets','fleets']})}));
   await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({error:{code:403}})}));
   await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{name:a,fields:{}}]})}));
+  // A named error wrapper or invalid fields must not certify a document.
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{...row(a),error:{code:403}}]})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{...row(a),fields:[]}]})}));
+  await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>Object.create({documents:[row(a)]})}));
   await rejects(()=>inventoryHierarchy({...base,listDocuments:async()=>({documents:[{...row(a),updateTime:'2026-12-13T12:00:01Z'}]})}));
   await rejects(()=>inventoryHierarchy({...base,listCollectionIds:async q=>q.parent===root?{collectionIds:['fleets']}:{}}));
   return checks;
@@ -600,7 +607,8 @@ function hierarchyForSplit(snapshot) {
   };
   const top={version:1,root,readTime:snapshot.readTime,scope,collections:Object.fromEntries(scope.map(c=>[c,[]]))};
   for(const d of snapshot.documents){
-    const p=relative(d?.name);
+    if(!validDocumentEnvelope(d))throw Error('invalid hierarchy split document envelope');
+    const p=relative(d.name);
     if(docs.has(d.name)|| (Object.hasOwn(d,'fields')&&(!d.fields||typeof d.fields!=='object'||Array.isArray(d.fields))))
       throw Error('invalid or duplicate hierarchy split document');
     docs.set(d.name,JSON.parse(canonical(d.fields||{})));
@@ -661,6 +669,7 @@ function hierarchyPlanSelfTest(){
   b=clone(a);delete b.documents[0].updateTime;rejects(()=>planFleetHierarchyWrites(b));
   b=clone(a);delete b.documents[0].fields.share;b.documents.push(d('fleetaccounts/a',{share}));assert(planFleetHierarchyWrites(b).length===0);
   b=clone(a);b.documents.push(clone(b.documents[0]));rejects(()=>planFleetHierarchyWrites(b));
+  b=clone(a);b.documents[1].error={code:403};rejects(()=>planFleetHierarchyWrites(b));
   return checks;
 }
 function verifyFleetHierarchySplit(before,after){
@@ -705,6 +714,7 @@ function hierarchySplitSelfTest(){
   c=clone(b);c.documents[3].fields.amount={integerValue:'1'};assert(!verifyFleetHierarchySplit(a,c));
   c=clone(b);c.documents[0].fields.share=share;assert(!verifyFleetHierarchySplit(a,c));
   c=clone(b);c.documents.push(clone(c.documents[0]));rejects(()=>verifyFleetHierarchySplit(a,c));
+  c=clone(b);c.documents[1].error={code:403};rejects(()=>verifyFleetHierarchySplit(a,c));
   c=clone(b);c.missingParents=[];rejects(()=>verifyFleetHierarchySplit(a,c));
   c=clone(a);c.missingParents.push(root+'/fleetaccounts/a');c.documents.push(d('fleetaccounts/a/history/x',{amount}));rejects(()=>verifyFleetHierarchySplit(c,b));
   return checks;
@@ -1072,10 +1082,10 @@ async function selfTest() {
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
-  if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
-  if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
+  if(hierarchyPlanSelfTest()!==13)throw Error('hierarchy write plan fixture count mismatch');
+  if(hierarchySplitSelfTest()!==13)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==24)throw Error('hierarchy capture fixture count mismatch');
-  if(await hierarchySelfTest()!==16)throw Error('hierarchy fixture count mismatch');
+  if(await hierarchySelfTest()!==19)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 32) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
   if (splitSelfTest() !== 17) throw new Error('fleet split checks failed');
