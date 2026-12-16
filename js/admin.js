@@ -2,6 +2,7 @@
 import { noW } from './num.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
+import { cashDue, speedPart, oldGap, split } from './money.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { SECTIONS, PERMS, ROLES } from './admin-i18n.js?v=__V__';
 import { OWNER_UID } from './config.js?v=__V__';
@@ -25,7 +26,7 @@ export function initAdmin(ctx) {
   const SP = initSupport({ esc: ctx.esc, lang: () => ctx.lang(), uid: () => ctx.uid(), S, orders: () => ctx.orders(), restos: () => ctx.restos(), pros: () => ctx.pros(), P: ctx.P, nm: x => ctx.nm(x), t: k => ctx.t(k), stLabel: o => ordSt(o), eur: x => ctx.eur(x),
     canAssist: () => can('support') || can('orders'), isOwner: () => isOwner(), store: () => ctx.store(), rerender: () => ctx.rerender(), render: () => render(), inbox: () => tkInbox(), priv: id => priv(id),
     counts: () => (DK ? DK.counts() : {}), openConv: (u, o) => (DK ? DK.openConv(u, o) : null), select: id => DK && DK.select(id), myName: () => pubName(adm() || {}), push: (ty, id) => supPush(ty, id) });
-  const DP = initDispatchAdmin({ esc: ctx.esc, lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => isOwner(), secUrl: SEC_URL, store: () => store(), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
+  const DP = initDispatchAdmin({ esc: ctx.esc, cfg: () => ctx.cfg(), lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => isOwner(), secUrl: SEC_URL, store: () => store(), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
     go: sec => { S.sec = sec; render(); }, eur: x => ctx.eur(x), comm: () => ctx.comm(), rcomm: () => ctx.rcomm(), tickets: () => S.tk || [], who: id => who(id) });
   const CXA = initConnectAdmin({ esc: ctx.esc, lang: () => ctx.lang(), store: () => ctx.store(), can: p => can(p), canR: p => canR(p), conf: () => S.conf, secUrl: SEC_URL, isOwner: () => isOwner(), rerender: () => { if (S.sec === 'connect') ctx.rerender(); },
     diag: async () => { const st = store(); if (st.mode !== 'firebase') return { ok: false, err: 'mode démo' }; const tk = await st.token(); const r = await fetch(SEC_URL + '/c/diag', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: '{}' }); return r.json(); } });
@@ -74,8 +75,11 @@ export function initAdmin(ctx) {
   const why = () => { const r = (prompt(t('why_q')) || '').trim(); if (!r) { alert(t('why_req')); return null; } return r.slice(0, 200); };
   const hist = (o, act, w, x) => [...(o.hist || []), { at: Date.now(), by: (adm() || {}).name || ctx.uid(), act, why: w || '', ...(x || {}) }].slice(-40);
   const comm = () => ctx.comm();
-  const tipA = o => Math.max(0, +o.tip || 0), base = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) - tipA(o);
-  const dcomm = o => base(o) * comm() / 100, rcomOf = o => o.service === 'food' ? (+o.sub || 0) * ctx.rcomm(o.rid) / 100 : 0;
+  const tipA = o => Math.max(0, +o.tip || 0), base = o => split(o, 0).base;
+  // formule unique de l'argent (js/money.js) : la même dans Speed Driver, Speed Fleet et les relevés hebdomadaires
+  const grpFrom = () => +(ctx.cfg().grpFrom) || 0, dcomm = o => speedPart(o, comm(), grpFrom());
+  // commande envoyée par le restaurant lui-même (téléphone, WhatsApp) : aucune commission sur ses plats, comme sur sa facture
+  const rcomOf = o => o.service === 'food' && o.src !== 'store' ? Math.round((+o.sub || 0) * ctx.rcomm(o.rid)) / 100 : 0;
   const commOf = o => dcomm(o) + rcomOf(o);
   // Trésorerie et dépenses : apports du propriétaire, dépenses, remboursements (collection séparée « treso »)
   const TR = initTreso({ $, esc, lang: () => lang(), store: () => store(), uid: () => ctx.uid(), isOwner: () => isOwner(), can: p => can(p), isTech: () => hasA('tech'),
@@ -545,7 +549,7 @@ export function initAdmin(ctx) {
   function cashData() {
     const C = ctx.comm(), lim0 = +((ctx.cfg().cashMax) || 0), cs = S.cash || [], done = ctx.orders().filter(x => x.status === 3 && x.paid !== 'wallet');
     const pros = S.allPros.length ? S.allPros : ctx.pros(), D = new Map();
-    done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += base(o) * C / 100; D.set(o.pid, d); });
+    done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += cashDue(o, C, grpFrom()); D.set(o.pid, d); });
     (S.resp || []).filter(x => x.bearer === 'driver' && x.who).forEach(x => { const d = D.get(x.who) || { id: x.who, name: '', n: 0, coll: 0, due: 0 }; d.due += (+x.amtC || 0) / 100; D.set(x.who, d); });
     const L = [...D.values()].map(d => { const p = pros.find(x => x.id === d.id) || {}, paid = cs.filter(x => x.who === d.id).reduce((a, x) => a + (+x.amt || 0), 0), lim = p.cashMax != null && p.cashMax !== '' ? +p.cashMax : lim0, bal = d.due - paid;
       return { ...d, name: d.name || p.name || d.id.slice(0, 6), paid, bal, lim, blk: lim > 0 && bal > lim }; }).sort((a, b) => b.bal - a.bal);
@@ -553,12 +557,18 @@ export function initAdmin(ctx) {
     const RL = [...RM.values()].map(r => { const paid = cs.filter(x => x.who === r.id).reduce((a, x) => a + (+x.amt || 0), 0); return { ...r, paid, bal: r.due - paid }; }).filter(r => r.due > 0).sort((a, b) => b.bal - a.bal);
     return { L, RL, lim0, cs };
   }
+  // espèces : la formule unique ne s'applique qu'à partir du moment choisi par le propriétaire (jamais aux anciennes)
+  const GB = { ar: { t: 'حساب النقد الموحّد (طلبات مجمّعة وأكواد خصم)', off: 'الحساب الموحّد غير مفعّل بعد: المبالغ القديمة كما هي (توفير الطلبات المجمّعة يبقى مع السائق). بعد التفعيل يُطبَّق على الطلبات الجديدة فقط، ولا يتغيّر أي رصيد قديم.', b: 'تفعيل الحساب الموحّد من الآن', q: 'تطبيق الحساب الموحّد على الطلبات النقدية المنتهية من الآن؟ لن يتغيّر أي رصيد قديم.', on: d => `الحساب الموحّد مطبّق منذ ${d}. الطلبات الأقدم لم تتغيّر.`, gap: x => `فرق قديم غير مُطالَب به (للعلم فقط): ${x}` },
+    fr: { t: 'Calcul unique des espèces (commandes groupées et codes promo)', off: 'Le calcul unique n’est pas encore activé : les anciens montants sont gardés (l’économie des commandes groupées reste chez le chauffeur). Une fois activé, il s’applique aux nouvelles commandes seulement ; aucun ancien solde ne change.', b: 'Activer le calcul unique à partir de maintenant', q: 'Appliquer le calcul unique aux commandes en espèces terminées à partir de maintenant ? Aucun ancien solde ne change.', on: d => `Calcul unique appliqué depuis le ${d}. Les commandes plus anciennes n’ont pas changé.`, gap: x => `Ancien écart non réclamé (information) : ${x}` },
+    en: { t: 'Single cash calculation (batched orders and promo codes)', off: 'The single calculation is not active yet: old amounts are kept (the batching saving stays with the driver). Once active it applies to new orders only; no old balance changes.', b: 'Use the single calculation from now on', q: 'Apply the single calculation to cash orders finished from now on? No old balance changes.', on: d => `Single calculation applied since ${d}. Older orders did not change.`, gap: x => `Old unclaimed difference (information): ${x}` } };
+  const grpBox = () => { const g = GB[lang()] || GB.fr, f = grpFrom(), gap = oldGap(ctx.orders(), comm(), f); return `<div class="card" id="cgrp"><b>${esc(g.t)}</b><p class="note">${esc(f ? g.on(fdt(f)) : g.off)}</p>${gap > 0.005 ? `<p class="note">${esc(g.gap(eur(gap)))}</p>` : ''}${!f && isOwner() ? `<button data-aa="c-grp">${esc(g.b)}</button>` : ''}</div>`; };
   function cashSec() {
     const { L, RL, lim0, cs } = cashData(), cp = S.cp, row = (x, kind) => `<tr><td data-l="${esc(t('c_drv'))}"><b>${esc(x.name)}</b>${x.blk ? ` <span class="st s9">${esc(t('c_blk'))}</span>` : ''}</td><td class="n">${x.n}</td>${kind === 'd' ? `<td class="n">${eur(x.coll)}</td>` : ''}<td class="n">${eur(x.due)}</td><td class="n">${eur(x.paid)}</td><td class="n"><b>${eur(x.bal)}</b></td>
       ${kind === 'd' ? `<td class="n">${x.lim ? eur(x.lim) : '—'}${can('drivers') ? ` <input class="clim" type="number" min="0" step="1" data-clim="${esc(x.id)}" placeholder="${esc(t('c_drvLim'))}" title="${esc(t('c_drvLim'))}">` : ''}</td>` : ''}<td>${can('finance') ? `<button data-aa="c-open" data-id="${esc(x.id)}" data-k="${kind}" data-e="${x.bal.toFixed(2)}">${esc(t('c_pay'))}</button>` : ''}</td></tr>
       ${cp && cp.who === x.id ? `<tr><td colspan="8"><div class="cpay2"><label><span>${esc(t('c_amt'))}</span><input id="camt" type="number" min="0" step="0.01" value="${Math.max(0, x.bal).toFixed(2)}"></label><label><span>${esc(t('c_ref'))}</span><input id="cref" maxlength="80"></label><button class="pri" data-aa="c-save" data-id="${esc(x.id)}" data-k="${kind}" data-e="${x.bal.toFixed(2)}">${esc(t('c_pay'))}</button></div></td></tr>` : ''}`;
     return `<section class="apanel"><h3>💵 ${esc(t('c_t'))}</h3><p class="note">${esc(t('c_s'))}</p>
       ${isOwner() ? `<div class="row"><label><span>${esc(t('c_glim'))}</span><input id="cglim" type="number" min="0" step="1" value="${lim0 || ''}"></label><button data-aa="c-glim">${esc(t('save'))}</button></div>` : ''}
+      ${grpBox()}
       <div class="scroll"><table class="stack"><thead><tr><th>${esc(t('c_drv'))}</th><th>${esc(t('c_n'))}</th><th>${esc(t('c_coll'))}</th><th>${esc(t('c_due'))}</th><th>${esc(t('c_paid'))}</th><th>${esc(t('c_bal'))}</th><th>${esc(t('c_lim'))}</th><th></th></tr></thead><tbody>${L.map(x => row(x, 'd')).join('') || `<tr><td colspan="8" class="note">${esc(t('none'))}</td></tr>`}</tbody></table></div>
       <p class="note" id="cmsg" aria-live="polite">${esc(S.cmsg || '')}</p></section>
       <section class="apanel"><h3>🍽️ ${esc(t('c_rt'))}</h3><div class="scroll"><table class="stack"><thead><tr><th>${esc(t('resto'))}</th><th>${esc(t('c_n'))}</th><th>${esc(t('c_due'))}</th><th>${esc(t('c_paid'))}</th><th>${esc(t('c_bal'))}</th><th></th></tr></thead><tbody>${RL.map(x => row(x, 'r')).join('') || `<tr><td colspan="6" class="note">${esc(t('none'))}</td></tr>`}</tbody></table></div></section>
@@ -781,6 +791,7 @@ export function initAdmin(ctx) {
     if (a === 'cs-rev') { const x = (S.cash || []).find(y => y.id === id); if (!x || !(x.amt > 0)) return; const w = why(); if (!w) return;
       await ctx.put('cashset', 'rv_' + id, { orig: id, who: x.who, kind: x.kind, name: x.name || '', amt: -x.amt, why: w, st: 'reversal', by: ctx.uid(), byName: (adm() || {}).name || '', at: Date.now() }, 'set'); render(); return; }
     if (a === 'c-open') { S.cp = S.cp && S.cp.who === id ? null : { who: id }; render(); return; }
+    if (a === 'c-grp') { const g = GB[lang()] || GB.fr; if (!isOwner() || grpFrom() || !confirm(g.q)) return; const at = Date.now(); await ctx.put('config', 'cash', { grpFrom: at, at }, 'set'); render(); return; }
     if (a === 'c-glim') { const v = Math.max(0, Math.round(+$('#cglim').value || 0)); await ctx.put('config', 'cash', { cashMax: v, at: Date.now() }, 'set'); S.cmsg = '✓'; render(); return; }
     if (a === 'c-save') { const amt = Math.round(+String($('#camt').value).replace(',', '.') * 100) / 100, ref = ($('#cref').value || '').trim().slice(0, 80), exp = +b.dataset.e || 0; if (!(amt > 0)) return;
       // identifiant séquentiel par compte : deux saisies simultanées du même versement donnent le même identifiant, la 2e est refusée
