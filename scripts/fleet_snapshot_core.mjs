@@ -115,14 +115,25 @@ function expectedFleetSplit(before) {
     if (!known.has(id(account)) && !retired.has(id(account))) throw new Error('unverified orphan private fleet');
     if (Object.keys(account.fields || {}).some(k => !fleetFinancialKeys.includes(k))) throw new Error('unexpected private field');
   }
+  // Empty-account initialization is only a pre-cutover operation. A missing
+  // account after cutover is an integrity incident, not a balance of zero.
+  const privacyKnown = before.scope.includes('fleetPrivacy');
+  const privacyState = (expected.collections.fleetPrivacy || []).find(d => id(d) === 'state');
+  const complete = privacyState?.fields?.complete;
+  const beforeCutover = privacyKnown && (!privacyState ||
+    canonical(complete ?? null) === canonical({booleanValue:false}));
   for (const fleet of fleets) {
     const fields = fleet.fields || {}, moved = Object.fromEntries(fleetFinancialKeys.filter(k => Object.hasOwn(fields,k)).map(k => [k,fields[k]]));
     const existing = byId.get(id(fleet));
-    if (Object.keys(moved).length) {
-      if (existing && canonical(existing.fields || {}) !== canonical(moved)) throw new Error('conflicting private fleet');
-      if (!existing) accounts.push({name:root+'/fleetaccounts/'+id(fleet),fields:moved});
-      for (const k of fleetFinancialKeys) delete fields[k];
-    }
+    const hasLegacy = Object.keys(moved).length > 0;
+    if (privacyState && !beforeCutover && (hasLegacy || !existing))
+      throw new Error('fleet integrity incident after or outside verified cutover');
+    if (!existing && !hasLegacy && !beforeCutover)
+      throw new Error('empty legacy account requires verified pre-cutover inventory');
+    if (hasLegacy && existing && canonical(existing.fields || {}) !== canonical(moved))
+      throw new Error('conflicting private fleet');
+    if (!existing) accounts.push({name:root+'/fleetaccounts/'+id(fleet),fields:moved});
+    if (hasLegacy) for (const k of fleetFinancialKeys) delete fields[k];
   }
   return expected;
 }
@@ -138,7 +149,8 @@ function splitSelfTest() {
   const root='projects/fixture/databases/(default)/documents';
   const d=(collection,id,fields)=>({name:root+'/'+collection+'/'+id,fields});
   const share={integerValue:'0'}, exp={arrayValue:{values:[]}}, status={stringValue:'approved'}, hmax={nullValue:null};
-  const before={version:1,root,scope:['fleets','fleetaccounts','orders'],collections:{
+  const before={version:1,root,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],collections:{
+    fleetPrivacy:[],
     fleets:[d('fleets','a',{status,share,exp,hmax}),d('fleets','b',{status}),d('fleets','c',{status,share}),d('fleets','d',{status})],
     fleetaccounts:[d('fleetaccounts','b',{share}),d('fleetaccounts','c',{share})],
     orders:[d('orders','o',{total:{integerValue:'99'}})]
@@ -150,7 +162,7 @@ function splitSelfTest() {
   const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
   assert(canonical(before)===saved);
   assert(verifyFleetSplit(before,after));
-  assert(after.collections.fleetaccounts.length===3);
+  assert(after.collections.fleetaccounts.length===4);
   assert(after.collections.fleets.every(x=>!fleetFinancialKeys.some(k=>Object.hasOwn(x.fields,k))));
   assert(canonical(after.collections.fleetaccounts.find(x=>x.name.endsWith('/a')).fields)===canonical({share,exp,hmax}));
   assert(verifyFleetSplit(after,after));
@@ -191,14 +203,15 @@ function planFleetWrites(before) {
   };
   return before.collections.fleets.flatMap(fleet => {
     const mask = fleetFinancialKeys.filter(k=>Object.hasOwn(fleet.fields || {},k));
-    if (!mask.length) return [];
     const name=before.root+'/fleetaccounts/'+fleet.name.slice(fleet.name.lastIndexOf('/')+1);
     const old=accounts.get(name), target=targets.get(name);
+    if (!mask.length && old) return [];
     // An existing identical account is verified, not rewritten. If either
     // document changed since the snapshot the entire commit must fail.
     const writes=[old ? {verify:name,currentDocument:version(old)} :
       {update:{name,fields:target.fields},currentDocument:{exists:false}},
-      {update:{name:fleet.name,fields:{}},updateMask:{fieldPaths:mask},currentDocument:version(fleet)}];
+      mask.length ? {update:{name:fleet.name,fields:{}},updateMask:{fieldPaths:mask},currentDocument:version(fleet)} :
+        {verify:fleet.name,currentDocument:version(fleet)}];
     return [{fleet:fleet.name,writes}];
   });
 }
@@ -206,14 +219,15 @@ function planSelfTest() {
   const root='projects/fixture/databases/(default)/documents', at='2026-12-12T12:00:00.123456Z';
   const d=(c,id,fields)=>({name:root+'/'+c+'/'+id,fields,updateTime:at});
   const val={integerValue:'0'}, exp={arrayValue:{values:[]}};
-  const before={version:1,root,scope:['fleets','fleetaccounts'],collections:{
+  const before={version:1,root,scope:['fleets','fleetaccounts','fleetPrivacy'],collections:{
+    fleetPrivacy:[],
     fleets:[d('fleets','a',{share:val,exp,status:{stringValue:'approved'}}),d('fleets','b',{share:val}),d('fleets','c',{status:{stringValue:'approved'}})],
     fleetaccounts:[d('fleetaccounts','b',{share:val})]
   }};
   let checks=0; const assert=ok=>{if(!ok)throw new Error('fleet write plan fixture failed');checks++};
   const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
   const original=canonical(before), plans=planFleetWrites(before);
-  assert(plans.length===2 && canonical(before)===original);
+  assert(plans.length===3 && canonical(before)===original);
   assert(plans.every(p=>p.writes.length===2));
   assert(canonical(plans[0].writes[0])===canonical({update:{name:root+'/fleetaccounts/a',fields:{share:val,exp}},currentDocument:{exists:false}}));
   assert(canonical(plans[0].writes[1])===canonical({update:{name:root+'/fleets/a',fields:{}},updateMask:{fieldPaths:['exp','share']},currentDocument:{updateTime:at}}));
@@ -762,7 +776,7 @@ function hierarchyResumeSelfTest(){
   const share={integerValue:'0'}, exp={arrayValue:{values:[]}}, status={stringValue:'approved'}, other={integerValue:'9223372036854775807'};
   const a={version:1,root,readTime,scope:['fleets','fleetaccounts','orders'],documents:[
     d('fleets/a',{share,status}),d('fleets/b',{exp,status}),d('fleetaccounts/b',{exp}),
-    d('fleets/c',{status}),d('orders/o',{other}),d('fleets/a/history/x',{other})],missingParents:[]};
+    d('fleets/c',{status}),d('orders/o',{other}),d('fleets/a/history/x',{other}),d('fleetaccounts/c',{})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
   const move=(s,id,fields)=>{
     const pub=s.documents.find(x=>x.name===root+'/fleets/'+id);
@@ -840,11 +854,11 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   // steps. Only a completed public split and a newly created private record
   // may have changed versions. Existing private records are verify-only.
   const pendingNames=new Set(before.pending.map(p=>p.fleet));
-  const completedNames=new Set(planFleetHierarchyWrites(original)
-    .map(p=>p.fleet).filter(name=>!pendingNames.has(name)));
-  const newPrivateNames=new Set([...completedNames]
-    .map(name=>original.root+'/fleetaccounts/'+name.slice(name.lastIndexOf('/')+1))
-    .filter(name=>!originalVersions.has(name)));
+  const completedPlans=planFleetHierarchyWrites(original).filter(p=>!pendingNames.has(p.fleet));
+  const completedNames=new Set(completedPlans.flatMap(p=>p.writes
+    .filter(w=>w.update?.name===p.fleet).map(w=>w.update.name)));
+  const newPrivateNames=new Set(completedPlans.flatMap(p=>p.writes
+    .filter(w=>w.update && !originalVersions.has(w.update.name)).map(w=>w.update.name)));
   const backupAt=stamp(original.readTime);
   for(const [name,version] of originalVersions){
     if(completedNames.has(name)){
@@ -1076,7 +1090,47 @@ async function snapshotEnvelopeSelfTest() {
   return checks;
 }
 
+// No production transport: exercise empty legacy initialization, restart and
+// post-cutover refusal on synthetic typed documents only.
+async function emptyLegacyAccountSelfTest(){
+  const root='projects/demo-empty-fleet/databases/(default)/documents';
+  const at='2026-12-14T00:00:00.000001Z', later='2026-12-14T00:00:00.000002Z';
+  const d=(p,fields,t=at)=>({name:root+'/'+p,fields,updateTime:t});
+  const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','fleetPrivacy'],
+    documents:[d('fleets/a',{status:{stringValue:'approved'}})],missingParents:[]};
+  const clone=x=>JSON.parse(canonical(x));
+  let checks=0;
+  const assert=x=>{if(!x)throw Error('empty legacy account fixture failed');checks++;};
+  const rejects=async fn=>{let failed=false;try{await fn()}catch{failed=true}assert(failed);};
+  const plans=planFleetHierarchyWrites(a);
+  assert(plans.length===1);
+  assert(canonical(plans[0].writes)===canonical([
+    {update:{name:root+'/fleetaccounts/a',fields:{}},currentDocument:{exists:false}},
+    {verify:root+'/fleets/a',currentDocument:{updateTime:at}}]));
+  const b=clone(a);b.readTime=later;b.documents.push(d('fleetaccounts/a',{},later));
+  assert(verifyFleetHierarchySplit(a,b));
+  assert(planFleetHierarchyWrites(b).length===0);
+  assert(planFleetHierarchyResume(a,b).completed===1);
+  let calls=0;
+  const run=(over={})=>demoFleetMigrationStep({original:a,current:a,
+    commitAtomic:async q=>{calls++;assert(canonical(q.writes)===canonical(plans[0].writes));return {writeResults:[{updateTime:later},{}],commitTime:later};},
+    captureCurrent:async()=>b,...over});
+  assert((await run()).completed===1&&calls===1);
+  assert((await run({current:b})).pending===0&&calls===1);
+  let bad=clone(b);bad.documents[0].updateTime=later;
+  await rejects(()=>run({current:bad}));
+  bad=clone(b);bad.documents.pop();assert(!verifyFleetHierarchySplit(a,bad));
+  bad=clone(a);bad.scope=bad.scope.filter(c=>c!=='fleetPrivacy');await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(a);bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:true}}));await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(a);bad.documents.push(d('fleetPrivacy/state',{complete:{stringValue:'false'}}));await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(a);bad.documents.push(d('fleetPrivacy/state',{complete:{booleanValue:false}}));assert(planFleetHierarchyWrites(bad).length===1);
+  bad=clone(a);bad.documents.push(d('fleetaccounts/a/history/x',{}));bad.missingParents.push(root+'/fleetaccounts/a');await rejects(()=>planFleetHierarchyWrites(bad));
+  bad=clone(a);bad.documents.push(d('fleetaccounts/a',{share:{integerValue:'7'}}));assert(planFleetHierarchyWrites(bad).length===0);
+  bad=clone(a);delete bad.documents[0].updateTime;await rejects(()=>planFleetHierarchyWrites(bad));
+  return checks;
+}
 async function selfTest() {
+  if(await emptyLegacyAccountSelfTest()!==17)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==9)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
