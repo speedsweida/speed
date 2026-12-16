@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright
 import json
-exec(open('/tmp/tsur.py').read().split('with sync_playwright')[0].split('now=int')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tsur.py')).read().split('with sync_playwright')[0].split('now=int')[0])
 def rt(pg):
     pg.route('**/www.gstatic.com/**', lambda r: r.abort()); pg.route('**/vendor/firebase/**', lambda r: r.abort())
     pg.route('**/tile.openstreetmap.org/**', lambda r: r.abort()); pg.route('**/router.project-osrm.org/**', lambda r: r.abort()); pg.route('**/routing.openstreetmap.de/**', lambda r: r.abort())

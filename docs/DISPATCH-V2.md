@@ -34,21 +34,27 @@
 Cause de la correction de décembre 2026 : le serveur ne faisait que simuler ; l'envoi dépendait des téléphones (appli du restaurant, du client ou d'un
 chauffeur ouverte à l'écran). Appli fermée ou en veille = aucune offre, d'où l'attribution à la main.
 
-Activer : Speed Admin › Smart Dispatch › Mode « Réel » › Enregistrer › confirmer (écrit ensemble `mode: 'live'`, `liveOn: true`, `engine: 'v2'`).
-Retour arrière : choisir « Simulation » : les téléphones reprennent l'envoi tout de suite. `DISPATCH_LIVE = "1"` reste dans `workers/security/wrangler.toml`
-(une variable ajoutée à la main dans Cloudflare est effacée à chaque installation).
+Activer : Speed Admin › Smart Dispatch › Mode « Réel » › Enregistrer › confirmer. **Compte propriétaire seulement** :
+le service vérifie le compte (`POST /d/set`), écrit `config/dispatch` et le scelle (HMAC, `CODE_KEY`). Un réglage sans sceau valide n'est jamais
+exécuté. Les règles v30 ferment aussi `config/dispatch` aux employés et refusent `liveOn: true` depuis une appli.
+Retour arrière : choisir « Simulation » (possible même si le service est en panne) : les téléphones reprennent l'envoi tout de suite.
+`DISPATCH_LIVE = "1"` reste dans `workers/security/wrangler.toml` (une variable ajoutée à la main dans Cloudflare est effacée à chaque installation).
 
-- Passage chaque minute, plus une recherche immédiate après un refus ou quand un repas est déjà à envoyer (`/push/ev`).
-- Repas : offre environ `lead` minutes (10) avant que ce soit prêt ; plus tôt (2 min au plus) si le chauffeur est loin ; tout de suite si la préparation est plus courte.
+**Regroupement séparé** : case « Regroupement des commandes » (`grouping`, éteinte par défaut). Sans elle, une commande = un chauffeur.
+
+- Le serveur attribue les repas ET les taxis. Téléphones : secours seulement (taxi sans offre depuis 90 s, repas 4 min après l'heure d'envoi).
+- Recherche immédiate à chaque taxi demandé, refus, ou repas déjà à envoyer (`/push/ev`) ; si un passage est en cours, nouvel essai après 1 à 2 s.
+- Filet : passage chaque minute, et un 2e 30 s plus tard s'il reste des commandes (une offre sans réponse expire après 45 s).
+- Repas : offre environ `lead` minutes (10) avant que ce soit prêt ; tout de suite si la préparation est plus courte.
 - Chauffeurs (`live.js`) : compte validé, en ligne, services autorisés aux 3 niveaux, rayon et « retour maison » respectés, aucun signe depuis 45 min = exclu ;
   silencieux depuis 10 min ou refus récent = dernier recours.
-- Silence ou refus : chauffeur suivant ; tous passés : nouveau tour ; personne : nouvelle recherche chaque minute, rayon élargi jusqu'à 3 fois.
-- Taxis : les téléphones gardent la priorité ; le serveur rattrape ceux restés sans offre depuis 15 s.
-- Une offre ou une attribution manuelle en cours n'est jamais remplacée (écriture conditionnée à la version du document).
+- Silence ou refus : chauffeur suivant ; tous passés : nouveau tour ; personne : nouvelle recherche, rayon élargi jusqu'à 3 fois.
+- Concurrence : chaque offre est écrite dans la même écriture que le bail du serveur (`dstat/_v2`) et à condition que la commande n'ait pas changé. Bail
+  dépassé, acceptation, annulation, téléphone ou attribution manuelle au même instant : la base refuse l'offre. L'attribution manuelle est une transaction.
 - Notification envoyée par le serveur à chaque offre (une par groupe).
-- Panne du serveur : les téléphones reprennent un repas 4 min après l'heure d'envoi.
+- Limites Cloudflare gratuites : 50 requêtes par exécution (budget compté : 44, ou 34 quand d'autres tâches tournent), 10 ms de calcul.
 - Rémunération inchangée : part des commandes ajoutées = règle actuelle des applis. Les montants V2 et la réparation de paie demandent `v2.payV2: true` (accord séparé).
-- Règles Firebase : aucune modification nécessaire. Le durcissement de `docs/rules-v29-dispatch-v2.md` reste facultatif et empêcherait la reprise par les téléphones.
+- Règles Firebase : v30 (réglages réservés au propriétaire). Le durcissement de `docs/rules-v29-dispatch-v2.md` reste facultatif et empêcherait la reprise par les téléphones.
 - Tests : `node tests/dispatch_live.test.mjs`.
 
 ## Point financier à corriger avant (non modifié ici)

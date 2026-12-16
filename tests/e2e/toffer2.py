@@ -3,7 +3,7 @@
 # commande du groupe annulée pendant l'offre (tout ou rien), et offres actuelles inchangées.
 from playwright.sync_api import sync_playwright
 import json, time, os
-exec(open('/tmp/te2e.py').read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'te2e.py')).read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
 SHOT=os.environ.get('SHOT_DIR','/tmp')
 def food(no,rid,rn,frm,to,fee,**k):
     now=int(time.time()*1000); o=dict(service='food',cid='c'+no,cname='Lina',rid=rid,rname=rn,rstatus='accepted',prep=12,prepAt=now,**{'from':'soueida-centre'},fromPos=frm,to='soueida-centre',toPos=to,sub=4,fee=fee,total=4+fee,status=0,createdAt=now,no=no); o.update(k); return o

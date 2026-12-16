@@ -2752,7 +2752,7 @@ let lastStack = 0;
 // commande en plus sur le trajet : même point de retrait (même village / restaurant) et livraison sur le chemin de la 1re.
 // Payée selon la distance entre la 1re livraison et la 2e (tarif normal appliqué à ce trajet), pas un forfait.
 function stackTick(now) {
-  if (!me.online || proSt !== 'approved' || me.chkDue || now - lastStack < 5000 || (DISPC && DISPC.mode === 'live' && DISPC.liveOn === true)) return;
+  if (!me.online || proSt !== 'approved' || me.chkDue || now - lastStack < 5000 || srvLive()) return;
   const mine = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2));
   // 2e commande seulement quand la 1re est récupérée (validée) ; sinon elles arrivent ensemble à l'offre
   if (!mine.length || mine.length >= maxBatch() || mine.some(o => o.service !== 'food' || o.status !== 2)) return;
@@ -2814,7 +2814,7 @@ function nearTick() {
   // (si la base refuse ce filtre, retour automatique à l'écoute de toutes les commandes libres : rien ne se perd)
   // Smart Dispatch V2 en mode réel : si Speed Admin a masqué la liste des repas, le serveur propose les repas lui-même et les téléphones
   // n'écoutent plus les repas ouverts (beaucoup moins de lectures Firebase) ; taxi et autres services inchangés. Réglage par défaut : liste visible.
-  const v2srv = DISPC && DISPC.mode === 'live' && DISPC.liveOn === true && DISPC.engine === 'v2' && DISPC.v2 && DISPC.v2.listFood === false;
+  const v2srv = srvLive() && DISPC.v2 && DISPC.v2.listFood === false;
   const svcs = Object.keys(SV).filter(s => SV[s].s.some(k => (me.skills || []).includes(k)) && wk(s) && !(v2srv && s === 'food')), oKey = openAll || !svcs.length || svcs.length > 30 ? '*' : svcs.join();
   if (openStop && oKey !== openKey) { openStop(); openStop = null; }
   if (seeOpen && !openStop) { openKey = oKey; openStop = store.watch('orders', oKey === '*' ? [['status', '==', 0]] : [['status', '==', 0], ['service', 'in', svcs]], d => { W.open = d; mergeOrders(); }, undefined,
@@ -2825,13 +2825,14 @@ function nearTick() {
   if (!onJob && shrStop) { shrStop(); shrStop = null; SHR = []; }
 }
 const pt_ = o => pt(o, 'from');
-// mode réel : si le serveur ne s'est pas occupé d'un repas 4 min après l'heure d'envoi (panne), les téléphones reprennent l'envoi comme avant
-const srvSilent = (o, now) => now - Math.max((+o.prepAt || +o.createdAt || now) + Math.max(0, (o.rstatus === 'ready' ? 0 : +o.prep || 0) - 10) * 60e3, o.sched ? o.sched - 15 * 60e3 : 0, (o.disp && +o.disp.until) || 0) > 4 * 60e3;
+// Envoi automatique : le SERVEUR attribue les repas et les taxis. Les téléphones ne servent que de secours : ils reprennent une commande
+// restée sans offre du serveur (panne) — taxi : 90 s ; repas : 4 min après l'heure d'envoi (10 min avant que ce soit prêt).
+const srvLive = () => !!(DISPC && DISPC.mode === 'live' && DISPC.liveOn === true);
+const srvSilent = (o, now) => { const last = (o.disp && +o.disp.until) || 0, sch = o.sched ? o.sched - 15 * 60e3 : 0;
+  return o.service === 'taxi' ? now - Math.max(+o.createdAt || now, sch, last) > 90e3
+    : now - Math.max((+o.prepAt || +o.createdAt || now) + Math.max(0, (o.rstatus === 'ready' ? 0 : +o.prep || 0) - 10) * 60e3, sch, last) > 4 * 60e3; };
 function dispatchTick() {
-  // Smart Dispatch en mode réel (après autorisation du propriétaire) : c'est le serveur qui propose les commandes, plus les téléphones
-  // (moteur V2 : le serveur ne gère que les repas ; taxi et autres services restent envoyés par les téléphones, comme aujourd'hui)
-  const srvOn = DISPC && DISPC.mode === 'live' && DISPC.liveOn === true, srvFood = srvOn && DISPC.engine === 'v2';
-  if (srvOn && !srvFood) return;
+  const srvOn = srvLive();
   if (!store || !UID) return;
   const now = Date.now();
   stackTick(now);
@@ -2839,7 +2840,7 @@ function dispatchTick() {
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
     if (noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
-      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
+      const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvOn && !srvSilent(o, now)) && SV[o.service]?.k === 'now' && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
         && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
@@ -2847,7 +2848,7 @@ function dispatchTick() {
   try { wsDrop(); } catch (e) {}
   if (me.online && proSt === 'approved' && now - lastBeat > 2 * 60e3) { lastBeat = now; store.put('pros', UID, { seen: now }, true).catch(() => {}); }
   for (const o of orders) {
-    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food' && !srvSilent(o, now))) continue;
+    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvOn && !srvSilent(o, now))) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
     if (o.service === 'food' && o.rstatus && !['accepted', 'ready'].includes(o.rstatus)) continue;
@@ -2866,7 +2867,7 @@ function dispatchTick() {
     const c = near.filter(p => !tried.includes(p.id) && !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k)[0];
     if (!amC && (!c || c.p.id !== UID)) continue; // un chauffeur ne se propose la course que s'il est le plus proche
     if (!c && !d) continue;
-    const sibs = !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
+    const sibs = !(srvOn && DISPC.grouping !== true) && !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
     lastW[o.id] = now;
     put('orders', o.id, { disp: c ? { pid: c.p.id, until: now + OFFER_MS, ...(sibs.length ? { grp: o.id } : {}) } : null, tried }, true);
     sibs.forEach(sib => { lastW[sib.o.id] = now; sib.o.disp = { pid: UID, until: now + OFFER_MS };

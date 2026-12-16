@@ -1,6 +1,6 @@
 # Trésorerie et dépenses (Speed Admin) : apports en capital / avances, dépenses avec justificatif, remboursement plafonné,
 # annulation motivée (pas de suppression), totaux, filtres, exports Excel et PDF, aucune incidence sur les soldes des chauffeurs/restaurants.
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 import zipfile, io
 from PIL import Image
 Image.new('RGB', (60, 40), (200, 30, 30)).save('/tmp/recu.png')

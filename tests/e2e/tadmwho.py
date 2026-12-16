@@ -4,7 +4,7 @@
 # écriture du grand livre sans uid. who(undefined) faisait id.slice(0, 8) → plantage de l'écran Finances.
 from playwright.sync_api import sync_playwright
 import json, time, re
-ADM = re.search(r"localhost:8766/(#[^'\"]+)", open('/tmp/tadmx.py').read()).group(1)   # adresse de l'administration du mode démo
+ADM = re.search(r"localhost:8766/(#[^'\"]+)", open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tadmx.py')).read()).group(1)   # adresse de l'administration du mode démo
 now=int(time.time()*1000)
 db={'orders':{},'pros':{},'restos':{},'private':{'c1':{'client':{'fn':'Lina','ln':'L','ph':'0933'}}},'wallets':{'c1':{'bal':100}},
     'topuplog':{'Lt1':{'op':'test','by':'adm','at':now-60000,'to':'essai@example.com','ok':True},'Lr1':{'op':'resend','req':'b1','uid':'c1','amt':500,'by':'adm','at':now-30000,'ok':True}},

@@ -1,5 +1,5 @@
 # Taxi / Repas : Speed Admin (services autorisés pour une flotte) et Speed Fleet (services par chauffeur, filtres Taxi · Repas · Tous) ; aucune erreur.
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 with sync_playwright() as p:
     b=p.chromium.launch(); errs=[]
     ctx=b.new_context(viewport={'width':1280,'height':900},service_workers='block')

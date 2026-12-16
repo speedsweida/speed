@@ -6,6 +6,7 @@ import { decide, DEFAULTS } from './engine.js';
 import { runV2 } from './run2.js';
 import { PLD } from '../../js/places.js';
 import { gtoken, fsdb, PROJECT } from '../security/core.js';
+import { isLive, peakIn } from './guard.js';
 
 const PLACES = Object.fromEntries(PLD.map(([id, , , lat, lon]) => [id, { lat, lon }]));
 export const ptOf = (o, w) => { const g = o[w + 'Pos']; if (g && g.lat != null) return { lat: +g.lat, lon: +g.lon }; return PLACES[o[w]] || null; };
@@ -13,21 +14,21 @@ const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v 
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
 const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? v.doubleValue : 'booleanValue' in v ? v.booleanValue
   : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : null;
-// mode réel = interrupteur du service (DISPATCH_LIVE) ET choix dans Speed Admin (mode « live » + liveOn, lus aussi par les téléphones :
-// soit le serveur envoie les commandes, soit les téléphones, jamais ni l'un ni l'autre)
-export const isLive = (env, cfg) => env.DISPATCH_LIVE === '1' && cfg.mode === 'live' && cfg.liveOn === true;
 const seenActual = new Set(); // mémoire du service (évite de réécrire le même résultat)
 
 export async function runDispatch(env, deps = {}) {
-  const f = deps.fetch || fetch, now = deps.now || Date.now();
+  // requêtes comptées (offre gratuite de Cloudflare : 50 par exécution)
+  const budget = deps.budget || { n: 0, max: 44 }, f0 = deps.fetch || fetch, f = (...a) => { budget.n++; return f0(...a); }, now = deps.now || Date.now();
   const base = env.FS_BASE || `https://firestore.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/databases/(default)/documents`;
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   const db = fsdb(env, f);
-  const conf = await db.get('config/dispatch'); const cfg = { ...DEFAULTS, ...((conf && conf.data) || {}) };
+  const cr = await f(`${base}/config/dispatch`, { headers: await H() }); if (!cr.ok && cr.status !== 404) throw new Error('lecture impossible réglages');
+  const raw = cr.ok ? Object.fromEntries(Object.entries((await cr.json()).fields || {}).map(([k, v]) => [k, dec(v)])) : {}, cfg = { ...DEFAULTS, ...raw }, live = await isLive(env, raw);
+  if (cfg.v2 && cfg.v2.peak) cfg.v2 = { ...cfg.v2, peak: peakIn(cfg.v2.peak) };
   if (cfg.mode !== 'sim' && cfg.mode !== 'live') return { skipped: 'off' };
   // moteur choisi dans Speed Admin : V1 (par défaut) ou V2 (tournées de 1 à 5 commandes) ; un seul des deux tourne
   // mode réel : toujours V2 (seul moteur qui gère les réponses, les réattributions et les notifications) ; V1 ne sert qu'à la simulation
-  if (cfg.engine === 'v2' || isLive(env, cfg)) return runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec, sent: deps.sent });
+  if (cfg.engine === 'v2' || live) return runV2(env, { f, now, base, H, db, cfg, live, ptOf, enc, dec, budget, sent: deps.sent });
   const query = async (coll, field, op, value, limit) => {
     const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) });
     if (!r.ok) throw new Error('lecture impossible ' + coll);

@@ -419,6 +419,17 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
 { await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/setx').set({ role: 'staff', active: true, perms: { settings: true } }); });
   const setx = as('setx');
   await t('settings team configures cities', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('settings team cannot change Smart Dispatch (owner only)', setx.doc('config/dispatch').set({ mode: 'sim' }), false);
+  await t('settings team cannot switch automatic dispatch on', setx.doc('config/dispatch').set({ mode: 'live', liveOn: true }), false);
+  await t('owner changes the simulation settings', boss.doc('config/dispatch').set({ mode: 'sim', liveOn: false, lead: 10 }), true);
+  await t('even the owner switches live mode on through the server only', boss.doc('config/dispatch').set({ mode: 'live', liveOn: true }), false);
+  await t('live mode cannot be half written (liveOn missing)', boss.doc('config/dispatch').set({ mode: 'live' }), false);
+  await t('a driver cannot change Smart Dispatch', drv.doc('config/dispatch').set({ mode: 'off' }), false);
+  const W = f => env.withSecurityRulesDisabled(c => f(c.firestore()));
+  await W(d => d.doc('config/dispatch').set({ mode: 'live', liveOn: true, sig: 'x' }));
+  await t('settings team cannot stop live mode either', setx.doc('config/dispatch').set({ mode: 'off', liveOn: false }), false);
+  await t('owner can always go back to simulation, even without the server', boss.doc('config/dispatch').set({ mode: 'sim', liveOn: false }), true);
+  await W(d => d.doc('config/dispatch').delete());
   await t('settings team cannot set maintenance (owner only)', setx.doc('config/maint').set({ all: true }), false);
   await t('owner sets maintenance', boss.doc('config/maint').set({ all: false, go: false, msg: 'x' }), true);
   await t('city tariff is enforced on new orders (too cheap refused)', mko(cli, 'cli', 'ct1', { cid: 'cli', status: 0, service: 'taxi', total: 3, km: 2, from: 'shahba', to: 'x' }), false);
@@ -1148,6 +1159,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
   await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true);
+  await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-16').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- contrats électroniques (v29) ----------

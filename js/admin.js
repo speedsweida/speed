@@ -22,7 +22,7 @@ export function initAdmin(ctx) {
   const SP = initSupport({ esc: ctx.esc, lang: () => ctx.lang(), uid: () => ctx.uid(), S, orders: () => ctx.orders(), restos: () => ctx.restos(), pros: () => ctx.pros(), P: ctx.P, nm: x => ctx.nm(x), t: k => ctx.t(k), stLabel: o => ordSt(o), eur: x => ctx.eur(x),
     canAssist: () => can('support') || can('orders'), isOwner: () => isOwner(), store: () => ctx.store(), rerender: () => ctx.rerender(), render: () => render(), inbox: () => tkInbox(), priv: id => priv(id),
     counts: () => (DK ? DK.counts() : {}), openConv: (u, o) => (DK ? DK.openConv(u, o) : null), select: id => DK && DK.select(id), myName: () => pubName(adm() || {}), push: (ty, id) => supPush(ty, id) });
-  const DP = initDispatchAdmin({ esc: ctx.esc, lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => can('settings'), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
+  const DP = initDispatchAdmin({ esc: ctx.esc, lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => isOwner(), secUrl: SEC_URL, store: () => store(), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
     go: sec => { S.sec = sec; render(); }, eur: x => ctx.eur(x), comm: () => ctx.comm(), rcomm: () => ctx.rcomm(), tickets: () => S.tk || [], who: id => who(id) });
   const CXA = initConnectAdmin({ esc: ctx.esc, lang: () => ctx.lang(), store: () => ctx.store(), can: p => can(p), canR: p => canR(p), conf: () => S.conf, secUrl: SEC_URL, isOwner: () => isOwner(), rerender: () => { if (S.sec === 'connect') ctx.rerender(); },
     diag: async () => { const st = store(); if (st.mode !== 'firebase') return { ok: false, err: 'mode démo' }; const tk = await st.token(); const r = await fetch(SEC_URL + '/c/diag', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: '{}' }); return r.json(); } });
@@ -795,7 +795,9 @@ export function initAdmin(ctx) {
       b.disabled = true;
       // proposée au chauffeur : il accepte ou refuse lui-même (2 min s'il est en ligne ; 20 min s'il est hors ligne, le temps que la notification arrive)
       const off = !p.online, now = Date.now();
-      await ctx.put('orders', id, { disp: { pid: p.id, pname: p.name || '', until: now + (off ? 20 * 60e3 : 120e3), adm: 1, ...(off ? { off: 1 } : {}) }, tried: (o.tried || []).filter(x => x !== p.id), hist: hist(o, 'assign → ' + (p.name || p.id), '') }, true);
+      // transaction : si un chauffeur vient d'accepter (ou si la commande est annulée), l'attribution manuelle n'écrase rien
+      const okA = await store().take(id, { disp: { pid: p.id, pname: p.name || '', until: now + (off ? 20 * 60e3 : 120e3), adm: 1, ...(off ? { off: 1 } : {}) }, tried: (o.tried || []).filter(x => x !== p.id), hist: hist(o, 'assign → ' + (p.name || p.id), '') }).catch(() => false);
+      if (!okA) { b.disabled = false; ctx.rerender(); return; } supPush('order', id);
       if (off) await ctx.put('calls', p.id, { at: now });
     }
     if (a === 'o-unasg') ctx.put('orders', id, { disp: null }, true);
@@ -947,7 +949,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v29-2026-12-15').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v30-2026-12-16').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });

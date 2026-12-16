@@ -1,5 +1,5 @@
-// Smart Dispatch en mode réel : qui peut recevoir quoi (chauffeurs, rayon, services, refus), taxis de secours, notifications.
-// Séparé du moteur (v2.js) et du serveur (run2.js) ; les tarifs, commissions et soldes ne sont jamais écrits ici.
+// Smart Dispatch en mode réel : qui peut recevoir quoi (chauffeurs, rayon, services, refus), taxis, notifications.
+// Le serveur est responsable des repas ET des taxis. Séparé du moteur (v2.js) et du serveur (run2.js) ; les tarifs, commissions et soldes ne sont jamais écrits ici.
 import { hav, readyAt } from './engine.js';
 import { svcState, isWS } from '../../js/svcperm.js';
 import { TARIFS } from '../../js/config.js';
@@ -50,7 +50,7 @@ export function nextTried(o, drivers, allow, now) {
   if (can.length && can.every(x => T.has(x.id))) return can.filter(x => now - (x.refAt || 0) < REF).map(x => x.id);
   return [...T];
 }
-/** Taxis restés sans offre (téléphone du client fermé) : le chauffeur taxi libre le plus proche. Jamais un chauffeur déjà occupé ou déjà sollicité. */
+/** Taxis : le chauffeur taxi libre le plus proche, tout de suite. Jamais un chauffeur déjà occupé ou déjà sollicité. */
 export function planTaxi({ taxis, drivers, ptOf, allow, now }) {
   const used = new Set(), out = [];
   for (const o of [...taxis].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))) {
@@ -71,9 +71,11 @@ export function currentPay(x, { byId, ptOf, net, tar }) {
     sp[i] = +o.fee > 0 ? Math.min(100, Math.max(10, Math.round(100 * ((tar.fb ?? TARIFS.fb) + (tar.fk ?? TARIFS.fk) * km) / +o.fee))) : def; if (D) Ds.push(D); pay += net(o) * sp[i] / 100; }
   return { ...x, sp, pay: Math.round(pay), saving: Math.round(x.separate - pay) };
 }
-/** Notification de l'offre (appli en arrière-plan ou fermée), une seule fois par offre ; une panne d'envoi ne bloque jamais l'attribution. */
-export async function notifyOffer(env, { f, sent, base, root, H }, L, pid, until) {
-  try { const db = rest(env, f), o = L[0];     // (tout le groupe est noté en une seule écriture : les téléphones n'envoient pas de doublon)
-    const r = await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes: L.map(x => ({ update: { name: `${root}/pushlog/${x.id}_offer_${pid}_${until}`, fields: { at: { integerValue: String(Date.now()) } } }, currentDocument: { exists: false } })) }) });
-    return r.ok ? (await sendTo(env, { fetch: f, sent }, db, pid, 'offer', o.no || '', { id: o.id, url: '/?app=driver' })).sent : 0; } catch (e) { console.log('notification', e.message); return 0; }
+/** Notifications des offres (appli en arrière-plan ou fermée) : jetons lus en une fois ; une panne d'envoi ne bloque jamais l'attribution. */
+export async function notifyOffers(env, { f, sent, getDocs, room }, L) {
+  let n = 0;
+  try { const D = await getDocs(L.map(x => 'push/' + x.pid)), db = rest(env, f);
+    for (const { o, pid } of L) { if (!room(3)) break; const P = D.get('push/' + pid); if (P) n += (await sendTo(env, { fetch: f, sent }, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, 'offer', o.no || '', { id: o.id, url: '/?app=driver' })).sent; }
+  } catch (e) { console.log('notification', e.message); }
+  return n;
 }

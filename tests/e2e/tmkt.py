@@ -1,4 +1,4 @@
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':900}, service_workers='block'); errs=[]
     seed['tickets']={'tk1':{'uid':'cliX','role':'client','name':'Lina','cat':'order','st':'open','at':now,'upd':now,'msgs':[{'by':'u','txt':'Problème','at':now}]}}

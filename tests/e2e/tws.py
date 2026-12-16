@@ -1,7 +1,7 @@
 # Taxi / Repas (Speed Driver) : offre d'un service désactivé rendue, offre autorisée affichée, bouton de préférences, service verrouillé par Speed ; aucune erreur.
 from playwright.sync_api import sync_playwright
 import json, time
-exec(open('/tmp/te2e.py').read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'te2e.py')).read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
 now=int(time.time()*1000)
 def seed(pref, fleet=None):
     pros={'drvX':{'name':'Kamal K','status':'approved','skills':['taxi','food'],'veh':0,'at':'soueida-centre','rad':40,'online':True,'lat':32.7089,'lon':36.5694,'seen':now,**({'pref':pref} if pref is not None else {}),**({'fleet':fleet} if fleet else {})}}

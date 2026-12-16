@@ -1,5 +1,5 @@
 # Contrats électroniques : parcours complet dans le navigateur (Speed Store, Driver, Fleet, Admin), système éteint puis allumé.
-exec(open('/tmp/tbon.py').read().split('with sync_playwright')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tbon.py')).read().split('with sync_playwright')[0])
 import base64, io, sys
 from PIL import Image
 LANG = 'ar'; now = int(time.time() * 1000) if 'time' in globals() else __import__('time').time_ns() // 1000000

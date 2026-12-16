@@ -1,6 +1,6 @@
 # Speed Admin › Équipe : le rôle choisi est enregistré et reste affiché (création, modification, actualisation,
 # nouvelle session), pour tous les rôles ; droits personnalisés ; contrôle des comptes (affichage seulement, rien n'est modifié).
-exec(open('/tmp/tbon.py').read().split('with sync_playwright')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tbon.py')).read().split('with sync_playwright')[0])
 import sys
 ROLES = {'region': ['orders', 'drivers', 'restos', 'clients'], 'finance': ['finance'], 'dispatch': ['orders'], 'sales': ['restos', 'drivers'], 'support': ['support', 'clients', 'orders'], 'marketing': ['marketing'], 'audit': ['audit']}
 ALL = ['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech']

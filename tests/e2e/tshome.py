@@ -2,7 +2,7 @@
 # chaque compteur et chaque commande ouvrent l'onglet Commandes sur le bon filtre ; rien n'est modifié dans les données.
 from playwright.sync_api import sync_playwright
 import time, json, datetime
-exec(open('/tmp/te2e.py').read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'te2e.py')).read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
 # horloge du navigateur fixée à midi : les commandes « d'aujourd'hui » (jusqu'à 50 min avant) restent dans la journée,
 # sinon le test échouait chaque nuit entre 0 h 00 et 0 h 50 (commande de la veille)
 NOON=datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)

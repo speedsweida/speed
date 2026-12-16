@@ -1,4 +1,4 @@
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':844}, service_workers='block', geolocation={'latitude':32.7089,'longitude':36.5694}, permissions=['geolocation']); errs=[]
     seed['private']['d0']={'role':'pro','pro':{'fn':'Karim','ph':'09'}}

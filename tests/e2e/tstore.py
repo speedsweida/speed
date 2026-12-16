@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright
 import time
-exec(open('/tmp/te2e.py').read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'te2e.py')).read().split('with sync_playwright() as p:')[0].split('from playwright.sync_api import sync_playwright')[1])
 now=int(time.time()*1000)
 init="""if(!sessionStorage.getItem('osgo-demo-uid')){sessionStorage.setItem('osgo-demo-uid','resX');sessionStorage.setItem('osgo-demo-user','r@r.r');const d={};d.private={resX:{role:'resto',resto:{fn:'Sami',ln:'A',ph:'0933',em:'r@r.r'}}};
 d.restos={resX:{name:'Chez Sami',status:'approved',open:true,at:'soueida-centre',cui:'shawarma',owner:'Sami A',menu:[{id:'m1',n:'Sandwich shawarma',p:2,av:true},{id:'m2',n:'Assiette',p:4.5,av:true},{id:'m3',n:'Jus frais',p:1,av:false}]}};

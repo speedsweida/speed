@@ -24,7 +24,10 @@ const dayOf = t => new Date(t + 3 * 3600e3).toISOString().slice(0, 10); // jour 
 export function sumDays(docs, n, now = Date.now()) {
   const from = dayOf(now - (n - 1) * 864e5), A = {}; (docs || []).forEach(d => { const id = String(d.id || d.day || ''); if (!/^\d{4}-\d\d-\d\d$/.test(id) || id < from || !d.v2) return; Object.entries(d.v2).forEach(([k, v]) => { A[k] = (A[k] || 0) + (+v || 0); }); }); return A;
 }
-export const clean2 = x => { const o = { ...DEF2, ...(x || {}) }; for (const [k, [a, b]] of Object.entries(RANGE)) { const v = +o[k]; o[k] = Number.isFinite(v) && o[k] !== '' ? Math.min(b, Math.max(a, v)) : DEF2[k]; } o.maxOrders = Math.round(o.maxOrders); return o; };
+// heures de pointe : [{ a, b }, …] dans la base (Firestore refuse une liste de listes), [[a, b], …] ici
+export const peakIn = p => Array.isArray(p) ? p.map(h => Array.isArray(h) ? h : [+(h || {}).a, +(h || {}).b]).filter(h => h.every(Number.isFinite)) : DEF2.peak;
+export const peakOut = v => ({ ...v, peak: peakIn(v.peak).map(([a, b]) => ({ a, b })) });
+export const clean2 = x => { const o = { ...DEF2, ...(x || {}) }; o.peak = peakIn(o.peak); for (const [k, [a, b]] of Object.entries(RANGE)) { const v = +o[k]; o[k] = Number.isFinite(v) && o[k] !== '' ? Math.min(b, Math.max(a, v)) : DEF2[k]; } o.maxOrders = Math.round(o.maxOrders); return o; };
 export const parsePeak = s => { const L = String(s || '').split(/[,،;]/).map(x => (x.match(/(\d{1,2})\s*[-–]\s*(\d{1,2})/) || []).slice(1).map(Number)).filter(x => x.length === 2 && x.every(h => h >= 0 && h <= 24)); return L.length ? L : DEF2.peak; };
 
 export function initDispatch2(ctx) {

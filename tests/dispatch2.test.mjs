@@ -3,7 +3,7 @@ import { planV2, cleanCfg, repairPay, roadKm, kmToMin, isPeak, V2_DEFAULTS } fro
 import { runDispatch } from '../workers/dispatch/run.js';
 import { resetMem, roadMatrix } from '../workers/dispatch/run2.js';
 import { makeDay, simulate, rng } from './sim/sim.mjs';
-import { fakeDb as liveDb } from './sim/fakedb.mjs';
+import { fakeDb as liveDb, signed, KEY } from './sim/fakedb.mjs';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x)?.slice(0, 600)); };
 const now = Date.UTC(2027, 0, 12, 14), min = 60e3, C = { lat: 32.7089, lon: 36.5694 }, at = (n, e) => ({ lat: C.lat + n / 111, lon: C.lon + e / 93.4 });
 const pt = (o, w) => o[w + 'Pos'], net = o => o.fee * .85 * 13450;
@@ -101,16 +101,16 @@ let w0 = db.cnt.w; await go(db, {}, now + 1000); t('même situation au passage s
 db = fakeDb(seed('live')); b0 = ords(db); r = await go(db); t('« live » sans la clé du propriétaire : toujours simulation', ords(db) === b0 && !r.offers, r);
 { const e = fakeDb({ 'config/dispatch': { mode: 'sim', engine: 'v2' } }); await go(e); t('aucune commande ouverte : 3 lectures seulement', e.cnt.r <= 3 && !e.cnt.w, e.cnt); }
 // mode réel : liveOn (lu aussi par les téléphones) et fiches des chauffeurs ; autres cas dans dispatch_live.test.mjs
-const lseed = (x = {}) => { const b = seed('live', x); b['config/dispatch'].liveOn = true; for (const d of ['d1', 'd2']) b['pros/' + d] = { status: 'approved', online: true, skills: ['food'], rad: 12, cl: { lat: b['pos/' + d].lat, lon: b['pos/' + d].lon }, seen: now }; return b; };
-const L1 = { DISPATCH_LIVE: '1' }; db = liveDb(lseed()); r = await go(db, L1); let o1 = db.get('orders/o1'), o2 = db.get('orders/o2');
+const lseed = async (x = {}, v2 = {}) => { const b = seed('live', x); Object.assign(b['config/dispatch'], { liveOn: true, grouping: true }); Object.assign(b['config/dispatch'].v2, v2); b['config/dispatch'] = await signed(b['config/dispatch']); for (const d of ['d1', 'd2']) b['pros/' + d] = { status: 'approved', online: true, skills: ['food'], rad: 12, cl: { lat: b['pos/' + d].lat, lon: b['pos/' + d].lon }, seen: now }; return b; };
+const L1 = { DISPATCH_LIVE: '1', CODE_KEY: KEY }; db = liveDb(await lseed()); r = await go(db, L1); let o1 = db.get('orders/o1'), o2 = db.get('orders/o2');
 t('mode autorisé (données fictives) : un seul chauffeur reçoit les 2 commandes, une principale et une avec supplément', r.offers === 1 && o1.disp.pid === 'd1' && o2.disp.pid === 'd1' && o1.disp.grp === o2.disp.grp && [o1, o2].filter(o => o.disp.stack).length === 1, [o1.disp, o2.disp]);
 t('prix, commission et total des commandes jamais touchés', o1.fee === seed('x')['orders/o1'].fee && o1.status === 0 && db.get('config/tarifs').comm === 15);
 r = await go(db, L1, now + 5000); t('offre en cours : pas de 2e offre', !r.offers, r);
 r = await go(db, L1, now + 120e3); t('sans réponse : proposée ensuite à l’autre chauffeur', db.get('orders/o1').disp.pid === 'd2' && db.get('orders/o1').tried.includes('d1'), [r, db.get('orders/o1').disp, db.get('orders/o1').tried]);
-db = liveDb(lseed()); let k = 0; const f0 = db.f; db.f = async (u, o) => { if (String(u).endsWith(':commit') && ++k === 2) db.set('orders/o2', { ...db.get('orders/o2'), status: -1 }); return f0(u, o); }; r = await go(db, L1);
+db = liveDb(await lseed()); let k = 0; const f0 = db.f; db.f = async (u, o) => { if (String(u).endsWith(':commit') && ++k === 2) db.set('orders/o2', { ...db.get('orders/o2'), status: -1 }); return f0(u, o); }; r = await go(db, L1);
 t('commande annulée pendant le calcul : aucune offre à moitié (tout le groupe ou rien)', r.offers === 0 && r.lost === 1 && !db.get('orders/o1').disp, [r, db.get('orders/o1').disp]);
-db = liveDb(lseed()); const two = await Promise.all([go(db, L1), go(db, L1)]); t('deux serveurs en même temps : un seul propose', two.filter(x => x.offers === 1).length === 1 && two.filter(x => x.skipped === 'busy').length === 1, two);
-resetMem(); { const g = (id, x) => { const { id: _, ...o } = food(id, at(0, 0), at(5, 0), { status: 1, pid: 'd1', disp: { srv: 2, prim: 'g1' }, ...x }); return o; }; db = liveDb(lseed({ 'orders/g1': { ...g('g1'), status: -1 }, 'orders/g2': g('g2', { stack: true, stackPct: 22 }) })); db.get('config/dispatch').v2.payV2 = true; await go(db, L1); t('mode réel : principale annulée → part entière rendue au chauffeur', db.get('orders/g2').stackPct === 100, db.get('orders/g2'));
+db = liveDb(await lseed()); const two = await Promise.all([go(db, L1), go(db, L1)]); t('deux serveurs en même temps : un seul propose', two.filter(x => x.offers === 1).length === 1 && two.filter(x => x.skipped === 'busy').length === 1, two);
+resetMem(); { const g = (id, x) => { const { id: _, ...o } = food(id, at(0, 0), at(5, 0), { status: 1, pid: 'd1', disp: { srv: 2, prim: 'g1' }, ...x }); return o; }; db = liveDb(await lseed({ 'orders/g1': { ...g('g1'), status: -1 }, 'orders/g2': g('g2', { stack: true, stackPct: 22 }) }, { payV2: true })); await go(db, L1); t('mode réel : principale annulée → part entière rendue au chauffeur', db.get('orders/g2').stackPct === 100, db.get('orders/g2'));
   resetMem(); db = fakeDb(seed('sim', { 'orders/g1': { ...g('g1'), status: -1 }, 'orders/g2': g('g2', { stack: true, stackPct: 22 }) })); await go(db); t('simulation : la paie n’est jamais modifiée', db.get('orders/g2').stackPct === 22); }
 { const P = [at(0, 0), at(3, 0), at(0, 5)], ok = async () => ({ ok: true, json: async () => ({ code: 'Ok', distances: P.map((a, i) => P.map((b, j) => i === j ? 0 : 1000 * roadKm(a, b) * 1.1)), durations: P.map(() => P.map(() => 600)), sources: P.map(() => ({ distance: 10 })) }) });
   const M = await roadMatrix(P, ok); t('distances réelles (OSRM) utilisées', M && M.idx(P[1]) === 1 && Math.abs(M.km[1] - roadKm(P[0], P[1]) * 1.1) < .01); t('service routier en panne : estimation, sans erreur', await roadMatrix(P, async () => { throw new Error('panne'); }) === null); }

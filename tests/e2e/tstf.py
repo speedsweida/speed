@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright
 import json
-exec(open('/tmp/tbon.py').read().split('with sync_playwright')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tbon.py')).read().split('with sync_playwright')[0])
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':844}, geolocation={'latitude':32.7089,'longitude':36.5694}, permissions=['geolocation'])
     errs=[]

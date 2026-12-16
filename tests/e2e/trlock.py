@@ -4,7 +4,7 @@
 # renvoie null, et renderResto() lisait L.name → plantage de l'écran du restaurant.
 # Le restaurant doit s'afficher normalement (les champs restent saisissables tant que l'inscription n'est pas chargée).
 from playwright.sync_api import sync_playwright
-exec(open('/tmp/trd2.py').read().split('def slide')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'trd2.py')).read().split('def slide')[0])
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':844}, service_workers='block'); errs=[]
     R=ctx.new_page(); R.on('pageerror',lambda e:errs.append(str(e)[:200])); route(R); R.route('**/server.arcgisonline.com/**', lambda r: r.abort())

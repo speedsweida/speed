@@ -2,7 +2,7 @@
 # et pour CE code (commit affiché), et le bouton revient seulement si le robot signale que l'autorisation est à redonner (code modifié ou autre pull request).
 from playwright.sync_api import sync_playwright
 import json, time, re
-ADM = re.search(r"localhost:8766/(#[^'\"]+)", open('/tmp/tadmx.py').read()).group(1)
+ADM = re.search(r"localhost:8766/(#[^'\"]+)", open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tadmx.py')).read()).group(1)
 now = int(time.time() * 1000)
 db = {'orders': {}, 'pros': {}, 'restos': {}, 'bugs': {
     'aaa': {'m': 'TypeError A', 'status': 'proposed', 'pr': 'https://github.com/x/y/pull/41', 'prn': 41, 'prsha': 'sha41', 'fix': 'Correction A', 'sev': 'h', 'n': 1, 'last': now},

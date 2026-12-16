@@ -124,8 +124,8 @@ export async function pushEvent(env, deps, tok, b) {
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, 'cancel', o.no || '', { id, url: '/?app=driver' }));
     }
-    // Smart Dispatch : commande sans offre (refus d'un chauffeur) ou repas déjà à envoyer → recherche immédiate (sans effet si le mode réel est éteint)
-    if (deps.kick && o.status === 0 && !(o.disp && (o.disp.until || 0) > now) && (o.service === 'food' ? ['accepted', 'ready'].includes(o.rstatus) && readyAt(o, now) - now <= 12 * 60e3 : o.service === 'taxi' && (o.tried || []).length > 0)) deps.kick();
+    // Smart Dispatch : taxi demandé, repas déjà à envoyer ou refus d'un chauffeur → recherche immédiate (sans effet si le mode réel est éteint)
+    if (deps.kick && o.status === 0 && !(o.disp && (o.disp.until || 0) > now) && (o.service === 'food' ? ['accepted', 'ready'].includes(o.rstatus) && readyAt(o, now) - now <= 12 * 60e3 : o.service === 'taxi' && (!o.sched || o.sched - now <= 15 * 60e3))) deps.kick();
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];

@@ -1,7 +1,7 @@
 # Recharge par code e-mail (mode démonstration, aucun e-mail réel) : le client déclare son paiement (son e-mail est joint),
 # l'admin valide → code unique créé, demande « codée », carte liée au client ; « Créditer directement » n'est plus possible ;
 # le client utilise le code une fois ; une seconde fois est refusée ; historique visible.
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 seed.setdefault('config', {})['support'] = {'sc': '0999 000 111', 'scn': 'Speed'}
 with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':1280,'height':900}, service_workers='block'); errs=[]

@@ -23,15 +23,17 @@ with sync_playwright() as p:
         A.fill('[data-dp2="maxOrders"]','9'); A.dispatch_event('[data-dp2="maxOrders"]','change'); A.fill('[data-dp2="maxDelayMin"]','10'); A.dispatch_event('[data-dp2="maxDelayMin"]','change'); A.fill('[data-dp2="peak"]','12-15, 20-23'); A.dispatch_event('[data-dp2="peak"]','change')
         assert A.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), 'débordement'
         A.screenshot(path=f'{SHOT}/admin-v2-{lang}-{W}.png', full_page=True); A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(500)
-        c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']; d=c['dispatch']; assert d['engine']=='v2' and d['mode']=='sim' and d['v2']['maxOrders']==5 and d['v2']['maxDelayMin']==10 and d['v2']['target']==90 and d['v2']['peak']==[[12,15],[20,23]], d
-        assert c['tarifs']==seed['config']['tarifs'], 'tarifs jamais modifiés'; assert d.get('liveOn') is False, d
-        # mode réel : refusé sans confirmation ; confirmé : mode, liveOn et moteur V2 ensemble ; retour à la simulation en un choix
+        c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']; d=c['dispatch']; assert d['engine']=='v2' and d['mode']=='sim' and d['v2']['maxOrders']==5 and d['v2']['maxDelayMin']==10 and d['v2']['target']==90 and d['v2']['peak']==[{'a':12,'b':15},{'a':20,'b':23}], d
+        assert c['tarifs']==seed['config']['tarifs'], 'tarifs jamais modifiés'; assert d.get('liveOn') is False and d['grouping'] is False, d
+        # mode réel : refusé sans confirmation ; confirmé : mode et liveOn ensemble, regroupement toujours séparé ; retour à la simulation en un choix
         db=lambda: json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['dispatch']
         def save(m, ok):
             h=lambda x: x.accept() if ok else x.dismiss()
             A.on('dialog',h); A.select_option('#as-dispatch [data-dpf="mode"]',m); A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(500); A.remove_listener('dialog',h)
         save('live',False); assert db()['mode']=='sim', db()
-        save('live',True); d=db(); assert d['mode']=='live' and d['liveOn'] is True and d['engine']=='v2' and d['v2']['maxOrders']==5, d
+        save('live',True); d=db(); assert d['mode']=='live' and d['liveOn'] is True and d['grouping'] is False and d['v2']['maxOrders']==5, d
+        A.check('#as-dispatch [data-dpf="grouping"]'); save('live',True); d=db(); assert d['grouping'] is True and d['liveOn'] is True and d['v2']['peak']==[{'a':12,'b':15},{'a':20,'b':23}], d
+        A.uncheck('#as-dispatch [data-dpf="grouping"]'); save('live',True); d=db(); assert d['grouping'] is False and d['liveOn'] is True, d
         save('sim',True); d=db(); assert d['mode']=='sim' and d['liveOn'] is False, d
         assert json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['tarifs']==seed['config']['tarifs']; ctx.close()
     print('errs',errs); assert not errs; b.close(); print('OK tdisp2adm')

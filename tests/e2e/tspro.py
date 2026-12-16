@@ -1,4 +1,4 @@
-exec(open('/tmp/ui.py').read().split('W=int(')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'ui.py')).read().split('W=int(')[0])
 import sys
 LANG=sys.argv[1] if len(sys.argv)>1 else 'fr'
 with sync_playwright() as p:

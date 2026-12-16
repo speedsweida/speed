@@ -3,7 +3,7 @@
 # ajustement (remboursement), validation, attente de paiement, règlement confirmé (solde et commission en espèces cohérents),
 # historique, mention PAYÉE dans le PDF (ar / fr / en), plus de retrait depuis Speed Store, notifications sans contradiction,
 # suppression / tout lu sans jamais toucher aux commandes.
-exec(open('/tmp/tbon.py').read().split('with sync_playwright')[0])
+exec(open(__import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), 'tbon.py')).read().split('with sync_playwright')[0])
 import sys, os
 SH = os.environ.get('SHOTS')
 DAY = 864e5; TZ = 3 * 36e5
