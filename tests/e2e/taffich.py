@@ -23,16 +23,15 @@ with sync_playwright() as p:
         g.add_init_script(f"sessionStorage.setItem('osgo-demo-uid','{uid}');sessionStorage.setItem('osgo-demo-user','{em}');"); g.goto(U+'?app='+app); g.wait_for_timeout(3500); return ctx,g
     db=lambda g: json.loads(g.evaluate("localStorage.getItem('osgo-demo-db')"))
     # 1) chauffeur en ligne, une seule commande comptée dans l'histoire : pas de « demande moyenne », pas de graphique
-    ctx,g=page('driver',seed({})); s=g.inner_text('#psheet'); assert 'منخفض' in s and 'متوسط' not in s and not g.query_selector('.dchart'), s[:300]
-    assert 'طلبات' in s and 'رحلات' not in s, s[:200]
+    ctx,g=page('driver',seed({})); s=g.inner_text('#psheet'); assert 'ما في طلبات بانتظار سائق قربك' in s and 'متوسط' not in s and not g.query_selector('.dchart') and not g.query_selector('.drush'), s[:300]
     for q in ['#precenter','#gfab','.dgbtn','#phmb','#pdem']: x=g.evaluate(VIS,q); assert not x, x
     # curseur : le bouton part de la droite en arabe et la flèche montre la gauche (sens du geste)
     k=g.evaluate("""()=>{const s=document.querySelector('#psheet .slide').getBoundingClientRect(),e=document.querySelector('#psheet .slide .slk'),r=e.getBoundingClientRect();return [r.left+r.width/2>s.left+s.width/2,getComputedStyle(e.querySelector('bdi')).direction,new DOMMatrix(getComputedStyle(e).transform).a]}"""); assert k==[True,'ltr',-1], k
     g.evaluate("document.querySelector('#v-pro [data-t=\"p-stats\"],[data-ql=\"p-stats\"]').click()"); g.wait_for_timeout(800); assert not g.is_visible('.dgbtn'); ctx.close()
     # un seul client qui attend n'est pas une heure de pointe ; assez de commandes : le graphique revient
-    sd=seed({'a':X('T1')},dem=20); sd['rush']={'now':{'at':now,'vil':'soueida-centre'}}; ctx,g=page('driver',sd,online=False); s=g.inner_text('#psheet'); assert 'ساعة الذروة' not in s and g.query_selector('.dchart'), s[:300]; ctx.close()
+    sd=seed({'a':X('T1')},dem=20); sd['rush']={'now':{'at':now,'vil':'soueida-centre'}}; sd['demand']={**{f't{h}':{'n':3} for h in range(8,22)},'t19':{'n':9}}; ctx,g=page('driver',sd,online=False); s=g.inner_text('#psheet'); assert 'ساعة الذروة' not in s and g.query_selector('.dchart'), s[:300]; ctx.close()
     # 2) termes : offre de taxi ≠ livraison
-    for o,yes,no in [(X('T1',disp={'pid':'drvX','until':now+900000}),['إلى الزبون','للرحلة','تكسي'],['التوصيل','الاستلام']),(F('1',status=0,rstatus='accepted',prep=10,prepAt=now,disp={'pid':'drvX','until':now+900000}),['الاستلام','التوصيل','طعام'],[])]:
+    for o,yes,no in [(X('T1',disp={'pid':'drvX','until':now+900000}),['الوصول للزبون','ربحك من هذه الرحلة','تكسي'],['التوصيل','الاستلام']),(F('1',status=0,rstatus='accepted',prep=10,prepAt=now,disp={'pid':'drvX','until':now+900000}),['الاستلام','التوصيل','طعام'],[])]:
         o.setdefault('status',0); ctx,g=page('driver',seed({'a':o})); s=g.inner_text('.offer'); assert all(w in s for w in yes) and not any(w in s for w in no), s; assert not g.is_visible('.dgbtn'); ctx.close()
     # 3) statuts : le badge dit la même chose que les étapes, pour chaque état
     for st,rs,lab in [(0,'new','استُلم'),(0,'accepted','تحضير'),(1,'accepted','تحضير'),(1,'ready','جاهز'),(2,'picked','في الطريق'),(3,'picked','تم التوصيل')]:
@@ -43,8 +42,8 @@ with sync_playwright() as p:
     r=g.evaluate("(()=>{const r=document.querySelector('#ctrackw').getBoundingClientRect();return [Math.round(r.left),Math.round(r.right)]})()"); assert abs(r[0])<=1 and abs(r[1]-360)<=1, r; ctx.close()
     # 4) GPS : le chauffeur accepte à l'arrêt → sa position est partagée avec le client en quelques secondes, sans bouger
     sd=seed({'a':X('T1',status=0,disp={'pid':'drvX','until':now+900000})}); ctx,g=page('driver',sd); g.click('.ofacc'); g.wait_for_timeout(5000); d=db(g); assert d['orders']['a']['status']==1 and 'cliX' in d['pos']['drvX']['vis'] and d['pos']['drvX']['lat'], d.get('pos'); ctx.close()
-    # position précise absente : position approchée, signalée comme telle (plus jamais une carte sans chauffeur)
-    ctx,g=page('go',seed({'a':X('T1',status=1,**D)},cl={'lat':32.712,'lon':36.572})); g.evaluate("document.querySelector('[data-t=\"c-list\"]').click()"); g.wait_for_timeout(2500); s=g.inner_text('#ctrackinfo'); assert 'موقع تقريبي' in s and 'لم يصل' not in s and g.query_selector('#ctrack .mk.veh'), s; ctx.close()
+    # position précise absente : aucune voiture inventée, et le client lit pourquoi
+    ctx,g=page('go',seed({'a':X('T1',status=1,**D)},cl={'lat':32.712,'lon':36.572})); g.evaluate("document.querySelector('[data-t=\"c-list\"]').click()"); g.wait_for_timeout(2500); s=g.inner_text('#ctrackinfo'); print('position absente :',s); assert s.strip() and not g.query_selector('#ctrack .mk.veh'), s; ctx.close()
     # 5) Speed Store : aide dans la barre du haut, rien de caché, nom lu « Speed Store »
     ctx,g=page('store',seed({'a':F('401',status=0,rstatus='new')}))
     for q in ['#gfab','#v-resto .top .lang']: x=g.evaluate(VIS,q); assert not x, x
