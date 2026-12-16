@@ -1,6 +1,7 @@
 // Speed — application principale (client, chauffeur/prestataire, administration)
 import './clock.js?v=__V__';
 import { noW } from './num.js?v=__V__';
+import { mergeLists } from './ordmerge.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
 import { T } from './i18n.js?v=__V__';
 import { TARIFS, COMMISSION, GPS_JOB_MS, GPS_MIN_M, ADMIN_ROUTE, SEC_URL } from './config.js?v=__V__';
@@ -528,8 +529,7 @@ const coarse = v => Math.round(v * 250) / 250; // ≈ 400 m
 const prosPos = p => p.cl && p.cl.lat != null && inZone(p.cl) ? { lat: p.cl.lat, lon: p.cl.lon } : p.lat != null && inZone(p) ? { lat: p.lat, lon: p.lon } : P[p.at] ? { lat: P[p.at].lat, lon: P[p.at].lon } : null;
 
 function mergeOrders() {
-  const m = new Map();[...W.all, ...W.act, ...W.open, ...W.offd, ...W.mine, ...(W.job || []), ...W.pro, ...(W.rcur || []), ...W.resto, ...W.fleet].forEach(o => { if (P[o.from]) m.set(o.id, o); });
-  orders = [...m.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  orders = mergeLists([W.all, W.act, W.open, W.offd, W.mine, W.job, W.pro, W.rcur, W.resto, W.fleet], o => !!P[o.from]).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // (supprimé : un seul client sans chauffeur pendant 90 s déclenchait « heure de pointe : beaucoup de clients attendent » chez tous
   //  les chauffeurs. Le signal vient maintenant du serveur, seulement si au moins 3 commandes attendent vraiment : workers/dispatch/auto.js)
   orders.forEach(o => { if (o.cid === UID && o.pay === 'wallet' && o.paid !== 'wallet' && o.pid && [1, 2, 3].includes(o.status) && o.total && !autoPaid.has(o.id)) { autoPaid.add(o.id); WAL.payNow(o); } });
