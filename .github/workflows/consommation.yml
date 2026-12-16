@@ -1,0 +1,26 @@
+# Contrôle en LECTURE SEULE du serveur Speed (branche check/consommation uniquement, jamais fusionné) :
+# état du service, réglage de distribution, consommation Cloudflare et exécutions en direct. Aucun secret ni donnée client affiché.
+name: Contrôle consommation (lecture seule)
+on:
+  push:
+    branches: ['check/consommation']
+permissions:
+  contents: read
+jobs:
+  lecture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: python3 scripts/conso.py
+      - name: Exécutions en direct
+        working-directory: workers/security
+        run: |
+          timeout ${TAIL_S:-780} npx --yes wrangler@3 tail speed-security --format json > /tmp/tail.json 2>/tmp/tail.err || true
+          grep -iE 'error|denied|auth' /tmp/tail.err | cut -c1-200 | head -5 || true
+          python3 ../../scripts/conso.py tail
