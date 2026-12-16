@@ -685,7 +685,8 @@ export function initAdmin(ctx) {
     // menu latéral structuré par domaine (pilotage, opérations, finance, configuration)
     const GR = [['g_pilot', ['dash', 'map']], ['g_sup', ['support', 'connect', 'help']], ['g_ops', ['orders', 'contracts', 'drivers', 'fleets', 'restos', 'clients']], ['g_fin', ['finance', 'billing', 'treso', 'cash']], ['g_mkt', ['growth']], ['g_conf', ['cities', 'company', 'settings', 'team', 'tech']]];
     const nb = s => `<button data-asec="${s}" class="${s === S.sec ? 'on' : ''}" ${s === S.sec ? 'aria-current="page"' : ''}>${ico(s)}<span>${esc(t('s_' + s))}</span>${badge[s] ? `<i>${badge[s]}</i>` : ''}</button>`;
-    $('#anav').innerHTML = GR.map(([g, L]) => { const x = L.filter(s => ss.includes(s)); return x.length ? `<div class="cx-nav-group">${esc(t(g))}</div>${x.map(nb).join('')}` : ''; }).join('') + ss.filter(s => !GR.some(([, L]) => L.includes(s))).map(nb).join('');
+    // menu redessiné seulement s'il change : sinon le bouton disparaissait entre l'appui et le relâchement, et le premier clic après une saisie était perdu
+    { const nv = $('#anav'), h =GR.map(([g, L]) => { const x = L.filter(s => ss.includes(s)); return x.length ? `<div class="cx-nav-group">${esc(t(g))}</div>${x.map(nb).join('')}` : ''; }).join('') + ss.filter(s => !GR.some(([, L]) => L.includes(s))).map(nb).join(''); if (nv.__h !== h || !nv.firstChild) { nv.innerHTML = h; nv.__h = h; } }
     const grp = (GR.find(([, L]) => L.includes(S.sec)) || [''])[0];
     const gsOld = $('#agq') ? $('#agq').value : '', hk = S.sec + lang() + roOnly();
     if ($('#ahead').dataset.k !== hk) { $('#ahead').dataset.k = hk; $('#ahead').innerHTML = `<div><div class="crumb">Speed Admin${grp ? ' › ' + esc(t(grp)) : ''}</div><h2>${esc(t('s_' + S.sec))}</h2><p class="note">${esc(t('sd_' + S.sec))}</p></div>
