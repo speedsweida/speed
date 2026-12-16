@@ -2,14 +2,14 @@
 // Avant, seuls les téléphones faisaient avancer une commande : si le client fermait l'appli ou verrouillait l'écran, plus rien ne partait et l'équipe
 // devait intervenir. Les téléphones gardent leur rôle (réponse immédiate) ; le serveur prend le relais dès qu'une commande n'a aucune offre en cours :
 //   - à chaque événement signalé par une appli (commande créée, acceptée par le restaurant, offre refusée) ;
-//   - à chaque tâche planifiée (toutes les 2 minutes), avec un contrôle toutes les 40 s tant qu'une commande attend.
+//   - à chaque tâche planifiée (chaque minute), avec un contrôle toutes les 30 s tant qu'une commande attend.
 // Mêmes critères que les téléphones : UN chauffeur libre à la fois, le plus proche, service autorisé. Aucun regroupement, aucun prix, aucun solde.
 // Il n'écrit que « disp » et « tried » d'une commande encore libre, avec condition de version : jamais par-dessus une acceptation ou une autre offre.
 // Interrupteur : Speed Admin › Smart Dispatch (config/dispatch.auto = false).
 import { PLD } from '../../js/places.js';
 import { pubOk, isWS, svcState } from '../../js/svcperm.js';
 import { gtoken, PROJECT } from '../security/core.js';
-import { enc, dec, rest, sendTo } from '../push/push.js';
+import { enc, dec, rest, sendTo, wordOf } from '../push/push.js';
 import { hav } from './engine.js';
 
 const P = Object.fromEntries(PLD.map(([id, , , lat, lon]) => [id, { lat, lon }]));
@@ -59,13 +59,13 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
     if (!r.ok) { out.lost++; continue; } // modifiée entre-temps (acceptée, annulée, proposée par un téléphone) : on n'écrase rien
     busy.add(c.p.id); out.offers++;
     // notification : le chauffeur est prévenu même si Speed Driver est en arrière-plan
-    try { if (await db.once(`${o.id}_offer_${c.p.id}_${until}`, { at: now })) await sendTo(env, deps, db, c.p.id, 'offer', o.no || '', { id: o.id, url: '/?app=driver' }); } catch (e) {}
+    try { if (await db.once(`${o.id}_offer_${c.p.id}_${until}`, { at: now })) await sendTo(env, deps, db, c.p.id, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); } catch (e) {}
   }
   return out;
 }
-/** Tâche planifiée (2 min) : 3 contrôles espacés de 40 s tant qu'une commande attend ; un seul (1 lecture) quand il n'y a rien. */
-export async function autoCron(env, deps = {}) {
+/** Tâche planifiée (chaque minute, séparée des autres tâches) : 2 contrôles espacés de 30 s tant qu'une commande attend ; un seul (1 lecture) quand il n'y a rien. */
+export async function autoCron(env, deps = {}, passes = 2, gap = 30e3) {
   const sleep = deps.sleep || (ms => new Promise(r => setTimeout(r, ms))); let last = null, n = 0;
-  for (let i = 0; i < 3; i++) { if (i) await sleep(40e3); last = await autoDispatch(env, deps, { max: Math.min(5, 7 - n) }); n += last.offers || 0; if (last.skipped || !last.open || n >= 7) break; }
+  for (let i = 0; i < passes; i++) { if (i) await sleep(gap); last = await autoDispatch(env, deps, { max: Math.min(5, 7 - n) }); n += last.offers || 0; if (last.skipped || !last.open || n >= 7) break; }
   return { ...last, offers: n };
 }

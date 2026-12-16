@@ -1,3 +1,4 @@
+import { noW } from './num.js?v=__V__';
 // Speed Admin › Speed Support : console des employés de l'assistance.
 //  - disponibilité de l'employé et équipe d'assistance (conversations ouvertes par employé) ;
 //  - boîte de réception (conversations des clients, chauffeurs, restaurants, flottes) ;
@@ -36,7 +37,7 @@ export function initSupport(ctx) {
   function card(o) {
     const c = clientOf(o.cid), d = proOf(o.pid || ''), pos = (S.pos || {})[o.pid], tks = (S.tk || []).filter(k => k.oid === o.id || k.uid === o.cid).slice(0, 5), sos = (S.sos || []).filter(x => x.oid === o.id);
     const hist = (o.hist || []).slice(-15).reverse(), live = o.pid && o.status >= 1 && o.status <= 2;
-    return `<div class="card spcard"><div class="oh"><b>${esc(T('ord'))} n° ${esc(o.no || o.id.slice(0, 6))}</b><span>${esc(ctx.stLabel(o))}</span></div>
+    return `<div class="card spcard"><div class="oh"><b>${esc(T('ord'))} ${noW()} ${esc(o.no || o.id.slice(0, 6))}</b><span>${esc(ctx.stLabel(o))}</span></div>
       ${o.asst ? `<p class="note">🙋 ${esc(T('asst'))}</p>` : ''}${sos.length ? `<p class="err">🆘 ${esc(T('sos'))}</p>` : ''}
       <div class="spgrid"><div><small>${esc(T('cli'))}</small><b>${esc(o.cname || c.fn || '')}</b>${c.ph || o.cphone ? `<a href="tel:${esc(c.ph || o.cphone)}">${esc(c.ph || o.cphone)}</a>` : ''}${c.em ? `<span class="note" dir="ltr">${esc(c.em)}</span>` : ''}</div>
       <div><small>${esc(T('drv'))}</small><b>${esc(o.pname || '—')}</b>${d.ph ? `<a href="tel:${esc(d.ph)}">${esc(d.ph)}</a>` : ''}</div>
@@ -69,7 +70,7 @@ export function initSupport(ctx) {
       ${A.svc === 'food' ? `<label><span>${esc(T('aTo'))}</span>${sel('to', A.to)}</label>` : ''}
       <label><span>${esc(T('aNote'))}</span><input data-spf="note" maxlength="120" value="${esc(A.note || '')}"></label>
       <button class="pri" data-spa="send">${esc(T('aSend'))}</button><span class="note" id="spmsg">${esc(L.msg)}</span></div>
-      ${mine.length ? `<section class="apanel"><h3>${esc(T('aList'))}</h3>${mine.map(x => `<div class="alrow"><div><b>${esc(x.cname || '')}</b> · ${esc((ctx.t('svc') || {})[x.svc] || x.svc)}${x.rname ? ' · ' + esc(x.rname) : ''}<div class="note">${esc(T('aSt')[x.st] || x.st)} · ${esc(new Date(x.at).toLocaleString())}${x.oid ? ' · n° ' + esc((ctx.orders().find(o => o.id === x.oid) || {}).no || '') : ''}</div></div>${['sent', 'opened'].includes(x.st) && x.by === ctx.uid() ? `<button data-spa="acancel" data-id="${esc(x.id)}">${esc(T('aCancel'))}</button>` : ''}</div>`).join('')}</section>` : ''}`;
+      ${mine.length ? `<section class="apanel"><h3>${esc(T('aList'))}</h3>${mine.map(x => `<div class="alrow"><div><b>${esc(x.cname || '')}</b> · ${esc((ctx.t('svc') || {})[x.svc] || x.svc)}${x.rname ? ' · ' + esc(x.rname) : ''}<div class="note">${esc(T('aSt')[x.st] || x.st)} · ${esc(new Date(x.at).toLocaleString())}${x.oid ? ' · ' + noW() + ' ' + esc((ctx.orders().find(o => o.id === x.oid) || {}).no || '') : ''}</div></div>${['sent', 'opened'].includes(x.st) && x.by === ctx.uid() ? `<button data-spa="acancel" data-id="${esc(x.id)}">${esc(T('aCancel'))}</button>` : ''}</div>`).join('')}</section>` : ''}`;
   }
   function teamHtml() {
     const ag = (S.agents || []).slice().sort((a, b) => +!!b.on - +!!a.on), open = id => (S.tk || []).filter(k => k.st !== 'closed' && k.asg === id).length;
@@ -92,8 +93,8 @@ export function initSupport(ctx) {
     const i = e.target.closest('#as-support [data-spi]'); if (i) L.a.items[i.dataset.spi] = Math.max(0, Math.min(20, Math.round(+i.value || 0)));
   });
   document.addEventListener('input', e => {
-    const q = e.target.closest('#as-support [data-spq]'); if (q) { L.q = q.value; ctx.rerender(); return; }
-    const f = e.target.closest('#as-support input[data-spf]'); if (f) { L.a[f.dataset.spf] = f.value; if (f.dataset.spf === 'cq') ctx.rerender(); }
+    const q = e.target.closest('#as-support [data-spq]'); if (q) { L.q = q.value; ctx.rerender(); return; } // le champ est conservé par morph.js
+    const f = e.target.closest('#as-support input[data-spf]'); if (f) { L.a[f.dataset.spf] = f.value; if (f.dataset.spf === 'cq') { ctx.rerender(); } }
   });
   document.addEventListener('click', async e => {
     const tb = e.target.closest('#as-support [data-spt]'); if (tb) { L.tab = tb.dataset.spt; ctx.rerender(); return; }

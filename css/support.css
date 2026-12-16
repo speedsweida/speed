@@ -64,4 +64,11 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
 .tpub{align-items:flex-end}
 .dkcall{min-width:40px;min-height:36px;border-radius:10px;border:1px solid #16a34a;background:none;font-size:18px}
 
-@media (max-width:400px){.sdtop{padding:8px 10px;gap:6px}.sdlogo{font-size:16px;gap:5px;min-width:0;flex:none}.sdlogo img{width:26px;height:26px}.sdtop button{padding:0 8px;font-size:13px;min-width:0;width:auto}}
+/* ==================== Stabilisation avant lancement (déc. 2026) ==================== */
+.sdtop{gap:8px}.sdlogo{min-width:0;white-space:nowrap}.sdtools{flex:none}
+.dkquick button{flex:none}
+.dkm.a,.dkm.a small,.dkf button.on,.dkf button.on i,.desk .pri{color:#04222b!important}.dkm.a small{opacity:.75}
+body.sdesk{height:var(--vvh,100dvh)}
+@media (max-width:480px){.sdtop{padding:8px 10px}.sdlogo{font-size:16px;gap:5px}.sdlogo img{width:26px;height:26px}.sdtools{gap:5px}.sdtools button{padding:0 8px;font-size:12.5px;min-height:38px}
+  .dkhead .dkacts{gap:6px}.dkfoot textarea{min-height:46px}}
+@media (max-width:374px){.sdlogo b{display:none}}

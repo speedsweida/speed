@@ -1,3 +1,4 @@
+import { noW } from './num.js?v=__V__';
 // Speed Store — accueil du commerçant, mode cuisine, centre de notifications, outils du catalogue, objectifs et badges.
 // Aucune lecture Firebase en plus : tout est calculé sur les commandes et la fiche déjà chargées par l'appli.
 // Préférences (objectif du jour, motivation, notifications) : gardées sur l'appareil (localStorage), jamais dans la base.
@@ -131,7 +132,7 @@ export function initStoreHome(ctx) {
     const T = L(), list = mine(), now = Date.now(), nw = list.filter(o => o.rstatus === 'new' && o.status === 0), cu = list.filter(o => o.rstatus === 'accepted' && o.status >= 0 && o.status < 2), rd = list.filter(o => o.rstatus === 'ready' && o.status >= 0 && o.status < 2);
     const items = o => `<ul>${(o.items || []).map(i => `<li><b>${esc(String(i.q || 1))}×</b> ${esc(i.n || '')}${(i.o || i.opts) ? ` <small>${esc([].concat(i.o || i.opts).join(', '))}</small>` : ''}</li>`).join('')}</ul>${o.rnote ? `<p class="sh-alg">⚠️ ${esc(o.rnote)}</p>` : ''}`;
     const clock = o => { if (!o.prepAt || !o.prep) return ''; const left = Math.round((o.prepAt + o.prep * 6e4 - now) / 6e4); return `<span class="sh-clock ${left < 0 ? 'late' : left <= 3 ? 'soon' : ''}">${esc(left < 0 ? T.late(-left) : T.left(left))}</span>`; };
-    const card = (o, act) => `<article class="sh-kc"><header><b>n° ${esc(o.no ?? '')}</b>${clock(o)}</header>${items(o)}${act}</article>`;
+    const card = (o, act) => `<article class="sh-kc"><header><b>${noW()} ${esc(o.no ?? '')}</b>${clock(o)}</header>${items(o)}${act}</article>`;
     const col = (title, L2, act, cls) => `<section class="sh-kcol ${cls}"><h3>${esc(title)} <em>${L2.length}</em></h3>${L2.length ? L2.map(o => card(o, act(o))).join('') : `<p class="sh-none">${esc(T.kitNone)}</p>`}</section>`;
     const html = `<header class="sh-kh"><b>👨‍🍳 ${esc(T.kit)}</b><span>${esc(new Date().toLocaleTimeString(ctx.loc(), { hour: '2-digit', minute: '2-digit' }))}</span><button data-sh="kitx">✕ ${esc(T.kitX)}</button></header>
       <div class="sh-kgrid">${col(T.kitNew, nw, o => `<div class="sh-kacts">${[10, 15, 20, 30].map(m => `<button class="pri" data-a="racc" data-id="${esc(o.id)}" data-m="${m}">${esc(T.accept)} · ${m} ${esc(T.min)}</button>`).join('')}</div>`, 'n')}

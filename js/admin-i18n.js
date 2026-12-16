@@ -322,3 +322,6 @@ Object.assign(ADM.en, { ws_fleet: 'Services allowed by Speed', ws_both: 'Taxi an
 Object.assign(ADM.fr, { s_contracts: 'Contrats et documents', sd_contracts: 'Documents des nouveaux partenaires, contrats à signer, modèles et archive.' });
 Object.assign(ADM.ar, { s_contracts: 'العقود والوثائق', sd_contracts: 'وثائق الشركاء الجدد، العقود المطلوب توقيعها، النماذج والأرشيف.' });
 Object.assign(ADM.en, { s_contracts: 'Contracts and documents', sd_contracts: 'New partners’ documents, contracts to sign, templates and archive.' });
+Object.assign(ADM.fr, { rushN: (n, m) => `${n} commande${n > 1 ? 's' : ''} en attente d’un chauffeur en ce moment. L’alerte est possible à partir de ${m} commandes réellement en attente.` });
+Object.assign(ADM.ar, { rushN: (n, m) => `عدد الطلبات بانتظار سائق الآن: ${n}. يمكن إرسال التنبيه عند وجود ${m} طلبات فعلية بالانتظار على الأقل.` });
+Object.assign(ADM.en, { rushN: (n, m) => `${n} order${n === 1 ? '' : 's'} waiting for a driver right now. The alert is available from ${m} orders really waiting.` });
