@@ -1216,6 +1216,7 @@ function cashState() { const due = orders.filter(o => o.pid === UID && o.status 
 function sendPos(now) {
   const L = live; if (!L) return;
   const act = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)), vis = [...new Set([...act.map(o => o.cid), ...act.map(o => o.rid && o.status === 1 ? o.rid : null)].filter(Boolean))].slice(0, 6); // les clients d'abord
+  visKey = jobKey(act); // partage à jour : pas de second envoi pour rien
   if (POSOK !== false) store.put('pos', UID, { lat: +L.lat.toFixed(6), lon: +L.lon.toFixed(6), hd: myHd, at: now, on: true, veh: +me.veh || 0, fleet: me.fleet || '', vis, ...(WST ? { svc: WST.on } : {}) }, 'set').then(() => { POSOK = true; }).catch(e => { console.warn(e); POSOK = false; });
   // règles pas encore publiées : position aussi dans pros, comme avant (rien ne casse)
   if (POSOK === false) store.put('pros', UID, { lat: +L.lat.toFixed(6), lon: +L.lon.toFixed(6), hd: myHd, gpsAt: now, seen: now }, true).catch(() => {});
@@ -1229,10 +1230,11 @@ function sendPos(now) {
 //  - commande acceptée, récupérée ou terminée : position envoyée tout de suite à ceux qui ont le droit de la voir ;
 //  - en course, sans nouvelle position depuis 30 s : le téléphone est interrogé de nouveau (vraie position, jamais inventée).
 let visKey = null, askAt = 0;
+const jobKey = L => L.map(o => o.id + o.status).sort().join();
 function posTick() {
   if (!me.online || !store || proSt !== 'approved') { visKey = null; return; }
-  const act = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)), k = act.map(o => o.id + o.status).sort().join(), now = Date.now();
-  if (live && k !== (visKey ?? '') && now - liveAt < 10 * 60e3) { visKey = k; lastSent = { ...live, t: now, job: act.length > 0 }; sendPos(now); }
+  const act = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)), k = jobKey(act), now = Date.now();
+  if (live && k !== (visKey ?? '') && now - liveAt < 10 * 60e3) { lastSent = { ...live, t: now, job: act.length > 0 }; sendPos(now); }
   if (!act.length || now - askAt < 30e3 || (live && now - liveAt < 30e3)) return; askAt = now;
   if (SL && SL.getCurrent) Promise.resolve(SL.getCurrent({})).then(p => { if (p && p.lat != null) onPos(p.lat, p.lon, p); }).catch(() => {});
   else if (navigator.geolocation) try { navigator.geolocation.getCurrentPosition(p => onPos(p.coords.latitude, p.coords.longitude, { acc: p.coords.accuracy }), () => {}, { enableHighAccuracy: true, maximumAge: 20000, timeout: 15000 }); } catch (e) {}
