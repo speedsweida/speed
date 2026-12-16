@@ -7,8 +7,21 @@ const SERVICES = new Set(['taxi','food','parcel','move','handy','clean','garden'
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const ACTIVE = new Set([1,2]);
 const validId = x => typeof x === 'string' && ID.test(x);
+const isRecord = x => !!x && typeof x === 'object' &&
+  (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null);
+// A malformed privileged transport response is not proof of an absent order.
+// This prototype uses the namespaced/Admin-style DocumentSnapshot contract
+// (boolean exists, data()). A future adapter must reject all read errors.
+function snapshotRecord(snap) {
+  if (!snap || typeof snap.exists !== 'boolean' || typeof snap.data !== 'function')
+    throw new Error('invalid order snapshot');
+  if (!snap.exists) return null;
+  const data = snap.data();
+  if (!isRecord(data)) throw new Error('invalid existing order document');
+  return data;
+}
 function projectFleetOrder(id, source, knownPlaces) {
-  if (!validId(id) || !source || typeof source !== 'object' || !(knownPlaces instanceof Set))
+  if (!validId(id) || !isRecord(source) || !(knownPlaces instanceof Set))
     throw new Error('invalid projection input');
   if (source.fleet === undefined || source.fleet === null || source.fleet === '') return null;
   if (!validId(source.fleet) || !validId(source.pid) || ![-1,0,1,2,3].includes(source.status) || !SERVICES.has(source.service))
@@ -41,7 +54,7 @@ function projectFleetOrder(id, source, knownPlaces) {
 function verifyFleetOrderProjection(id, source, actual, knownPlaces) {
   const expected = projectFleetOrder(id, source, knownPlaces);
   if (expected === null) return actual === null;
-  if (!actual || typeof actual !== 'object' || Array.isArray(actual)) return false;
+  if (!isRecord(actual)) return false;
   const keys = Object.keys(expected);
   return Object.keys(actual).length === keys.length && keys.every(k => Object.hasOwn(actual,k) && Object.is(actual[k],expected[k]));
 }
@@ -56,7 +69,7 @@ function planFleetOrderProjection(id, source, current, knownPlaces) {
     throw new Error('incomplete reconciliation inputs');
   const next = source === null ? null : projectFleetOrder(id, source, knownPlaces);
   if (current === null) return next === null ? {action:'noop'} : {action:'create', data:next};
-  if (!current || typeof current !== 'object' || Array.isArray(current) ||
+  if (!isRecord(current) ||
       current.id !== id || !validId(current.fleet) ||
       Object.keys(current).some(k => !PROJECTION_KEYS.has(k)))
     throw new Error('unexpected projection; manual reconciliation required');
@@ -82,11 +95,11 @@ async function reconcileFleetOrderInTransaction(tx, {sourceRef, projectionRef, i
   knownPlaces = new Set(knownPlaces);
   const source = await tx.get(sourceRef);
   const projection = await tx.get(projectionRef);
-  const data = source.exists ? source.data() : null;
+  const data = snapshotRecord(source);
   const rawFleet = data?.fleet;
   const actualFleet = rawFleet === undefined || rawFleet === null || rawFleet === '' ? null : rawFleet;
   if (actualFleet !== expectedFleet) throw new Error('unverified historical attribution');
-  const plan = planFleetOrderProjection(id, data, projection.exists ? projection.data() : null, knownPlaces);
+  const plan = planFleetOrderProjection(id, data, snapshotRecord(projection), knownPlaces);
   if (plan.action === 'create' || plan.action === 'replace') tx.set(projectionRef, plan.data);
   return plan.action;
 }
@@ -130,8 +143,9 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
   // Use one stable catalog for both old and new projections in this invocation.
   knownPlaces = new Set(knownPlaces);
   const source=await tx.get(sourceRef), projection=await tx.get(projectionRef);
-  if(!source.exists)throw new Error('source order missing');
-  const original=source.data(), next={...original,...patch};
+  const original=snapshotRecord(source);
+  if(original===null)throw new Error('source order missing');
+  const next={...original,...patch};
   const fleetOf=o=>o.fleet===undefined||o.fleet===null||o.fleet===''?null:o.fleet;
   if(fleetOf(original)!==expectedFleetBefore||fleetOf(next)!==expectedFleetAfter)
     throw new Error('unverified lifecycle attribution');
@@ -144,7 +158,7 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
     throw new Error('historical transfer requires separate policy');
   if(expectedFleetBefore!==null&&next.pid!==original.pid)
     throw new Error('assigned driver change requires separate policy');
-  const current=projection.exists?projection.data():null;
+  const current=snapshotRecord(projection);
   // A stale or missing backfill cannot silently become valid after a live
   // transition. The caller must reconcile it before retrying the operation.
   if(!verifyFleetOrderProjection(id,original,current,knownPlaces))
@@ -253,7 +267,7 @@ function verifyFleetOrderInventory(orders, projections, attributions, knownPlace
   if (verified.size !== src.size) throw new Error('incomplete historical attribution inventory');
   let attributed=0;
   for (const [id, source] of src) {
-    if (!source || typeof source !== 'object' || Array.isArray(source) || !verified.has(id))
+    if (!isRecord(source) || !verified.has(id))
       throw new Error('invalid source or missing historical attribution');
     const expected=projectFleetOrder(id,source,knownPlaces);
     const fleet=expected===null ? null : expected.fleet;
@@ -303,7 +317,33 @@ function inventorySelfTest() {
   return checks;
 }
 
+// Synthetic malformed transport and document fixtures. No network or database.
+function orderSnapshotSelfTest() {
+  const places=new Set(['soueida-centre']);
+  let checks=0;
+  const assert=ok=>{if(!ok)throw new Error('order snapshot fixture failed');checks++};
+  const rejects=fn=>{let failed=false;try{fn()}catch{failed=true}assert(failed)};
+  const missing={exists:false,data:()=>undefined};
+  const real={status:0,service:'taxi'};
+  assert(snapshotRecord(missing)===null);
+  assert(snapshotRecord({exists:true,data:()=>real})===real);
+  rejects(()=>snapshotRecord(null));
+  rejects(()=>snapshotRecord({data:()=>undefined}));
+  rejects(()=>snapshotRecord({exists:'false',data:()=>undefined}));
+  rejects(()=>snapshotRecord({exists:true,data:()=>undefined}));
+  rejects(()=>snapshotRecord({exists:true,data:()=>null}));
+  rejects(()=>snapshotRecord({exists:true,data:()=>[]}));
+  rejects(()=>snapshotRecord({exists:true,data:()=>new Date(0)}));
+  rejects(()=>projectFleetOrder('o1',[],places));
+  rejects(()=>projectFleetOrder('o1',new Date(0),places));
+  rejects(()=>planFleetOrderProjection('o1',[],null,places));
+  rejects(()=>verifyFleetOrderInventory([['o1',new Date(0)]],[],[['o1',null]],places));
+  assert(projectFleetOrder('o1',real,places)===null);
+  return checks;
+}
+
 function projectionSelfTest() {
+  if (orderSnapshotSelfTest() !== 14) throw new Error('order snapshot fixture count mismatch');
   const places = new Set(['soueida-centre','shahba']);
   const source = {id:'wrong-id', fleet:'old-fleet', pid:'driver', status:1, service:'food', createdAt:10, km:2.5,
     from:'soueida-centre', to:'shahba', fromPos:{lat:1,lon:2}, toPos:{lat:2,lon:3}, total:40, fee:4, sub:36, tip:2,
