@@ -1984,7 +1984,7 @@ document.addEventListener('click', e => {
     err.textContent = ''; wzShow(box, n + 1); return; }
   const lo = e.target.closest('[data-acc-out]'); if (lo) { store.userLogout().then(() => { ls.set('osgo-pro', ''); location.reload(); }); return; }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.authbox input')) { const b = e.target.closest('.reg').querySelector('[data-au="go"]'); if (b) b.click(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.authbox input')) { const r = e.target.closest('.reg'), b = r && r.querySelector('[data-au="go"]'); if (b) b.click(); } }); // sans .reg : écrans de security.js, qui gère lui-même Entrée
 document.addEventListener('click', e => { if (e.target.closest('[data-r="cancel"]')) { clientRegOpen = false; render(); return; } const b = e.target.closest('[data-r="go"]'); if (b) { const box = b.closest('.reg'); submitReg(box.id.slice(4), box, b); } });
 const stBanner = st => st === 'approved' || st == null || st === '' ? '' : `<div class="banner ${st === 'rejected' ? 'no' : ''}">${esc(t(st === 'rejected' ? 'rejected' : 'pending'))}</div>`;
 function needMods(v) {
