@@ -1586,7 +1586,7 @@ html.cxopen,html.cxopen body{overflow:hidden}
 /* pastille d'état d'une commande : même nom que les tuiles de service (.st) → texte cassé en deux lignes */
 span.st{display:inline-flex;flex:none;flex-direction:row;padding:4px 10px;font-size:13px;line-height:1.3}
 /* texte foncé sur le cyan Speed (contraste 2,1 → 8) : même couleur, même texte foncé que les boutons principaux */
-.gbig.pri,.grow .pri,.tag,.msg.me,.lcm.me,.chatf .pri,.lcsend,.wbuy,.fchips button.on,.otabs button.on,.slide.tmain .slt,.hsupb,.sheetoff .ofm .tag{color:#04222b!important}
+.gbig.pri,.grow .pri,.tag,.msg.me,.lcm.me,.chatf .pri,.lcsend,.wbuy,.stlist .fchips button.on,.otabs button.on,.slide.tmain .slt,.hsupb,.sheetoff .ofm .tag{color:#04222b!important}
 .msg.me small,.lcm.me small,.lcm.me .lcrd,.msg.me .chrd{color:rgba(4,34,43,.72)!important}
 .msg .chtx{display:block}
 /* barre du bas de Speed Go : cinq colonnes égales (une autre règle « .gnav », celle du guide, la déréglait) */
@@ -1669,3 +1669,9 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
 @media (max-width:420px){.otabs .ot{min-height:38px;padding:0 10px;font-size:13px;gap:5px}}
 #v-resto .rtabs button{position:relative}
 @media (max-width:899px){#v-resto .rtabs #rbadge:not(:empty){position:absolute;top:4px;inset-inline-end:8px}}
+
+/* modes clair et sombre : aucun texte de la couleur de son fond (mesuré par tests/e2e/taudit.py, contraste 2,6 au moins) */
+.ofvil{color:var(--ink)}
+#v-pro:not(.dk) .ofeta .tot b,#v-pro:not(.dk) .ofline b,#v-pro:not(.dk) .pbn button.on,#v-pro:not(.dk) .sq.on span,#v-pro:not(.dk) .ofgrid b.hi,#v-pro:not(.dk) .of2.add .ofamt,:root[data-theme=light] .ritems li b{color:#006a94}
+:root[data-theme=light] #v-client :is(.tadd,.osvc button.on,.stepl .on,.gstp li.on i){color:#006a94}
+.cx .stlist .fchips button.on{color:var(--ink)!important}

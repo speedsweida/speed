@@ -590,4 +590,9 @@ tr.ffrow td{background:var(--bg)}
 #v-fleet.cx .fvrow,#v-fleet.cx .frow2{flex-wrap:wrap}
 /* petits écrans : le nom de l'appli ne passe plus sous les boutons, les montants ne sont plus coupés */
 @media (max-width:400px){#v-admin.cx>.top .logo{font-size:15px!important;gap:3px}#v-admin.cx>.top .tl{gap:5px;min-width:0}#v-admin.cx>.top .lang{padding:0 7px;font-size:13px}#v-fleet.cx .ftile strong{font-size:15px!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}}
-.kpi.gold .note{color:#08304a!important}
+.kpi.gold .note{color:inherit!important;opacity:.85}
+
+/* Speed Fleet, 320 px : plaque entière, jamais coupée ni recouverte */
+@media (max-width:374px){#v-fleet.cx .frow2 .fnm{flex:1 1 calc(100% - 64px);overflow:visible;white-space:normal}#v-fleet.cx .frow2 .fnm b{white-space:nowrap;overflow:visible;text-overflow:clip}}
+/* Speed Admin, téléphone : la barre du bas tient dans l'écran (avant : 16 px cachés de chaque côté, premier nom coupé) */
+@media (max-width:999px){#v-admin.cx .aside{margin-inline:0!important}}
