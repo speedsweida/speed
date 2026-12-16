@@ -12,10 +12,18 @@ const isRecord = x => !!x && typeof x === 'object' &&
 // A malformed privileged transport response is not proof of an absent order.
 // This prototype uses the namespaced/Admin-style DocumentSnapshot contract
 // (boolean exists, data()). A future adapter must reject all read errors.
-function snapshotRecord(snap) {
+function snapshotRecord(snap, expectedRef) {
   if (!snap || typeof snap.exists !== 'boolean' || typeof snap.data !== 'function')
     throw new Error('invalid order snapshot');
-  if (!snap.exists) return null;
+  // Bind even a missing snapshot to the requested document and database.
+  // A swapped response must never be treated as absence or copied to another order.
+  if (expectedRef && (!expectedRef.firestore || snap.ref?.path !== expectedRef.path ||
+      snap.ref?.firestore !== expectedRef.firestore))
+    throw new Error('unexpected order snapshot identity');
+  if (!snap.exists) {
+    if (snap.data() !== undefined) throw new Error('inconsistent missing order snapshot');
+    return null;
+  }
   const data = snap.data();
   if (!isRecord(data)) throw new Error('invalid existing order document');
   return data;
@@ -95,11 +103,11 @@ async function reconcileFleetOrderInTransaction(tx, {sourceRef, projectionRef, i
   knownPlaces = new Set(knownPlaces);
   const source = await tx.get(sourceRef);
   const projection = await tx.get(projectionRef);
-  const data = snapshotRecord(source);
+  const data = snapshotRecord(source, sourceRef);
   const rawFleet = data?.fleet;
   const actualFleet = rawFleet === undefined || rawFleet === null || rawFleet === '' ? null : rawFleet;
   if (actualFleet !== expectedFleet) throw new Error('unverified historical attribution');
-  const plan = planFleetOrderProjection(id, data, snapshotRecord(projection), knownPlaces);
+  const plan = planFleetOrderProjection(id, data, snapshotRecord(projection, projectionRef), knownPlaces);
   if (plan.action === 'create' || plan.action === 'replace') tx.set(projectionRef, plan.data);
   return plan.action;
 }
@@ -143,7 +151,7 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
   // Use one stable catalog for both old and new projections in this invocation.
   knownPlaces = new Set(knownPlaces);
   const source=await tx.get(sourceRef), projection=await tx.get(projectionRef);
-  const original=snapshotRecord(source);
+  const original=snapshotRecord(source, sourceRef);
   if(original===null)throw new Error('source order missing');
   const next={...original,...patch};
   const fleetOf=o=>o.fleet===undefined||o.fleet===null||o.fleet===''?null:o.fleet;
@@ -158,7 +166,7 @@ async function applyFleetProjectionPatchInTransaction(tx, {sourceRef, projection
     throw new Error('historical transfer requires separate policy');
   if(expectedFleetBefore!==null&&next.pid!==original.pid)
     throw new Error('assigned driver change requires separate policy');
-  const current=snapshotRecord(projection);
+  const current=snapshotRecord(projection, projectionRef);
   // A stale or missing backfill cannot silently become valid after a live
   // transition. The caller must reconcile it before retrying the operation.
   if(!verifyFleetOrderProjection(id,original,current,knownPlaces))
@@ -339,11 +347,18 @@ function orderSnapshotSelfTest() {
   rejects(()=>planFleetOrderProjection('o1',[],null,places));
   rejects(()=>verifyFleetOrderInventory([['o1',new Date(0)]],[],[['o1',null]],places));
   assert(projectFleetOrder('o1',real,places)===null);
+  const db={}, ref={path:'orders/o1',firestore:db};
+  assert(snapshotRecord({...missing,ref},ref)===null);
+  assert(snapshotRecord({exists:true,data:()=>real,ref},ref)===real);
+  rejects(()=>snapshotRecord({...missing,ref:{...ref,path:'orders/o2'}},ref));
+  rejects(()=>snapshotRecord({exists:true,data:()=>real,ref:{...ref,firestore:{}}},ref));
+  rejects(()=>snapshotRecord(missing,ref));
+  rejects(()=>snapshotRecord({exists:false,data:()=>real,ref},ref));
   return checks;
 }
 
 function projectionSelfTest() {
-  if (orderSnapshotSelfTest() !== 14) throw new Error('order snapshot fixture count mismatch');
+  if (orderSnapshotSelfTest() !== 20) throw new Error('order snapshot fixture count mismatch');
   const places = new Set(['soueida-centre','shahba']);
   const source = {id:'wrong-id', fleet:'old-fleet', pid:'driver', status:1, service:'food', createdAt:10, km:2.5,
     from:'soueida-centre', to:'shahba', fromPos:{lat:1,lon:2}, toPos:{lat:2,lon:3}, total:40, fee:4, sub:36, tip:2,
