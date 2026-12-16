@@ -31,6 +31,7 @@ for _ in range(50):
     except Exception: time.sleep(0.2)
 bad = re.compile(r"\b(errs|errors|ERRS)\s+\[(?!\])|^\[['\"]|Traceback", re.M)
 fails = []
+if not sys.argv[1:]: names.append('taffich')
 for n in names:
     t0 = time.time()
     try: p = subprocess.run([sys.executable, f'/tmp/{n}.py', 'fr'], capture_output=True, text=True, timeout=900 if n in ('taudit','tsaisie','tgps') else 300); out = p.stdout + p.stderr; rc = p.returncode

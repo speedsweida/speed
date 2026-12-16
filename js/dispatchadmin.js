@@ -1,5 +1,6 @@
 // Speed Admin › Smart Dispatch (réglages + simulation comparée à l'ancien système) et › Rentabilité des livraisons.
 // Les indicateurs sont calculés à partir des données réelles disponibles ; quand une donnée manque, on l'indique au lieu d'inventer.
+import { noW } from './num.js?v=__V__';
 import { initDispatch2, clean2, parsePeak, peakOut } from './dispatch2admin.js?v=__V__';
 const DEF = { auto: false, mode: 'off', engine: 'v1', lead: 10, buffer: 2, radius: 8, maxBatch: 2, batch: true, maxRestKm: 1.5, maxDetourMin: 8, maxExtraDelayMin: 10, bonusPct: 50, offerSec: 45, prio: 'eta' };
 const TX = {
@@ -47,7 +48,7 @@ export function initDispatchAdmin(ctx) {
       <button data-dpa="map">🗺️ ${esc(T('map'))}</button></section>${v2 ? D2.stats(F.v2, F.mode) : ''}<div class="dp1" ${v2 ? 'hidden' : ''}>
       <div class="kpis4"><div class="card kpi"><span class="note">${esc(T('cmp'))}</span><strong>${done.length ? Math.round(same * 100 / done.length) + ' %' : '—'}</strong><span class="note">${esc(T('same'))}</span></div>
       <div class="card kpi"><span class="note">${esc(T('grp'))}</span><strong>${D.filter(d => d.best && d.best.kind === 'batch').length}</strong></div><div class="card kpi gold"><span class="note">${esc(T('saveKm'))}</span><strong>${km.toFixed(1)}</strong></div></div>
-      <section class="apanel"><h3>🧠 ${esc(T('sim'))} (${D.length})</h3>${D.length ? `<div class="scroll"><table class="stack"><thead><tr><th>n°</th><th>${esc(T('newP'))}</th><th>${esc(T('oldP'))}</th><th>${esc(T('real'))}</th><th>${esc(T('why'))}</th></tr></thead><tbody>${D.map(d => `<tr><td>${esc(d.no || byNo(d.oid))}</td>
+      <section class="apanel"><h3>🧠 ${esc(T('sim'))} (${D.length})</h3>${D.length ? `<div class="scroll"><table class="stack"><thead><tr><th>${noW()}</th><th>${esc(T('newP'))}</th><th>${esc(T('oldP'))}</th><th>${esc(T('real'))}</th><th>${esc(T('why'))}</th></tr></thead><tbody>${D.map(d => `<tr><td>${esc(d.no || byNo(d.oid))}</td>
         <td><b>${esc((T('act') || {})[d.action] || d.action)}</b>${d.best ? ` · ${esc(ctx.who(d.best.pid))}<br><span class="note">${d.best.kind === 'batch' ? esc(T('batchW')(byNo(d.best.with))) + ` · +${d.best.extraDelayMin} min · ${d.best.totalKm} km` : `${d.best.reachKm} km · ${d.best.reachMin} min`} · ${esc(T('lead2')(d.lead))}</span>` : ''}</td>
         <td>${d.old ? esc(ctx.who(d.old.pid)) + ` <span class="note">${d.old.km} km</span>` : '—'}</td><td>${d.actual ? esc(ctx.who(d.actual)) + (d.best ? (d.best.pid === d.actual ? ' ✓' : ' ≠') : '') : '…'}</td><td class="note">${esc((d.reasons || []).join(' · '))}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(T('none'))}</p>`}</section></div>`;
   }

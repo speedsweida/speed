@@ -1,3 +1,4 @@
+import { noW } from './num.js?v=__V__';
 // Speed — messagerie interne par commande (Speed Connect) : client ↔ prestataire / chauffeur, restaurant ↔ livreur, client ↔ restaurant.
 // Messages instantanés, photos, messages vocaux, partage de position, « lu », « écrit… », notifications, historique par commande.
 // Les numéros de téléphone et e-mails sont masqués tant que la demande n'est pas acceptée par ce prestataire (offres Speed Pro).
@@ -87,7 +88,7 @@ export function initChat(ctx) {
     const inp = box.querySelector('.chatf input:not([type=file])'); let txt = inp.value.trim().slice(0, 500); if (!txt) return;
     const o = ctx.order(cur.o.id) || cur.o; if (!accepted(o, cur.pid, cur.r)) txt = maskContacts(txt);
     inp.value = '';
-    try { await post({ txt }); } catch (e) { console.warn(e); inp.value = txt; }
+    try { await post({ txt }); } catch (e) { console.warn(e); inp.value = inp.value ? txt + ' ' + inp.value : txt; ctx.toast && ctx.toast(ctx.t('chFail')); } // rien n'est perdu, même si la personne a continué d'écrire
   }
   async function attach(file, kind) {
     try {
@@ -112,7 +113,7 @@ export function initChat(ctx) {
     const st = ctx.store(), { t, esc } = ctx, k = key(o.id, pid, r), cid = r === 'c' ? o.cid : r ? o.rid : o.cid;
     cur = { o, pid, k, r: r || 0, cid, w };
     box = document.createElement('div'); box.className = 'chatm'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
-    box.innerHTML = `<div class="chatin"><div class="chath">${ctx.avImg(av, name)}<div class="chatwho"><b>${esc(name || '')}</b>${o.no ? `<small class="note">n° ${esc(o.no)}</small>` : ''}</div>${ctx.call && w && (!ctx.canCall || ctx.canCall()) ? `<button type="button" class="chcall" data-ch="call" aria-label="${esc(t('cxCall'))}">📞</button>` : ''}<button type="button" class="chatx" aria-label="${esc(t('closeCam'))}">✕</button></div>
+    box.innerHTML = `<div class="chatin"><div class="chath">${ctx.avImg(av, name)}<div class="chatwho"><b>${esc(name || '')}</b>${o.no ? `<small class="note">${noW()} ${esc(o.no)}</small>` : ''}</div>${ctx.call && w && (!ctx.canCall || ctx.canCall()) ? `<button type="button" class="chcall" data-ch="call" aria-label="${esc(t('cxCall'))}">📞</button>` : ''}<button type="button" class="chatx" aria-label="${esc(t('closeCam'))}">✕</button></div>
       <div class="note chatnote">${esc(t('chatNote'))}</div><div class="chatl" aria-live="polite"></div><div class="chatty note" hidden>${esc(t('chTyping'))}</div><div class="note chatclosed" hidden>🔒 ${esc(t('chClosed'))}</div>
       <form class="chatf"><label class="chb" aria-label="${esc(t('chPhoto'))}">📷<input type="file" accept="image/*" data-chf="img" hidden></label><button type="button" class="chb" data-ch="loc" aria-label="${esc(t('chLoc'))}">📍</button><input maxlength="500" dir="auto" enterkeyhint="send" placeholder="${esc(t('chatPh'))}" aria-label="${esc(t('chatPh'))}" autocomplete="off"><button class="pri">${esc(t('chatSend'))}</button></form></div>`;
     document.body.append(box);

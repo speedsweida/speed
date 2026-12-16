@@ -1654,14 +1654,18 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
   #v-pro .drive>.pill{inset-inline:66px}#v-pro .drive>.pill .earnchip{font-size:12px;line-height:1.15;padding:4px 8px;white-space:normal;text-align:center;overflow:visible}#v-pro .drive>.pill .pst{padding:5px 8px}#v-pro .drive>.pill .pst b{font-size:13.5px}
   .seg button{font-size:12.5px;padding-inline:4px}
 }
-/* boutons qui se chevauchaient : « Recentrer » et l'aide (Speed Driver), l'aide et « Déconnexion » (Speed Fleet) ; « Accepter » toujours entier */
-#v-pro .recenter{top:calc(118px + env(safe-area-inset-top))}
-body:has(#v-fleet:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}
-#v-pro .offer .ofrow{position:sticky;bottom:0;z-index:3;background:var(--bg);padding:8px 0 10px}
 /* Speed Go : barres translucides au bon ton (avant : texte blanc sur fond blanc, adresses du taxi et nom du chauffeur illisibles) */
 #v-client{--bar:rgba(10,17,40,.88)}:root[data-theme=light] #v-client{--bar:rgba(255,255,255,.92)}
 :root[data-theme=light] #v-client .logo .appn{color:#0077a8}
 /* carte de suivi du taxi : bord à bord des deux côtés */
 #ctrackw.tx{width:calc(100% + 32px);max-width:calc(100% + 32px)}
-/* le bouton d'aide ne couvre plus l'interrupteur « ouvert » du restaurant ni le titre de Speed Pro */
-body:has(#v-resto:not([hidden])) .gfab.mini,body:has(#v-spro:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}
+/* ---- affichage arabe et petits écrans (décembre 2026) ---- */
+.bname{display:inline-flex;align-items:baseline;gap:.28em;white-space:nowrap}
+.slk bdi{display:block;line-height:1}
+/* étiquettes des cartes : longues adresses coupées proprement */
+.mk.pl b,.mk.rst b{max-width:min(46vw,190px);overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
+/* onglets des commandes : tous visibles, jamais coupés au bord */
+.otabs{flex-wrap:wrap;overflow:visible}
+@media (max-width:420px){.otabs .ot{min-height:38px;padding:0 10px;font-size:13px;gap:5px}}
+#v-resto .rtabs button{position:relative}
+@media (max-width:899px){#v-resto .rtabs #rbadge:not(:empty){position:absolute;top:4px;inset-inline-end:8px}}

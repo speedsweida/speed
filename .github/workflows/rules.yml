@@ -64,7 +64,7 @@ jobs:
       - run: |
           python3 scripts/build_site.py /tmp/_site testv | tee /tmp/build.txt
           grep -q "fichiers minifiés" /tmp/build.txt
-      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts
+      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts taffich
 
   # tous les parcours de commande dans un vrai navigateur (Speed Go, Driver, Store, Fleet, Pro, Admin), en 4 groupes en parallèle
   e2e:
@@ -79,7 +79,7 @@ jobs:
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
           - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts"
           - "tsaisie tgps taudit"
-          - "ttaxiauto tarabic tupdride"
+          - "ttaxiauto tarabic tupdride taffich tentree"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

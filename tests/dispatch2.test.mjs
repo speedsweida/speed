@@ -98,9 +98,9 @@ let w0 = db.cnt.w; await go(db, {}, now + 1000); t('même situation au passage s
 { const e = fakeDb(seed('sim', { 'orders/tx1': { service: 'taxi', status: 0, from: 'x', to: 'y', fromPos: at(0, 0), toPos: at(4, 0), fee: 1 }, 'orders/nw': { service: 'food', status: 0, rid: 'R9', rstatus: 'new', fromPos: at(0, 0), toPos: at(4, 0), fee: 1 } })); await go(e); t('taxis et repas pas encore acceptés par le restaurant : jamais lus ni planifiés', !e.get('dsim/tx1') && !e.get('dsim/nw') && e.get('dsim/o1'));
   const r0 = e.cnt.r; const x = await go(e, {}, now + 1000); t('rien de nouveau et aucune décision due : passage arrêté après la lecture des réglages, des repas ouverts et de la fiche d’état', x.skipped === 'same' && e.cnt.r - r0 <= 5, [x, e.cnt.r - r0]);
   const x2 = await go(e, {}, now + 7 * 60e3); t('au plus tard 6 minutes après : nouveau calcul complet', !x2.skipped, x2); }
+const SG = async x => { const b = { ...x }; b['config/dispatch'] = await signed({ ...b['config/dispatch'], liveOn: true }); return b; };
 db = fakeDb(await SG(seed('live'))); b0 = ords(db); r = await go(db); t('« live » sans la clé du propriétaire : toujours simulation', ords(db) === b0 && !r.offers, r);
 { const e = fakeDb({ 'config/dispatch': { mode: 'sim', engine: 'v2' } }); await go(e); t('aucune commande ouverte : 3 lectures seulement', e.cnt.r <= 3 && !e.cnt.w, e.cnt); }
-const SG = async x => { const b = { ...x }; b['config/dispatch'] = await signed({ ...b['config/dispatch'], liveOn: true }); return b; };
 const L1 = { DISPATCH_LIVE: '1', CODE_KEY: KEY }; db = fakeDb(await SG(seed('live'))); r = await go(db, L1); let o1 = db.get('orders/o1'), o2 = db.get('orders/o2');
 t('mode autorisé (données fictives) : un seul chauffeur reçoit les 2 commandes, une principale et une avec supplément', r.offers === 1 && o1.disp.pid === 'd1' && o2.disp.pid === 'd1' && o1.disp.grp === o2.disp.grp && [o1, o2].filter(o => o.disp.stack).length === 1, [o1.disp, o2.disp]);
 t('prix, commission et total des commandes jamais touchés', o1.fee === seed('x')['orders/o1'].fee && o1.status === 0 && db.get('config/tarifs').comm === 15);
