@@ -1,11 +1,12 @@
 # Smart Dispatch V2 — regroupement de 1 à 5 commandes
 
-Évolution du moteur V1 (`workers/dispatch/engine.js`, gardé tel quel). **Rien n'est actif après la fusion** : le moteur choisi reste V1 et le mode réel reste verrouillé.
+Évolution du moteur V1 (`workers/dispatch/engine.js`). **Rien ne change pour les commandes après la fusion** : le mode réel ne démarre que si on le choisit dans Speed Admin.
 
 | Fichier | Rôle |
 |---|---|
 | `workers/dispatch/v2.js` | moteur pur : répartition de toutes les commandes repas, coût, temps, km, qualité |
-| `workers/dispatch/run2.js` | serveur : lecture limitée, simulation (`dsim`, `dstat`), mode réel verrouillé |
+| `workers/dispatch/run2.js` | serveur : lecture limitée, simulation (`dsim`, `dstat`), mode réel |
+| `workers/dispatch/live.js` | mode réel : chauffeurs utilisables, refus, taxis de secours, notifications |
 | `js/offer2.js` | Speed Driver : offre groupée et ajout à la tournée (offres `disp.srv === 2` seulement) |
 | `js/dispatch2admin.js` | Speed Admin : réglages (`config/dispatch.v2`) et statistiques |
 | `tests/dispatch2.test.mjs`, `tests/dispatch2_rules.test.mjs` | moteur + serveur ; règles Firestore (émulateur, sur GitHub) |
@@ -29,13 +30,26 @@
 - Cloudflare offre gratuite : 10 ms de calcul par passage, partagés aujourd'hui avec les autres tâches de speed-security. Au-delà d'environ 1 000 commandes par jour, publier le service séparé `speed-dispatch` (toutes les minutes, budget divisé par deux) et poser `DISPATCH_SOLO = "1"` sur speed-security.
 - Réglage `listFood` (Speed Admin) : en mode réel, masquer la liste des repas sur les téléphones supprime l'essentiel des lectures Firebase (voir rapport).
 
-## Passer en mode réel (après accord du propriétaire)
-1. PR finances séparée : le montant dû en espèces doit tenir compte de `stackPct` (voir ci-dessous).
-2. Simulation V2 pendant au moins une semaine (Speed Admin › Smart Dispatch).
-3. Publier les règles proposées (`docs/rules-v29-dispatch-v2.md`) : seul le serveur propose les repas.
-4. `config/dispatch` : `mode: 'live'`, `liveOn: true`, `engine: 'v2'` et variable `DISPATCH_LIVE = "1"` sur le service qui calcule (`speed-dispatch` ou `speed-security`).
-   Les taxis et autres services restent envoyés par les téléphones, comme aujourd'hui.
-Retour arrière : `liveOn: false` (les téléphones reprennent l'envoi tout de suite) et `mode: 'sim'`.
+## Mode réel (envoi automatique par le serveur)
+Cause de la correction de décembre 2026 : le serveur ne faisait que simuler ; l'envoi dépendait des téléphones (appli du restaurant, du client ou d'un
+chauffeur ouverte à l'écran). Appli fermée ou en veille = aucune offre, d'où l'attribution à la main.
+
+Activer : Speed Admin › Smart Dispatch › Mode « Réel » › Enregistrer › confirmer (écrit ensemble `mode: 'live'`, `liveOn: true`, `engine: 'v2'`).
+Retour arrière : choisir « Simulation » : les téléphones reprennent l'envoi tout de suite. `DISPATCH_LIVE = "1"` reste dans `workers/security/wrangler.toml`
+(une variable ajoutée à la main dans Cloudflare est effacée à chaque installation).
+
+- Passage chaque minute, plus une recherche immédiate après un refus ou quand un repas est déjà à envoyer (`/push/ev`).
+- Repas : offre environ `lead` minutes (10) avant que ce soit prêt ; plus tôt (2 min au plus) si le chauffeur est loin ; tout de suite si la préparation est plus courte.
+- Chauffeurs (`live.js`) : compte validé, en ligne, services autorisés aux 3 niveaux, rayon et « retour maison » respectés, aucun signe depuis 45 min = exclu ;
+  silencieux depuis 10 min ou refus récent = dernier recours.
+- Silence ou refus : chauffeur suivant ; tous passés : nouveau tour ; personne : nouvelle recherche chaque minute, rayon élargi jusqu'à 3 fois.
+- Taxis : les téléphones gardent la priorité ; le serveur rattrape ceux restés sans offre depuis 15 s.
+- Une offre ou une attribution manuelle en cours n'est jamais remplacée (écriture conditionnée à la version du document).
+- Notification envoyée par le serveur à chaque offre (une par groupe).
+- Panne du serveur : les téléphones reprennent un repas 4 min après l'heure d'envoi.
+- Rémunération inchangée : part des commandes ajoutées = règle actuelle des applis. Les montants V2 et la réparation de paie demandent `v2.payV2: true` (accord séparé).
+- Règles Firebase : aucune modification nécessaire. Le durcissement de `docs/rules-v29-dispatch-v2.md` reste facultatif et empêcherait la reprise par les téléphones.
+- Tests : `node tests/dispatch_live.test.mjs`.
 
 ## Point financier à corriger avant (non modifié ici)
 Commande groupée payée en espèces : le chauffeur encaisse toute la livraison. Relevé hebdomadaire et paiement par solde calculent bien la part due à Speed, mais

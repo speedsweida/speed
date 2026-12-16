@@ -1,7 +1,7 @@
-// Speed Smart Dispatch côté serveur (tâche planifiée du service Cloudflare « speed-security », toutes les 2 minutes).
+// Speed Smart Dispatch côté serveur (tâche planifiée du service Cloudflare « speed-security », chaque minute ; mode réel : run2.js).
 // MODE SIMULATION : lit les commandes ouvertes et les positions des chauffeurs, calcule ce que le nouveau moteur ferait,
 // le compare à l'ancien système (chauffeur le plus proche à vol d'oiseau) puis au choix réel, et l'enregistre dans « dsim ».
-// Il n'écrit JAMAIS dans les commandes, les paiements ni les soldes. Le mode « réel » reste désactivé sans l'accord du propriétaire.
+// Il n'écrit JAMAIS dans les commandes, les paiements ni les soldes.
 import { decide, DEFAULTS } from './engine.js';
 import { runV2 } from './run2.js';
 import { PLD } from '../../js/places.js';
@@ -13,6 +13,9 @@ const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v 
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
 const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? v.doubleValue : 'booleanValue' in v ? v.booleanValue
   : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : null;
+// mode réel = interrupteur du service (DISPATCH_LIVE) ET choix dans Speed Admin (mode « live » + liveOn, lus aussi par les téléphones :
+// soit le serveur envoie les commandes, soit les téléphones, jamais ni l'un ni l'autre)
+export const isLive = (env, cfg) => env.DISPATCH_LIVE === '1' && cfg.mode === 'live' && cfg.liveOn === true;
 const seenActual = new Set(); // mémoire du service (évite de réécrire le même résultat)
 
 export async function runDispatch(env, deps = {}) {
@@ -23,7 +26,8 @@ export async function runDispatch(env, deps = {}) {
   const conf = await db.get('config/dispatch'); const cfg = { ...DEFAULTS, ...((conf && conf.data) || {}) };
   if (cfg.mode !== 'sim' && cfg.mode !== 'live') return { skipped: 'off' };
   // moteur choisi dans Speed Admin : V1 (par défaut) ou V2 (tournées de 1 à 5 commandes) ; un seul des deux tourne
-  if (cfg.engine === 'v2') return runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec });
+  // mode réel : toujours V2 (seul moteur qui gère les réponses, les réattributions et les notifications) ; V1 ne sert qu'à la simulation
+  if (cfg.engine === 'v2' || isLive(env, cfg)) return runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec, sent: deps.sent });
   const query = async (coll, field, op, value, limit) => {
     const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) });
     if (!r.ok) throw new Error('lecture impossible ' + coll);
@@ -48,19 +52,6 @@ export async function runDispatch(env, deps = {}) {
   writes.push({ update: { name: `${root}/dstat/${day}`, fields: { day: enc(day) } }, updateMask: { fieldPaths: ['day'] },
     updateTransforms: [{ fieldPath: 'runs', increment: { integerValue: '1' } }, { fieldPath: 'decisions', increment: { integerValue: String(D.length) } },
       { fieldPath: 'batches', increment: { integerValue: String(D.filter(d => d.best && d.best.kind === 'batch').length) } }] });
-  // MODE RÉEL (verrouillé) : seulement si le propriétaire l'a autorisé (variable DISPATCH_LIVE = "1" sur le service ET mode « live »).
-  // Le serveur propose la commande au chauffeur choisi (champ disp, comme aujourd'hui) ; le chauffeur accepte dans son appli.
-  // Condition sur la version du document : jamais de proposition par-dessus une acceptation simultanée ; jamais 2 chauffeurs à la fois.
-  let offers = 0;
-  if (cfg.mode === 'live' && env.DISPATCH_LIVE === '1') {
-    const byId = Object.fromEntries(orders.map(o => [o.id, o]));
-    for (const d of D) {
-      const o = byId[d.oid]; if (!o || d.action !== 'offer' || !d.best || o.pid || (o.disp && o.disp.until > now)) continue;
-      const disp = { pid: d.best.pid, until: now + (cfg.offerSec || 30) * 1000, srv: 1, ...(d.best.kind === 'batch' ? { stack: 1, grp: d.best.with, sp: cfg.bonusPct || 50 } : {}) };
-      writes.push({ update: { name: `${root}/orders/${o.id}`, fields: { disp: enc(disp), tried: enc(o.tried || []) } }, updateMask: { fieldPaths: ['disp', 'tried'] }, currentDocument: { updateTime: o._ut } });
-      offers++;
-    }
-  }
   if (writes.length) { const r = await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) }); if (!r.ok) throw new Error('écriture impossible ' + (await r.text()).slice(0, 200)); }
-  return { open: D.length, writes: writes.length, offers };
+  return { open: D.length, writes: writes.length, offers: 0 };
 }

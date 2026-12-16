@@ -16,6 +16,10 @@ SMTP_PORT = "465"
 SMTP_USER = "noreply@speedsweida.com"
 SENDER_NAME = "Speed Security"
 API_KEY = "AIzaSyBj2JmKFIIzfe_ZdPNMHOGEJTPRWRQ5WJI"
-# Speed Smart Dispatch : décision toutes les 2 minutes (inactive tant que config/dispatch.mode = "off" ; simulation sinon)
+# Speed Smart Dispatch : l'envoi automatique est permis sur le service, mais ne démarre que si le mode réel est choisi dans Speed Admin ›
+# Smart Dispatch (config/dispatch : mode « live » + liveOn). À garder dans ce fichier : une variable ajoutée à la main dans Cloudflare
+# est effacée à chaque installation du service.
+DISPATCH_LIVE = "1"
+# chaque minute (le plus court possible chez Cloudflare) : Smart Dispatch ; les autres tâches restent toutes les 2 minutes (index.js)
 [triggers]
-crons = ["*/2 * * * *"]
+crons = ["* * * * *"]

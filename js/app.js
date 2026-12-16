@@ -2825,6 +2825,8 @@ function nearTick() {
   if (!onJob && shrStop) { shrStop(); shrStop = null; SHR = []; }
 }
 const pt_ = o => pt(o, 'from');
+// mode réel : si le serveur ne s'est pas occupé d'un repas 4 min après l'heure d'envoi (panne), les téléphones reprennent l'envoi comme avant
+const srvSilent = (o, now) => now - Math.max((+o.prepAt || +o.createdAt || now) + Math.max(0, (o.rstatus === 'ready' ? 0 : +o.prep || 0) - 10) * 60e3, o.sched ? o.sched - 15 * 60e3 : 0, (o.disp && +o.disp.until) || 0) > 4 * 60e3;
 function dispatchTick() {
   // Smart Dispatch en mode réel (après autorisation du propriétaire) : c'est le serveur qui propose les commandes, plus les téléphones
   // (moteur V2 : le serveur ne gère que les repas ; taxi et autres services restent envoyés par les téléphones, comme aujourd'hui)
@@ -2845,7 +2847,7 @@ function dispatchTick() {
   try { wsDrop(); } catch (e) {}
   if (me.online && proSt === 'approved' && now - lastBeat > 2 * 60e3) { lastBeat = now; store.put('pros', UID, { seen: now }, true).catch(() => {}); }
   for (const o of orders) {
-    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food')) continue;
+    if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food' && !srvSilent(o, now))) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
     if (o.service === 'food' && o.rstatus && !['accepted', 'ready'].includes(o.rstatus)) continue;

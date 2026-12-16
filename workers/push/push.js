@@ -7,6 +7,7 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
+import { readyAt } from '../dispatch/engine.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -123,6 +124,8 @@ export async function pushEvent(env, deps, tok, b) {
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, 'cancel', o.no || '', { id, url: '/?app=driver' }));
     }
+    // Smart Dispatch : commande sans offre (refus d'un chauffeur) ou repas déjà à envoyer → recherche immédiate (sans effet si le mode réel est éteint)
+    if (deps.kick && o.status === 0 && !(o.disp && (o.disp.until || 0) > now) && (o.service === 'food' ? ['accepted', 'ready'].includes(o.rstatus) && readyAt(o, now) - now <= 12 * 60e3 : o.service === 'taxi' && (o.tried || []).length > 0)) deps.kick();
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];

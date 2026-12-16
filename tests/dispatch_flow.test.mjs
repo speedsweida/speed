@@ -22,13 +22,14 @@ t('simulation compares with the old system (nearest as the crow flies)', s && s.
 t('simulation never touches the order', JSON.stringify(await get('orders/o1')) === before);
 const a = await get('dsim/o2'); t('real outcome recorded for comparison (driver who accepted)', a && a.actual.stringValue === 'd2', a);
 const st = await get('dstat/' + new Date(now).toISOString().slice(0, 10)); t('daily counters updated', st && +st.runs.integerValue === 1, st);
-await put('config/dispatch', { mode: 'live' });
+await put('config/dispatch', { mode: 'live', liveOn: true });
 const b2 = JSON.stringify(await get('orders/o1')); await runDispatch(ENV, { now: now + 1000 });
 t('« live » requested but not authorized: still simulation only, orders untouched', JSON.stringify(await get('orders/o1')) === b2);
 // mode réel préparé : seulement avec l'autorisation explicite (DISPATCH_LIVE) — test sur des données fictives de l'émulateur
-r = await runDispatch({ ...ENV, DISPATCH_LIVE: '1' }, { now: now + 2000 });
+await put('pros/d1', { status: 'approved', online: true, skills: ['food'], rad: 12, at: 'soueida-centre', seen: now });
+r = await runDispatch({ ...ENV, DISPATCH_LIVE: '1', NO_ROADS: '1', FAKE_PUSH: '1' }, { now: now + 2000 });
 const o1 = await get('orders/o1');
 t('authorized live mode: the server offers the order to the chosen driver', r.offers === 1 && o1.disp && o1.disp.mapValue.fields.pid.stringValue === 'd1' && o1.disp.mapValue.fields.srv, [r, o1 && o1.disp]);
-r = await runDispatch({ ...ENV, DISPATCH_LIVE: '1' }, { now: now + 3000 });
-t('no second offer while the first one is running', r.offers === 0, r);
+r = await runDispatch({ ...ENV, DISPATCH_LIVE: '1', NO_ROADS: '1', FAKE_PUSH: '1' }, { now: now + 3000 });
+t('no second offer while the first one is running', !r.offers, r);
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

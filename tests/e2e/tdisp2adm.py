@@ -1,4 +1,4 @@
-# Speed Admin › Smart Dispatch V2 (mode démonstration, données fictives) : choix du moteur, réglages bornés, statistiques jour / semaine / mois, mode réel verrouillé.
+# Speed Admin › Smart Dispatch V2 (mode démonstration, données fictives) : choix du moteur, réglages bornés, statistiques jour / semaine / mois, mode réel activé seulement après confirmation.
 from playwright.sync_api import sync_playwright
 import json, time, os, datetime
 SHOT=os.environ.get('SHOT_DIR','/tmp'); now=int(time.time()*1000); day=lambda k: (datetime.datetime.utcfromtimestamp(now/1000+3*3600)-datetime.timedelta(days=k)).strftime('%Y-%m-%d')
@@ -17,12 +17,21 @@ with sync_playwright() as p:
         A.evaluate("document.querySelector('[data-asec=\"dispatch\"]').click()"); A.wait_for_timeout(600)
         assert not A.query_selector('#dp2st'), 'V1 par défaut'; A.select_option('#as-dispatch [data-dpf="engine"]','v2'); A.wait_for_timeout(400)
         tx=A.inner_text('#as-dispatch'); assert A.query_selector('#dp2st') and '85 %' in tx and '34' in tx and '202 + 203' in tx, tx
-        assert A.evaluate("document.querySelector('#as-dispatch option[value=live]').disabled"), 'mode réel verrouillé'
+        assert not A.evaluate("document.querySelector('#as-dispatch option[value=live]').disabled"), 'mode réel proposé'
         A.click('[data-dp2p="7"]'); A.wait_for_timeout(300); assert '87 %' in A.inner_text('#dp2st'), A.inner_text('#dp2st')   # (34+88)/140
         A.click('[data-dp2p="30"]'); A.wait_for_timeout(300); t=A.inner_text('#dp2st'); assert '89 %' in t and '302' in t, t            # (34+88+180)/340, sans le jour 45
         A.fill('[data-dp2="maxOrders"]','9'); A.dispatch_event('[data-dp2="maxOrders"]','change'); A.fill('[data-dp2="maxDelayMin"]','10'); A.dispatch_event('[data-dp2="maxDelayMin"]','change'); A.fill('[data-dp2="peak"]','12-15, 20-23'); A.dispatch_event('[data-dp2="peak"]','change')
         assert A.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), 'débordement'
         A.screenshot(path=f'{SHOT}/admin-v2-{lang}-{W}.png', full_page=True); A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(500)
         c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']; d=c['dispatch']; assert d['engine']=='v2' and d['mode']=='sim' and d['v2']['maxOrders']==5 and d['v2']['maxDelayMin']==10 and d['v2']['target']==90 and d['v2']['peak']==[[12,15],[20,23]], d
-        assert c['tarifs']==seed['config']['tarifs'], 'tarifs jamais modifiés'; ctx.close()
+        assert c['tarifs']==seed['config']['tarifs'], 'tarifs jamais modifiés'; assert d.get('liveOn') is False, d
+        # mode réel : refusé sans confirmation ; confirmé : mode, liveOn et moteur V2 ensemble ; retour à la simulation en un choix
+        db=lambda: json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['dispatch']
+        def save(m, ok):
+            h=lambda x: x.accept() if ok else x.dismiss()
+            A.on('dialog',h); A.select_option('#as-dispatch [data-dpf="mode"]',m); A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(500); A.remove_listener('dialog',h)
+        save('live',False); assert db()['mode']=='sim', db()
+        save('live',True); d=db(); assert d['mode']=='live' and d['liveOn'] is True and d['engine']=='v2' and d['v2']['maxOrders']==5, d
+        save('sim',True); d=db(); assert d['mode']=='sim' and d['liveOn'] is False, d
+        assert json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['tarifs']==seed['config']['tarifs']; ctx.close()
     print('errs',errs); assert not errs; b.close(); print('OK tdisp2adm')

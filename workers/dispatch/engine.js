@@ -32,6 +32,8 @@ export function travel(c, a, b, M) {
 }
 // heure à laquelle la commande sera prête
 export function readyAt(o, now) {
+  // commande programmée : jamais avant l'heure demandée (même règle que les téléphones : recherche 15 min avant)
+  const at = o.sched ? o.sched - 5 * 60e3 : 0; if (at > now) return Math.max(at, o.rstatus !== 'ready' && o.service === 'food' && o.prepAt && o.prep ? o.prepAt + o.prep * 60e3 : 0);
   if (o.rstatus === 'ready' || o.service !== 'food') return now;
   // retard habituel du restaurant (appris de ses commandes passées) ajouté à son temps annoncé
   if (o.prepAt && o.prep) return o.prepAt + (o.prep + Math.max(0, Math.min(30, +o.pLate || 0))) * 60e3;

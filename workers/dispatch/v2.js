@@ -31,11 +31,12 @@ export const V2_DEFAULTS = {
   maxEvals: 6000,      // plafond d'essais de tournées par passage
   maxOps: 12000,       // plafond de calcul par passage (≈ 3 à 6 ms) : reste sous la limite gratuite de Cloudflare (10 ms par passage)
   cand: 8,             // tournées en cours comparées pour chaque commande
+  lead: 0,             // envoi au chauffeur au plus tard lead minutes avant que ce soit prêt (0 : seulement selon son trajet) ; réglage config/dispatch.lead, 10 par défaut côté serveur
   exactMax: 4,         // ordre exact (toutes les permutations) jusqu'à 4 arrêts, sinon amélioration locale
   roads: true          // distances et durées réelles par la route (OSRM) ; estimation si le service ne répond pas
 };
 export const VEH_CAP = { 0: 5, 1: 3, 2: 2, 3: 5, 4: 5, 5: 5 }; // voiture, moto, vélo, camionnette, camion, autre
-const LIM = { target: [0, 100], maxOrders: [1, 5], maxDelayMin: [0, 45], maxBagMin: [15, 90], searchMin: [0, 15], minExtra: [0, 1e6], payKm: [0, 1e6], payMin: [0, 1e6], costKm: [0, 1e5], minSave: [0, 90], radius: [1, 60], peakDelayMin: [0, 45], peakSearchMin: [0, 15], offerSec: [20, 170], maxEvals: [1000, 2e6], horizonMin: [5, 90], maxOps: [2000, 5e6], cand: [2, 30], exactMax: [2, 8] };
+const LIM = { target: [0, 100], maxOrders: [1, 5], maxDelayMin: [0, 45], maxBagMin: [15, 90], searchMin: [0, 15], minExtra: [0, 1e6], payKm: [0, 1e6], payMin: [0, 1e6], costKm: [0, 1e5], minSave: [0, 90], radius: [1, 60], peakDelayMin: [0, 45], peakSearchMin: [0, 15], offerSec: [20, 170], maxEvals: [1000, 2e6], horizonMin: [5, 90], lead: [0, 30], maxOps: [2000, 5e6], cand: [2, 30], exactMax: [2, 8] };
 export function cleanCfg(x = {}) {
   const c = { ...V2_DEFAULTS, ...x };
   for (const [k, [a, b]] of Object.entries(LIM)) { const v = +c[k]; c[k] = Number.isFinite(v) && c[k] !== '' && c[k] !== null ? Math.min(b, Math.max(a, v)) : V2_DEFAULTS[k]; }
@@ -53,9 +54,10 @@ export const roadKm = (a, b) => hav(a, b) * 1.35;
  * orders  : commandes ouvertes (status 0) et en cours (1, 2) ; drivers : [{ id, lat, lon, at, online, veh, cap, svc, active: [ids] }]
  * pt(o, 'from'|'to') ; net(o) : part normale du chauffeur pour cette commande seule (anciennes livres)
  * M : distances réelles { idx(p), n, km, min } (OSRM, voir run.js) ou null ; rate : part déjà regroupée aujourd'hui (0–1), pour doser l'effort vers l'objectif
+ * allow(o, d) : accord du chauffeur pour cette commande (rayon, retour maison…) ; d.pen : chauffeur à garder en dernier recours (refus récent, téléphone silencieux)
  * Résultat : { offers, decisions, stats }
  */
-export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M = null, rate = 0 }) {
+export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M = null, rate = 0, allow = null }) {
   const c = cleanCfg(cfg), peak = isPeak(c, now), maxDelay = peak ? c.peakDelayMin : c.maxDelayMin, search = peak ? c.peakSearchMin : c.searchMin;
   const press = c.target > 0 ? Math.max(0, Math.min(1, (c.target / 100 - rate) / (c.target / 100))) : 0; // 0 = objectif atteint, 1 = loin de l'objectif
   let evals = 0; const byId = new Map(orders.map(o => [o.id, o]));
@@ -141,12 +143,12 @@ export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M
   const LATE = 250; // valeur d'une minute de retard d'un client (anciennes livres), pour choisir entre deux solutions
   function insert(j, p) {
     const n = p.act.length + p.add.length;
-    if (j.tried.has(p.d.id)) return null;
+    if (j.tried.has(p.d.id) || (allow && !allow(j.o, p.d))) return null;
     if (!n) { // chauffeur libre : livraison seule
       trip(p.here, j.a); if (tKm > c.radius * (1 + j.old / 10)) return null; // le rayon s'élargit avec l'attente : aucune commande n'est oubliée
       const S = stopsOf(j); run(p.here, p.t0, S, false);
       const eta = S[1].t, lat = Math.max(0, eta - j.ideal);
-      return { p, S, kind: 'single', pay: j.net, dkm: R.km, dmin: R.min, eta, cost: j.net + c.costKm * (R.km + back(j.b) - p.hb) + LATE * lat };
+      return { p, S, kind: 'single', pay: j.net, dkm: R.km, dmin: R.min, eta, cost: (p.d.pen || 0) + j.net + c.costKm * (R.km + back(j.b) - p.hb) + LATE * lat };
     }
     if (n >= p.cap) { why(j, 'capacity'); return null; }
     j.limX = j.lim; j.bagX = j.bag;
@@ -170,7 +172,7 @@ export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M
     const dkm = Math.max(0, best.km - p.km), dmin = Math.max(0, best.min - p.min), raw = Math.max(c.minExtra, c.payKm * dkm + c.payMin * dmin);
     if (raw > j.net * (1 - c.minSave / 100)) { why(j, 'cost'); return null; }        // pas plus économique qu'une livraison séparée
     const lat = Math.max(0, best.eta - j.ideal), end = best.T[best.T.length - 1].p, end0 = S.length ? S[S.length - 1].p : p.here;
-    return { p, S: best.T, kind: p.act.length ? 'add' : 'group', pay: raw, dkm, dmin, eta: best.eta, cost: raw + c.costKm * (dkm + back(end) - back(end0)) + LATE * lat - press * 0.25 * j.net };
+    return { p, S: best.T, kind: p.act.length ? 'add' : 'group', pay: raw, dkm, dmin, eta: best.eta, cost: (p.d.pen || 0) + raw + c.costKm * (dkm + back(end) - back(end0)) + LATE * lat - press * 0.25 * j.net };
   }
   const commit = (j, x) => { const p = x.p; p.S = x.S; if (!p.act.length && p.add.length === 0) { nB++; nI--; const a = gI.get(gk(p.here.x, p.here.y)); if (a) { const i = a.indexOf(p); if (i >= 0) a.splice(i, 1); } } put(gB, p.here, p); put(gB, j.a, p); put(gB, j.b, p); run(p.here, p.t0, p.S, false); p.min = R.min; p.km = R.km; p.add.push(j); p.cost += x.cost; j.x = x; j.plan = p; if (p.add.length === 1 && !p.act.length) { j.eta0 = x.eta; setLim(j); j.limX = Math.max(j.lim, x.eta + maxDelay * 0.35); j.lim = j.limX; } };
   const drop = j => { const p = j.plan; p.add = p.add.filter(x => x !== j); p.cost -= j.x.cost; j.plan = null; const S = p.S.filter(s => s.j !== j); p.S = S; if (S.length) { run(p.here, p.t0, S, false); p.min = R.min; p.km = R.km; } else { p.min = 0; p.km = 0; } };
@@ -190,7 +192,7 @@ export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M
   const bestFor = (j, not) => {
     let b = null; const see = x => { if (x && (!b || x.cost < b.cost)) b = x; };
     // chauffeurs libres les plus proches du restaurant
-    const I = []; stamp++; seen = 0; for (let r = 0; r <= RMAX && seen < nI; r++) { ring(gI, j.a, r, p => { if (p.act.length || p.add.length || p === not || j.tried.has(p.d.id)) return; top(I, 4, d2(p.here, j.a), p); }); if (I.length === 4 && I[3][0] <= r * G) break; }
+    const I = []; stamp++; seen = 0; for (let r = 0; r <= RMAX && seen < nI; r++) { ring(gI, j.a, r, p => { if (p.act.length || p.add.length || p === not || j.tried.has(p.d.id) || (allow && !allow(j.o, p.d))) return; top(I, 4, d2(p.here, j.a) + (p.d.pen ? 1000 : 0), p); }); if (I.length === 4 && I[3][0] <= r * G) break; }
     I.forEach(x => see(insert(j, x[1])));
     // tournées en cours qui passent le plus près du restaurant et du client
     if (c.batch) { const L = []; stamp++; seen = 0;
@@ -220,8 +222,9 @@ export function planV2({ orders, drivers, pt, net, cfg = {}, now = Date.now(), M
     let go, startMin;
     if (solo0) {
       const f = p.S[0]; trip(p.here, f.p); startMin = f.j.ready - tMin - c.acceptMin - c.buffer;              // partir pour arriver quand c'est prêt
+      if (c.lead) startMin = Math.min(startMin, f.j.ready - c.lead);                                          // environ lead minutes avant que ce soit prêt
       // commande seule : courte recherche d'une partenaire, seulement si d'autres commandes arrivent vraiment et sans dépasser la limite du client
-      const slack = f.j.lim - (eta[f.j.id] || 0), hold = p.add.length === 1 && c.batch && recent * search > 0.3 ? Math.min(search * (0.4 + 0.6 * press), slack * 0.4) : 0;
+      const slack = f.j.lim - (eta[f.j.id] || 0), hold = !c.lead && p.add.length === 1 && c.batch && recent * search > 0.3 ? Math.min(search * (0.4 + 0.6 * press), slack * 0.4) : 0;
       startMin += Math.max(0, hold); if (startMin <= 0 && hold > 0 && f.j.o.createdAt && (now - f.j.o.createdAt) / 60e3 > hold + Math.max(0, (+f.j.o.prep || 0))) startMin = 0;
       go = startMin < c.tickMin;
     } else { // ajout à une tournée en cours : proposé quand le retrait approche (ou avant un arrêt déjà prévu)

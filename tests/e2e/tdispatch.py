@@ -1,4 +1,4 @@
-# Speed Admin › Smart Dispatch et Rentabilité (mode démonstration) : réglages enregistrés (mode réel verrouillé),
+# Speed Admin › Smart Dispatch et Rentabilité (mode démonstration) : réglages enregistrés (mode réel : voir tdisp2adm),
 # décisions de simulation comparées à l'ancien système et au choix réel, indicateurs calculés sur des données de test.
 from playwright.sync_api import sync_playwright
 import json, time
@@ -16,7 +16,7 @@ with sync_playwright() as p:
     A.add_init_script("sessionStorage.setItem('osgo-demo-admin','1')"); A.goto('http://localhost:8766/#gestion-be34863c'); A.wait_for_timeout(2500)
     A.click('[data-asec="dispatch"]'); A.wait_for_timeout(600); tx=A.inner_text('#as-dispatch'); print(tx[:600])
     for w in ['Simulation (sans effet sur la production)','Kamal K','Rami R','groupée avec n° 202','destinations opposées','recherche 7.5 min avant']: assert w in tx, w
-    assert A.evaluate("document.querySelector('#as-dispatch option[value=live]').disabled"), 'mode réel verrouillé'
+    assert not A.evaluate("document.querySelector('#as-dispatch option[value=live]').disabled"), 'mode réel proposé (confirmation : voir tdisp2adm)'
     A.select_option('#as-dispatch [data-dpf="mode"]','sim'); A.fill('#as-dispatch [data-dpf="lead"]','12'); A.dispatch_event('#as-dispatch [data-dpf="lead"]','change')
     A.click('#as-dispatch [data-dpa="save"]'); A.wait_for_timeout(600)
     c=json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['dispatch']; print(c); assert c['mode']=='sim' and c['lead']==12, c

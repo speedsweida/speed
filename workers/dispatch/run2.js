@@ -1,9 +1,14 @@
 // Speed Smart Dispatch V2 côté serveur (même tâche planifiée que V1, aucun service nouveau).
 // MODE SIMULATION : calcule les tournées et les enregistre dans « dsim » (décisions) et « dstat » (compteurs du jour). Il n'écrit JAMAIS
 // dans les commandes, les paiements ni les soldes.
-// MODE RÉEL (verrouillé) : il faut À LA FOIS le mode « live » et la variable DISPATCH_LIVE = "1" sur le service, posée par le propriétaire.
+// MODE RÉEL : il faut À LA FOIS le mode réel choisi dans Speed Admin (mode « live » + liveOn) et DISPATCH_LIVE = "1" sur le service. Le serveur
+// envoie alors les repas environ 10 min avant qu'ils soient prêts, relance après un refus ou un silence, cherche de nouveau tant que personne
+// n'est libre, prévient le chauffeur (notification) et rattrape les taxis restés sans offre. Voir live.js.
 // Lectures limitées : une requête quand il n'y a rien à attribuer ; tarifs et retards des restaurants gardés en mémoire ; décisions réécrites seulement si elles changent.
 import { planV2, repairPay, cleanCfg, roadKm } from './v2.js';
+import { readyAt } from './engine.js';
+import { isLive } from './run.js';
+import { PF, STALE, running, dueAt, loadDrivers, allowFn, nextTried, planTaxi, currentPay, notifyOffer } from './live.js';
 
 const MEM = { tar: null, late: new Map(), prim: new Map() };
 export const resetMem = () => { MEM.tar = null; MEM.late.clear(); MEM.prim.clear(); };
@@ -31,8 +36,11 @@ export async function roadMatrix(points, f) {
 // réglages V2 (config/dispatch.v2) : champ imbriqué
 const docCfg = async (f, base, H, dec) => { const r = await f(`${base}/config/dispatch`, { headers: await H() }); if (!r.ok) return null; const j = await r.json(); return j.fields && j.fields.v2 ? dec(j.fields.v2) : null; };
 
-export async function runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec }) {
-  const c2 = cfg.v2 && typeof cfg.v2 === 'object' ? cfg.v2 : ((await docCfg(f, base, H, dec)) || {}), v = cleanCfg({ ...c2, ...(+env.TICK_MIN > 0 ? { tickMin: +env.TICK_MIN, maxOps: Math.round(12000 * Math.min(1, +env.TICK_MIN / 2)) } : {}) }), live = cfg.mode === 'live' && env.DISPATCH_LIVE === '1';
+export async function runV2(env, { f: f0, now, base, H, db, cfg, ptOf, enc, dec, sent: pushed }) {
+  // offre gratuite de Cloudflare : 50 requêtes par passage. Au-delà de ce budget, les commandes les moins urgentes partent au passage suivant.
+  const t0 = Date.now(); let calls = 5; const f = (...a) => { calls++; return f0(...a); }, room = n => calls + n <= 38;
+  const c2 = cfg.v2 && typeof cfg.v2 === 'object' ? cfg.v2 : ((await docCfg(f, base, H, dec)) || {}), live = isLive(env, cfg), v = cleanCfg({ ...c2, ...(live ? { lead: Math.max(3, +cfg.lead || 10) } : {}), ...(+env.TICK_MIN > 0 ? { tickMin: +env.TICK_MIN, maxOps: Math.round(12000 * Math.min(1, +env.TICK_MIN / 2)) } : {}) });
+  if (live) v.horizonMin = Math.max(v.horizonMin, v.lead + 2);
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, ''), day = new Date(now + 3 * 3600e3).toISOString().slice(0, 10);
   const flt = (p, op, x) => ({ fieldFilter: { field: { fieldPath: p }, op, value: enc(x) } });
   // seuls les champs utiles au calcul sont lus (moins de données à décoder : calcul du serveur plus court)
@@ -47,37 +55,63 @@ export async function runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec }) {
   const up = (path, o, pre, mask) => ({ update: { name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, enc(x)])) }, updateMask: { fieldPaths: mask || Object.keys(o) }, ...(pre ? { currentDocument: pre } : {}) });
 
   const and = (...L) => ({ compositeFilter: { op: 'AND', filters: L } });
-  const OF = ['status', 'service', 'pid', 'rid', 'rstatus', 'sched', 'disp', 'tried', 'from', 'to', 'fromPos', 'toPos', 'ts', 'prep', 'prepAt', 'createdAt', 'fee', 'no', 'stack', 'stackPct', 'paid', 'grp'];
+  const OF = ['status', 'service', 'pid', 'rid', 'rstatus', 'sched', 'disp', 'tried', 'from', 'to', 'fromPos', 'toPos', 'ts', 'prep', 'prepAt', 'createdAt', 'fee', 'no', 'stack', 'stackPct', 'paid', 'grp', 'cid', 'nveh'];
   // repas seulement, et seulement ceux acceptés par le restaurant (les taxis et les commandes pas encore acceptées ne sont pas lus) ;
   // puis la fiche d'état : si rien n'a changé et qu'aucune décision n'est due, le passage s'arrête là
   const okF = o => o.service === 'food' && ['accepted', 'ready'].includes(o.rstatus);
   // si la base refuse le filtre combiné (index manquant), retour automatique à l'ancienne lecture : rien ne se perd
-  const open = await query('orders', and(flt('status', 'EQUAL', 0), flt('service', 'EQUAL', 'food'), flt('rstatus', 'IN', ['accepted', 'ready'])), 400, OF)
+  const all = live ? await query('orders', and(flt('status', 'EQUAL', 0), flt('service', 'IN', ['food', 'taxi'])), 400, OF)
+    .catch(() => query('orders', flt('status', 'EQUAL', 0), 400, OF)) : null;
+  const open = live ? all.filter(okF) : await query('orders', and(flt('status', 'EQUAL', 0), flt('service', 'EQUAL', 'food'), flt('rstatus', 'IN', ['accepted', 'ready'])), 400, OF)
     .catch(() => query('orders', flt('status', 'EQUAL', 0), 400, OF).then(L => L.filter(okF)));
-  if (!open.length) return { engine: 'v2', open: 0 };
+  const taxis = live ? all.filter(o => o.service === 'taxi') : [];
+  if (!open.length && !taxis.length) return { engine: 'v2', open: 0 };
+  // retard habituel du restaurant (appris par Speed Store), gardé 30 min en mémoire : 15 fiches lues au plus par passage
+  const lates = async L => { let n = 0; for (const r of new Set(L.filter(o => o.rid && !String(o.rid).startsWith('sample')).map(o => o.rid))) { const m = MEM.late.get(r); if (m && now - m.at < 30 * 60e3) continue; calls++; if (++n > (live ? 6 : 15)) break; try { const d = await db.get('restos/' + r); MEM.late.set(r, { at: now, v: (d && +d.data.pLate) || 0 }); } catch (e) {} }
+    L.forEach(o => { const m = o.rid && MEM.late.get(o.rid); if (m) o.pLate = m.v; }); };
+  // mode réel : rien à envoyer maintenant (repas prêts plus tard, offres en attente de réponse) → le passage s'arrête après une seule requête
+  let taxiDue = [];
+  if (live) { const soon = L => L.filter(o => !running(o, now) && readyAt(o, now) - now <= v.horizonMin * 60e3); await lates(soon(open));
+    taxiDue = taxis.filter(o => !running(o, now) && dueAt(o, now, v.lead) <= now && now - Math.max(+o.createdAt || 0, (o.disp && +o.disp.until) || 0) >= 15e3); // le téléphone du client envoie d'abord
+    if (!soon(open).length && !taxiDue.length) return { engine: 'v2', open: open.length, skipped: 'wait' }; }
   const st0 = await doc('dstat/_v2');
   const st = (st0 && st0.data) || {}, seen = st.seen || {}, sent = st.sent || {};
   const osig = open.map(o => o.id + '@' + o._ut).sort().join('|');
   if (!live && st.osig === osig && now < (st.nextAt || 0)) return { engine: 'v2', open: open.length, skipped: 'same' };
-  const [cur, pos] = await Promise.all([query('orders', flt('status', 'IN', [1, 2]), 800, OF), query('pos', flt('on', 'EQUAL', true), 600, ['lat', 'lon', 'at', 'veh', 'svc', 'on'])]);
+  // un autre passage vient de finir pendant cette lecture : ses offres n'ont pas été vues → on laisse le passage suivant s'en occuper
+  if (live && (st.fin || 0) > t0) return { engine: 'v2', skipped: 'busy' };
   // mode réel : un seul passage à la fois (bail d'une minute, écrit avec condition de version) : jamais deux serveurs qui proposent en même temps
   if (live) {
     if ((st.lease || 0) > now) return { engine: 'v2', skipped: 'busy' };
-    if (await commit([up('dstat/_v2', { lease: now + 60e3 }, st0 ? { updateTime: st0.updateTime } : { exists: false })])) return { engine: 'v2', skipped: 'busy' };
+    if (await commit([up('dstat/_v2', { lease: now + 45e3 }, st0 ? { updateTime: st0.updateTime } : { exists: false })])) return { engine: 'v2', skipped: 'busy' };
   }
-  if (!MEM.tar || now - MEM.tar.at > 5 * 60e3) { const t = await db.get('config/tarifs'), d = (t && t.data) || {}; MEM.tar = { at: now, comm: d.comm != null ? +d.comm : 15, syp: (+d.rate || 134.5) * 100 }; }
+  // (commandes en cours lues APRÈS le bail : un chauffeur qui vient d'accepter est bien compté comme occupé)
+  const [cur, pos] = await Promise.all([query('orders', flt('status', 'IN', [1, 2]), 800, OF), live ? query('pros', flt('seen', 'GREATER_THAN', now - STALE), 500, PF) : query('pos', flt('on', 'EQUAL', true), 600, ['lat', 'lon', 'at', 'veh', 'svc', 'on'])]);
+  if (!MEM.tar || now - MEM.tar.at > 5 * 60e3) { const t = await db.get('config/tarifs'), d = (t && t.data) || {}; MEM.tar = { at: now, comm: d.comm != null ? +d.comm : 15, syp: (+d.rate || 134.5) * 100, fb: d.fb, fk: d.fk, stackPct: d.stackPct }; }
   const net = o => (+o.fee || 0) * (1 - MEM.tar.comm / 100) * MEM.tar.syp, orders = [...open, ...cur];
-  // retard habituel du restaurant (appris par Speed Store), gardé 30 min en mémoire : 15 fiches lues au plus par passage
-  let n = 0; for (const r of new Set(open.filter(o => o.rid && !String(o.rid).startsWith('sample')).map(o => o.rid))) { const m = MEM.late.get(r); if (m && now - m.at < 30 * 60e3) continue; if (++n > 15) break; try { const d = await db.get('restos/' + r); MEM.late.set(r, { at: now, v: (d && +d.data.pLate) || 0 }); } catch (e) {} }
-  orders.forEach(o => { const m = o.rid && MEM.late.get(o.rid); if (m) o.pLate = m.v; if (o.ts && o.ts.rdy) o.ts.rd = o.ts.rdy; });
-  const drivers = pos.map(p => ({ id: p.id, lat: p.lat, lon: p.lon, at: p.at, veh: p.veh || 0, svc: Array.isArray(p.svc) ? p.svc : null, online: true, active: cur.filter(o => o.pid === p.id).map(o => o.id) }));
+  await lates(open); cur.forEach(o => { const m = o.rid && MEM.late.get(o.rid); if (m) o.pLate = m.v; });
+  orders.forEach(o => { if (o.ts && o.ts.rdy) o.ts.rd = o.ts.rdy; });
+  // lecture groupée (documents absents ignorés)
+  const getDocs = async L => { const M0 = new Map(); if (!L.length) return M0; const r = await f(base + ':batchGet', { method: 'POST', headers: await H(), body: JSON.stringify({ documents: L.map(p => `${root}/${p}`) }) }); if (!r.ok) throw new Error('lecture impossible chauffeurs');
+    (await r.json()).forEach(x => { if (x.found) M0.set(x.found.name.split('/documents/')[1], Object.fromEntries(Object.entries(x.found.fields || {}).map(([k, y]) => [k, dec(y)]))); }); return M0; };
+  const place = id => ptOf({ from: id }, 'from'), allow = live ? allowFn({ ptOf, now, lead: v.lead }) : null;
+  const held = new Set(live ? all.filter(o => running(o, now)).map(o => o.disp.pid) : []); // offre déjà en attente de réponse (repas ou taxi) : rien d'autre
+  let drivers = live ? (await loadDrivers({ pros: pos, near: [...open, ...taxiDue].map(o => ptOf(o, 'from')).filter(Boolean), cur, getDocs, place, now })).filter(d => !held.has(d.id)) : pos.map(p => ({ id: p.id, lat: p.lat, lon: p.lon, at: p.at, veh: p.veh || 0, svc: Array.isArray(p.svc) ? p.svc : null, online: true, active: cur.filter(o => o.pid === p.id).map(o => o.id) }));
   // offre restée sans réponse : le chauffeur est passé ; quand tous ont passé, on recommence le tour (aucune commande bloquée)
   const D = {}; const inc = (k, x = 1) => { if (x) D[k] = (D[k] || 0) + x; };
-  open.forEach(o => { const d = o.disp, T = new Set(o.tried || []); if (d && d.pid && (d.until || 0) <= now) T.add(d.pid); o.tried = [...T]; if (o.tried.length >= Math.max(3, Math.min(8, drivers.length))) o.tried = []; });
+  open.forEach(o => { const d = o.disp, T = new Set(o.tried || []); if (d && d.pid && (d.until || 0) <= now) T.add(d.pid); o.tried = live ? nextTried(o, drivers, allow, now) : [...T]; if (!live && o.tried.length >= Math.max(3, Math.min(8, drivers.length))) o.tried = []; });
+  // ---- taxis restés sans offre : seulement aux chauffeurs taxi libres (les téléphones gardent la priorité) ----
+  let taxiOffers = 0;
+  if (live) { taxiDue.forEach(o => { o.tried = nextTried(o, drivers, allow, now); });
+    for (const { o, pid } of planTaxi({ taxis: taxiDue, drivers, ptOf, allow, now })) { if (!room(10)) break; drivers = drivers.filter(d => d.id !== pid); const until = now + v.offerSec * 1000;
+      if (await commit([up('orders/' + o.id, { disp: { pid, until, srv: 1, at: now }, tried: o.tried }, { updateTime: o._ut })])) continue;
+      taxiOffers++; inc('taxi'); inc('push', await notifyOffer(env, { f, sent: pushed, base, root, H }, [o], pid, until)); } }
   let M = null; if (v.roads && env.NO_ROADS !== '1') { const A = open.filter(o => o.service === 'food').slice(0, 14), P = A.flatMap(o => [ptOf(o, 'from'), ptOf(o, 'to')]).filter(Boolean), dst = p => P.reduce((m, q) => Math.min(m, roadKm(p, q)), 1e9);
     const near = drivers.filter(d => d.lat != null).map(d => [dst(d), d]).sort((a, b) => a[0] - b[0]).slice(0, 14).map(x => x[1]), act = new Set(near.flatMap(d => d.active)); M = await roadMatrix([...P, ...near, ...cur.filter(o => act.has(o.id)).flatMap(o => [ptOf(o, 'from'), ptOf(o, 'to')])].filter(Boolean), f); }
   const rate = st.day === day && st.n > 10 ? (st.g || 0) / st.n : 0;
-  const R = planV2({ orders, drivers, pt: ptOf, net, cfg: v, now, M, rate });
+  const R = planV2({ orders, drivers, pt: ptOf, net, cfg: v, now, M, rate, allow });
+  // paie des commandes ajoutées : règle actuelle des applis, sauf accord séparé du propriétaire (v2.payV2)
+  if (live && v.payV2 !== true) { const byId = new Map(orders.map(o => [o.id, o])); R.offers = R.offers.map(x => currentPay(x, { byId, ptOf, net, tar: MEM.tar })); }
   // suivi du coût du serveur (Speed Admin) : passages, documents lus, calcul
   inc('ticks'); inc('reads', open.length + cur.length + pos.length + 3); inc('ops', R.stats.ops || 0);
 
@@ -93,25 +127,29 @@ export async function runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec }) {
     writes.push(up('dsim/' + d.oid, { oid: d.oid, no: d.no, at: now, e: 2, mode: live ? 'live' : 'sim', action: d.action, startAt: d.startAt, readyAt: d.readyAt, best: null, old: null, reasons: [],
       v2: { pid: d.pid, kind: d.kind, n: d.n, reason: d.reason || '', ...(x ? { oids: x.oids, with: x.with, seq: x.seq, pay: x.pay, sep: x.separate, save: x.saving, km: x.km, min: x.min, dkm: x.dkm, dmin: x.dmin, saveKm: x.saveKm, late: x.late, sp: x.sp[d.oid] || 100 } : {}) } })); }
 
-  // ---- mode réel (verrouillé) ----
+  // ---- mode réel ----
   let offers = 0, lost = 0; const sn2 = {}; Object.keys(sent).forEach(k => { const o = orders.find(x => x.id === k); if (!o) return; if (o.status === 0 && o.disp === null) { inc('ref'); return; } if (o.status === 0 && o.disp && (o.disp.until || 0) <= now) { inc('noans'); return; } if (o.status !== 0) { inc('acc'); return; } sn2[k] = 1; });
   if (live) {
-    for (const x of R.offers) { if (!x.go || offers + lost >= 25) continue;
+    // les plus urgentes d'abord
+    const first = x => Math.min(...x.oids.map(i => readyAt(open.find(o => o.id === i), 0)));
+    for (const x of [...R.offers].sort((a, b) => first(a) - first(b))) { if (!x.go || !room(5)) continue;
       const until = now + v.offerSec * 1000, prim = x.primary || (cur.find(o => x.with.includes(o.id) && !o.stack) || {}).id || x.with[0] || '', L = x.oids.map(i => open.find(o => o.id === i));
       // toutes les commandes du groupe, ou aucune : chaque document doit être exactement dans l'état lu (sinon une acceptation ou une annulation a eu lieu entre-temps)
       const W = L.map(o => up('orders/' + o.id, { disp: { pid: x.pid, until, srv: 2, at: now, n: x.oids.length, grp: x.oids[0], prim, seq: x.seq, dkm: x.dkm, dmin: x.dmin, km: x.km, min: x.min, ...(x.sp[o.id] ? { stack: 1, sp: x.sp[o.id] } : {}) }, tried: o.tried }, { updateTime: o._ut }));
-      if (await commit(W)) { lost++; continue; } offers++; x.oids.forEach(i => { sn2[i] = 1; }); inc('offers', x.oids.length); if (x.kind === 'add') inc('addOffers', x.oids.length); }
+      if (await commit(W)) { lost++; continue; } offers++; x.oids.forEach(i => { sn2[i] = 1; }); inc('offers', x.oids.length); if (x.kind === 'add') inc('addOffers', x.oids.length);
+      inc('push', await notifyOffer(env, { f, sent: pushed, base, root, H }, [...L].sort((a, b) => (x.sp[a.id] ? 1 : 0) - (x.sp[b.id] ? 1 : 0)), x.pid, until)); }
     // commande principale annulée après l'acceptation : le chauffeur récupère une part entière (jamais lésé) ; déjà payée par solde : signalée à l'équipe
-    const groups = new Map(); cur.filter(o => o.stack && o.disp && o.disp.srv === 2 && o.disp.prim).forEach(o => { const k = o.pid + '|' + o.disp.prim; groups.set(k, [...(groups.get(k) || []), o]); });
+    // (change la paie : seulement avec l'accord séparé du propriétaire, v2.payV2)
+    const groups = new Map(); if (v.payV2 === true) cur.filter(o => o.stack && o.disp && o.disp.srv === 2 && o.disp.prim).forEach(o => { const k = o.pid + '|' + o.disp.prim; groups.set(k, [...(groups.get(k) || []), o]); });
     for (const [k, g] of groups) { const pr = k.split('|')[1]; if (cur.some(o => o.id === pr)) continue; let s = MEM.prim.get(pr); if (s == null) { const d = await db.get('orders/' + pr); s = d ? d.data.status : 3; MEM.prim.set(pr, s); } if (s !== -1) continue;
       for (const q of repairPay(g, net)) { const o = g.find(y => y.id === q.oid); if (o.paid === 'wallet') { inc('repairTodo'); continue; } if (!await commit([up('orders/' + o.id, { stackPct: q.stackPct }, { updateTime: o._ut })])) inc('repairs'); } }
   }
   // prochain passage utile : la prochaine offre prévue, la fin d'une offre en attente, et au plus tard dans 6 minutes
   const nextAt = Math.min(now + 6 * 60e3, ...R.offers.filter(x => !x.go).map(x => x.startAt), ...open.filter(o => o.disp && (o.disp.until || 0) > now).map(o => o.disp.until));
-  const same = st.day === day, next = { day, n: (same ? st.n || 0 : 0) + dn, g: (same ? st.g || 0 : 0) + dg, seen: S2, sig: sg2, sent: sn2, osig, nextAt, ...(live ? { lease: 0 } : {}) };
+  const same = st.day === day, next = { day, n: (same ? st.n || 0 : 0) + dn, g: (same ? st.g || 0 : 0) + dg, seen: S2, sig: sg2, sent: sn2, osig, nextAt, ...(live ? { lease: 0, fin: Date.now() } : {}) };
   const flat = o => Object.entries(o || {}).sort((a, b) => a[0] < b[0] ? -1 : 1).join('\n');
   if (live || writes.length || dn || flat(st.sig) !== flat(sg2) || st.osig !== osig || Math.abs((st.nextAt || 0) - nextAt) > 30e3) writes.push(up('dstat/_v2', next));
   if (Object.keys(D).length) writes.push({ update: { name: `${root}/dstat/${day}`, fields: { day: enc(day) } }, updateMask: { fieldPaths: ['day'] }, updateTransforms: Object.entries(D).map(([k, x]) => ({ fieldPath: 'v2.' + k, increment: Number.isInteger(x) ? { integerValue: String(x) } : { doubleValue: x } })) });
   if (writes.length) { const e = await commit(writes); if (e) throw new Error('écriture impossible ' + e); }
-  return { engine: 'v2', open: R.stats.open, offers, lost, writes: writes.length, plans: R.offers.length, grouped: R.offers.filter(x => x.kind !== 'single').length, roads: !!M, evals: R.stats.evals };
+  return { engine: 'v2', open: R.stats.open, offers, taxi: taxiOffers, lost, writes: writes.length, plans: R.offers.length, grouped: R.offers.filter(x => x.kind !== 'single').length, roads: !!M, evals: R.stats.evals };
 }
