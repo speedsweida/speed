@@ -1,5 +1,6 @@
 // Speed — application principale (client, chauffeur/prestataire, administration)
 import './clock.js?v=__V__';
+import { stateText, foodN } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
 import { mergeLists } from './ordmerge.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
@@ -689,8 +690,7 @@ const chatBtn = (oid, pid, r, label) => `<button data-a="chat" data-id="${esc(oi
 const freeFor = o => { const A = pt(o, 'from'); return A ? nearFrom(nearFor(A), A, SV[o.service].s).filter(p => !p.busy && p.id !== o.cid).length : 0; };
 const NO = () => noW(lang); // numéro de commande
 // état d'une commande : un seul calcul partout (badge, étapes, historique). Repas : mêmes étapes que la barre ; taxi : termes du taxi.
-const foodN = o => { const r = o.rstatus; return o.status === 3 ? 5 : o.status === 2 || r === 'picked' ? 4 : r === 'ready' ? 3 : r === 'accepted' ? 2 : 1; };
-const stText = o => { const L = T[lang] || T.ar; if (o.status === -1) return t('cancelled'); if (o.service === 'food' && o.rid) return t('fsteps')[foodN(o) - 1]; if (o.service === 'taxi') return L.stTaxi[o.status] || '';
+const stText = o => { const L = T[lang] || T.ar; const c = stateText(o, lang, t('cancelled')); if (c !== null) return c; // mêmes mots que Speed Admin et Support
   return ((SV[o.service]?.k || 'now') === 'job' ? L.stJob : L.stNow)[o.status] || ''; };
 function stHtml(o) { return `<span class="st ${o.status === -1 ? 's9' : 's' + o.status}">${esc(stText(o))}</span>`; }
 // barre d'avancement ; pour un repas elle suit aussi le restaurant : reçue → préparation → prête → en route → livrée

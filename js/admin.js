@@ -1,4 +1,5 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
+import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
@@ -86,7 +87,7 @@ export function initAdmin(ctx) {
   const today = () => new Date().toDateString();
   const stLabel = s => t('st_' + (s || 'pending'));
   const stCls = s => ({ approved: 's3', suspended: 's9', rejected: 's9' }[s] || 's0');
-  const ordSt = o => o.status === -1 ? t('cancelled') : ((SV[o.service]?.k === 'job') ? T[lang()].stJob : T[lang()].stNow)[o.status] || '';
+  const ordSt = o => stateText(o, lang(), t('cancelled')) ?? (((SV[o.service]?.k === 'job') ? T[lang()].stJob : T[lang()].stNow)[o.status] || '');
   const fdt = ms => ms ? new Date(ms).toLocaleString({ fr: 'fr-FR', ar: 'ar-SY', en: 'en-GB' }[lang()] || 'fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
   const priv = id => S.privs.find(p => p.id === id) || {};
   // téléphone du client : plus dans la commande (protégé), on le prend dans ses coordonnées privées
