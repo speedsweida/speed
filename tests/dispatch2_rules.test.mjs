@@ -20,4 +20,7 @@ await W(async d => { if ((await d.doc('orders/g1').get()).data().status !== 0) {
 await reset(); await t('refus d’une commande en plus', assertSucceeds(A('d1').doc('orders/g2').update({ disp: null, tried: ['d1'] })));
 await t('un chauffeur ne peut pas changer la paie d’une commande acceptée', assertFails(A('d1').doc('orders/cur').update({ stackPct: 100 })));
 await t('décisions et compteurs : jamais écrits par un téléphone', assertFails(A('d1').doc('dstat/_v2').set({ n: 1 })));
+{ const { peakOut, clean2 } = await import('../js/dispatch2admin.js');
+  await t('réglages V2 (heures de pointe) réellement enregistrables dans Firestore', W(d => d.doc('config/dispatch').set({ mode: 'sim', engine: 'v2', v2: peakOut(clean2({})) })));
+  let refused = false; await W(async d => { try { await d.doc('config/dispatch').set({ v2: clean2({}) }); } catch (e) { refused = true; } }); if (!refused) { fail++; } console.log(refused ? '✓' : '✗', 'ancien format (liste de listes) bien refusé par Firestore : défaut confirmé'); }
 await env.cleanup(); console.log(fail ? fail + ' FAIL' : 'dispatch2 règles OK'); process.exit(fail ? 1 : 0);

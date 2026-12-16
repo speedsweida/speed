@@ -1,6 +1,6 @@
 // Speed Admin › Smart Dispatch (réglages + simulation comparée à l'ancien système) et › Rentabilité des livraisons.
 // Les indicateurs sont calculés à partir des données réelles disponibles ; quand une donnée manque, on l'indique au lieu d'inventer.
-import { initDispatch2, clean2, parsePeak } from './dispatch2admin.js?v=__V__';
+import { initDispatch2, clean2, parsePeak, peakOut } from './dispatch2admin.js?v=__V__';
 // envoi automatique du serveur (workers/dispatch/auto.js) : actif par défaut
 const AUTO = { fr: ['Envoi automatique (système actuel)', 'Quand une commande taxi ou repas n’a aucune offre en cours, le serveur la propose au chauffeur libre le plus proche, même si le téléphone du client est fermé. Aucun prix ne change.'], ar: ['الإرسال التلقائي (النظام الحالي)', 'عندما لا يكون لطلب تاكسي أو طعام أي عرض جارٍ، يرسله السيرفر إلى أقرب سائق متاح، حتى لو كان هاتف الزبون مغلقاً. لا يتغيّر أي سعر.'], en: ['Automatic sending (current system)', 'When a taxi or food order has no offer in progress, the server offers it to the nearest free driver, even if the customer’s phone is closed. No price changes.'] };
 const DEF = { auto: true, mode: 'off', engine: 'v1', lead: 10, buffer: 2, radius: 8, maxBatch: 2, batch: true, maxRestKm: 1.5, maxDetourMin: 8, maxExtraDelayMin: 10, bonusPct: 50, offerSec: 30, prio: 'eta' };
@@ -74,7 +74,7 @@ export function initDispatchAdmin(ctx) {
     const p = e.target.closest('#as-profit [data-dpp]'); if (p) { per = p.dataset.dpp; ctx.rerender(); return; }
     const b = e.target.closest('#as-dispatch [data-dpa]'); if (!b) return;
     if (b.dataset.dpa === 'map') { ctx.go('map'); return; }
-    if (b.dataset.dpa === 'save' && ctx.canEdit()) { const out = { ...F, v2: clean2(F.v2), mode: F.mode === 'live' ? 'sim' : F.mode, upd: Date.now() }; try { await ctx.put('config', 'dispatch', out, false); msg = T('saved'); F = null; } catch (x) { msg = String(x.message || x); } ctx.rerender(); }
+    if (b.dataset.dpa === 'save' && ctx.canEdit()) { const out = { ...F, v2: peakOut(clean2(F.v2)), mode: F.mode === 'live' ? 'sim' : F.mode, upd: Date.now() }; try { await ctx.put('config', 'dispatch', out, false); msg = T('saved'); F = null; } catch (x) { msg = String(x.message || x); } ctx.rerender(); }
   });
   return { html, profit };
 }
