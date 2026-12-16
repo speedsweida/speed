@@ -1,7 +1,7 @@
 /* support.speedsweida.com — poste de travail Speed Support (couleurs officielles, clair / sombre, arabe RTL) */
 body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column}
 .sdtop{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--blk);color:#fff;border-bottom:2px solid var(--gold)}
-.sdlogo{display:flex;align-items:center;gap:8px;font-size:20px}.sdlogo i{color:var(--gold);font-style:normal;font-weight:800}.sdlogo img{border-radius:8px}
+.sdlogo{display:flex;align-items:center;gap:8px;font-size:20px}.sdlogo i{color:var(--gold);font-style:normal;font-weight:800}.sdlogo img{border-radius:8px} .sdname{display:inline-flex;gap:.28em}
 .sdtools{display:flex;gap:8px}.sdtools button{background:transparent;color:#fff;border:1px solid #444;border-radius:10px;min-height:38px;padding:0 12px}
 .sdlogin{flex:1;display:grid;place-items:center;padding:20px}.sdform{width:min(420px,100%);gap:12px;text-align:center}.sdform label{text-align:start}
 .desk{flex:1;display:grid;grid-template-columns:300px 1fr 340px;min-height:0}
