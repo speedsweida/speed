@@ -16,7 +16,7 @@ with sync_playwright() as p:
         st = A.eval_on_selector_all(f'#as-settings :is({sens})', 'l=>l.map(x=>x.disabled)'); assert len(st) > 15 and all(x == (not own) for x in st), (uid, st)
         assert A.input_value('#comm') == '15', 'valeur toujours visible'
         assert not A.is_disabled('#acgo') and not A.is_disabled('#ango'), 'codes promo et annonces : inchangés pour l’équipe'
-        if own: A.fill('#comm', '16'); A.press('#comm', 'Tab'); A.wait_for_timeout(900); assert cfg()['tarifs']['comm'] == 16
+        if own: A.fill('#comm', '16'); A.wait_for_timeout(400); assert cfg()['tarifs']['comm'] == 16
         go('cities'); st = A.eval_on_selector_all('#as-cities input[data-cty]', 'l=>l.map(x=>x.disabled)'); assert st and all(x == (not own) for x in st), uid
         go('cash'); assert (A.query_selector('[data-aa="c-glim"]') is not None) == own and (A.query_selector('[data-clim]') is not None) == own and (A.query_selector('[data-aa="c-grp"]') is not None) == own, uid
         go('restos'); A.click('[data-af="restos"][data-v="approved"]'); A.wait_for_timeout(400); x = A.query_selector('[data-rcm="r1"]'); assert x and x.is_disabled() == (not own) and x.input_value() == '9', uid
