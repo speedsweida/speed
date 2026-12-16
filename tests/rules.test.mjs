@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createRequire } from 'node:module';
 import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit, demoFleetMigrationStep, planFleetHierarchyResume, verifyFleetHierarchySplit } from '../scripts/fleet_snapshot_core.mjs';
 import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
-import { projectionSelfTest, reconcileFleetOrderInTransaction, applyFleetProjectionPatchInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
+import { applyFleetProjectionGroupInTransaction, projectionSelfTest, reconcileFleetOrderInTransaction, applyFleetProjectionPatchInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
@@ -232,6 +232,58 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
         await rejects(()=>apply({status:1},fleet,fleet))&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
     }catch{t2('fleet atomic lifecycle: emulator integration failed',false);}
     finally{await dst.delete();await src.delete();}
+  });
+}
+
+// Group orchestration candidate: synthetic emulator, not the live dispatch writer.
+{
+  const ids=['fleet-group-fixture-a','fleet-group-fixture-b'];
+  const fleet='fixture-group-fleet', places=new Set(['soueida-centre','shahba']);
+  const initial={status:0,service:'food',createdAt:10,from:'soueida-centre',to:'shahba',total:91,fee:13,tip:5,paid:'cash'};
+  const assignment={status:1,pid:'fixture-group-driver',fleet};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    const entries=ids.map(id=>({id,sourceRef:db.doc('orders/'+id),projectionRef:db.doc('fleetorderops/'+id),
+      expectedFleetBefore:null,expectedFleetAfter:fleet,patch:assignment}));
+    const snapshot=async()=>Promise.all(entries.map(async e=>[(await e.sourceRef.get()).data(),(await e.projectionRef.get()).data()]));
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    let writes=0, reads=0;
+    const run=(group=entries,interrupt=false)=>db.runTransaction(async tx=>{
+      const result=await applyFleetProjectionGroupInTransaction({
+        get:ref=>{reads++;return tx.get(ref)},
+        update:(...args)=>{writes++;return tx.update(...args)},
+        set:(...args)=>{writes++;return tx.set(...args)}
+      },group,places);
+      if(interrupt)throw new Error('fixture interruption');
+      return result;
+    });
+    try {
+      for(const e of entries)await e.sourceRef.set(initial);
+      const start=await snapshot();
+      t2('fleet group: duplicate order rejected before reads or writes',
+        await rejects(()=>run([entries[0],entries[0]]))&&reads===0&&writes===0);
+      t2('fleet group: financial patch on later member schedules no real writes',
+        await rejects(()=>run([entries[0],{...entries[1],patch:{...assignment,total:999}}]))&&
+        writes===0&&isDeepStrictEqual(await snapshot(),start));
+      await entries[1].projectionRef.set({id:ids[1],fleet,status:1});
+      const stale=await snapshot();
+      t2('fleet group: stale later projection schedules no real writes',
+        await rejects(()=>run())&&writes===0&&isDeepStrictEqual(await snapshot(),stale));
+      await entries[1].projectionRef.delete();
+      t2('fleet group: interrupted transaction commits neither member',
+        await rejects(()=>run(entries,true))&&isDeepStrictEqual(await snapshot(),start));
+      const result=await run(), after=await snapshot();
+      t2('fleet group: both members commit with exact operational projections',
+        isDeepStrictEqual(result,['create','create'])&&after.every(([src,dst],i)=>
+          isDeepStrictEqual(src,{...initial,...assignment})&&verifyFleetOrderProjection(ids[i],src,dst,places)));
+      t2('fleet group: both financial sources unchanged, no finance in projections',
+        after.every(([src,dst])=>['total','fee','tip','paid'].every(k=>Object.is(src[k],initial[k])&&!Object.hasOwn(dst,k))));
+      writes=0;
+      const replay=await run(entries.map(e=>({...e,expectedFleetBefore:fleet})));
+      t2('fleet group: replay of already applied patches schedules no writes',
+        isDeepStrictEqual(replay,['noop','noop'])&&writes===0&&isDeepStrictEqual(await snapshot(),after));
+    }catch{t2('fleet group: emulator integration failed',false);}
+    finally{for(const e of entries){await e.projectionRef.delete();await e.sourceRef.delete();}}
   });
 }
 
