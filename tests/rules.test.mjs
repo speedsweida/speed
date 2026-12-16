@@ -360,9 +360,9 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
 {
   const root='projects/demo-speed-fleet-step/databases/(default)/documents';
   const base='http://127.0.0.1:8080/v1/'+root;
-  const paths=['fleets/a','fleets/b','fleetaccounts/a','fleetaccounts/b','orders/o','fleets/a/history/x'];
+  const paths=['fleets/a','fleets/b','fleetaccounts/a','fleetaccounts/b','orders/o','fleets/a/history/x','fleetPrivacy/state'];
   const names=paths.map(p=>root+'/'+p);
-  const scope=['fleets','fleetaccounts','orders'];
+  const scope=['fleets','fleetaccounts','orders','fleetPrivacy'];
   const rest=async(suffix,body)=>{
     const response=await fetch(base+suffix,{method:'POST',
       headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -464,13 +464,13 @@ catch { t2('fleet order projection: fixture assertions failed', false); }
   const write = writes => rest(':commit',{writes});
   const newDoc = (col,id,fields) => ({update:{name:name(col,id),fields},currentDocument:{exists:false}});
   const snap = async subset => {
-    const expectedNames = subset.flatMap(id => ['fleets','fleetaccounts'].map(col=>name(col,id)));
+    const expectedNames = [...subset.flatMap(id => ['fleets','fleetaccounts'].map(col=>name(col,id))),name('fleetPrivacy','state')];
     const rows = await rest(':batchGet',{documents:expectedNames});
     if (!Array.isArray(rows) || rows.length !== expectedNames.length ||
         new Set(rows.map(r=>r.found?.name || r.missing)).size !== expectedNames.length ||
         rows.some(r=>!expectedNames.includes(r.found?.name || r.missing) || !r.readTime))
       throw new Error('incomplete fixture read');
-    return captureSnapshot({root,scope:['fleets','fleetaccounts'],readTime:rows[0].readTime,
+    return captureSnapshot({root,scope:['fleets','fleetaccounts','fleetPrivacy'],readTime:rows[0].readTime,
       readPage:async ({collection})=>({documents:rows.filter(r=>r.found?.name.startsWith(root+'/'+collection+'/')).map(r=>r.found)})});
   };
   const share = {integerValue:'0'}, exp = {arrayValue:{values:[{integerValue:'9223372036854775807'}]}};
