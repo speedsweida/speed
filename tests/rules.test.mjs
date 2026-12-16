@@ -346,6 +346,11 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('driver cannot record a settlement', drv.doc('cashset/c2').set({ who: 'drv', kind: 'd', amt: 99, by: 'drv', at: 1 }), false);
   await t('v30: finance reads but cannot change the cash limit or the cash formula', fin.doc('config/cash').set({ cashMax: 50, grpFrom: 1 }), false);
   await t('v30: the owner sets the cash limit', boss.doc('config/cash').set({ cashMax: 50 }), true);
+  await t('v30: the owner starts the new cash formula', boss.doc('config/cash').set({ grpFrom: 5 }, { merge: true }), true);
+  await t('v30: its start date can never move (old balances protected)', boss.doc('config/cash').set({ grpFrom: 1 }, { merge: true }), false);
+  await t('v30: nor be erased', boss.doc('config/cash').set({ cashMax: 50 }), false); await t('v30: nor deleted', boss.doc('config/cash').delete(), false);
+  await t('v30: the limit still changes afterwards', boss.doc('config/cash').set({ cashMax: 60 }, { merge: true }), true);
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('config/cash').set({ cashMax: 50 }); });
   await t('finance cannot change the tariffs', fin.doc('config/tarifs').set({ tb: 0.1 }, { merge: true }), false);
   await t('marketing creates a coupon', mkt.doc('coupons/MKT10').set({ on: true, pct: 10, max: 1, until: 9e12 }), true);
   await t('marketing cannot read wallets', mkt.doc('wallets/cli').get(), false);
@@ -422,6 +427,24 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   const setx = as('setx');
   await t('v30: settings team cannot change city prices', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), false);
   await t('v30: the owner configures cities', boss.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('v30: settings team cannot change the payment account', setx.doc('config/support').set({ sc: '0999' }), false);
+  await t('v30: the owner changes the payment account', boss.doc('config/support').set({ sc: '0999' }), true);
+  await t('v30: settings team still edits the other settings', setx.doc('config/connect').set({ max: 100 }), true);
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('config/support').delete(); await f.doc('config/connect').delete(); await f.doc('admins/opsx').set({ role: 'staff', active: true, perms: { drivers: true, restos: true, settings: true } }); });
+  await t('v30: driver team cannot change a driver cash limit', as('opsx').doc('pros/drv').update({ cashMax: 900 }), false);
+  await t('v30: driver team still edits a driver', as('opsx').doc('pros/drv').update({ note: 'x' }), true);
+  await t('v30: the owner changes a driver cash limit', boss.doc('pros/drv').update({ cashMax: 40 }), true); await boss.doc('pros/drv').update({ cashMax: null });
+  // les écoutes de commandes des sept applis (Go, Driver, Store, Fleet, Pro, Admin, Support) sont acceptées par les règles v30, et seulement pour leur propriétaire
+  const q = (who, ...W) => W.reduce((a, [k, op, v]) => a.where(k, op, v), as(who).collection('orders')).get();
+  await t('v30 Speed Go: own orders', q('cli', ['cid', '==', 'cli']), true);
+  await t('v30 Speed Driver / Pro: own jobs', q('drv', ['pid', '==', 'drv']), true);
+  await t('v30 Speed Driver: current job', q('drv', ['pid', '==', 'drv'], ['status', 'in', [1, 2]]), true);
+  await t('v30 Speed Driver: offers sent to me', q('drv', ['disp.pid', '==', 'drv'], ['status', '==', 0]), true);
+  await t('v30 Speed Store: restaurant orders', q('res', ['rid', '==', 'res']), true);
+  await t('v30 Speed Store: current orders', q('res', ['rid', '==', 'res'], ['status', 'in', [0, 1, 2]]), true);
+  await t('v30 Speed Fleet: fleet orders', q('fl1', ['fleet', '==', 'fl1']), true);
+  await t('v30 Speed Admin: recent orders', q('boss', ['createdAt', '>=', 1]), true); await t('v30 Speed Admin: open orders', q('boss', ['status', '>=', 0], ['status', '<', 3]), true);
+  await t('v30: nobody lists someone else’s orders', q('cli', ['cid', '==', 'drv']), false); await t('v30: a driver cannot list another driver’s jobs', q('drv', ['pid', '==', 'zz9']), false);
   await t('v30: settings team still reads prices', setx.doc('config/tarifs').get(), true);
   await t('v30: settings team cannot change prices or commissions', setx.doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
   await t('v30: settings team cannot log a commission change', setx.doc('commlog/cz').set({ k: 'comm', from: 10, v: 1, at: 5, by: 'setx' }), false);

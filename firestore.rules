@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v30-2026-12-16 — 30e version (tarifs, commissions, villes, limite d'espèces et Smart Dispatch : propriétaire seulement ; « heure de pointe » : équipe et serveur seulement) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v30-2026-12-16 — 30e version (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; « heure de pointe » : équipe et serveur seulement) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -517,7 +517,8 @@ service cloud.firestore {
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
                                    || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
       function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
-      allow update: if (can('drivers') && ctrGate(spx())) || (authed() && uid == me() && request.resource.data.status == resource.data.status
+      // limite d'espèces propre à un chauffeur : propriétaire seulement
+      allow update: if (can('drivers') && ctrGate(spx()) && (isOwner() || request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))) || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         // un chauffeur ne peut pas se faire passer pour un compte Speed Pro (dispensé de contrat)
                         && request.resource.data.get('kind', '') == resource.data.get('kind', '')
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
@@ -1113,8 +1114,11 @@ service cloud.firestore {
       // réglages sensibles (maintenance, contrats, tarifs et commissions, tarifs par ville, limite et calcul des espèces, Smart Dispatch) :
       // propriétaire seulement ; les employés autorisés les consultent. L'attribution automatique (auto) et le mode réel V2 (liveOn) ne
       // s'allument que par le serveur, qui vérifie le compte et scelle le réglage (workers/dispatch/guard.js) ; ici on peut seulement éteindre.
-      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'dispatch']; }
-      allow write: if (own() && isOwner() && (id != 'dispatch' || request.method == 'delete' || (request.resource.data.get('auto', false) != true && request.resource.data.get('liveOn', false) != true && request.resource.data.get('mode', '') != 'live')))
+      // support : compte de paiement (Sham Cash) et contacts officiels, affichés à tous les clients
+      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch']; }
+      // espèces : la date de la nouvelle formule (grpFrom) est fixée une seule fois ; elle ne peut plus bouger, donc aucun ancien solde n'est recalculé
+      function grpOk() { return id != 'cash' || resource == null || resource.data.get('grpFrom', 0) == 0 || (request.method != 'delete' && request.resource.data.get('grpFrom', 0) == resource.data.grpFrom); }
+      allow write: if (own() && isOwner() && grpOk() && (id != 'dispatch' || request.method == 'delete' || (request.resource.data.get('auto', false) != true && request.resource.data.get('liveOn', false) != true && request.resource.data.get('mode', '') != 'live')))
           || (!own() && (can('settings') || (id == 'billing' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
       // contenus d'aide (guide, conseils, messages, questions) : équipe « assistance » aussi
     }
