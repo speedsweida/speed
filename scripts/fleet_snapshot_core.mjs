@@ -324,7 +324,9 @@ async function pinnedReaderSelfTest(){
 // REST contracts: listCollectionIds and listDocuments(showMissing=true).
 // Never log the inventory, which contains document paths. No production caller.
 // The required scope is deliberately a floor, not an exhaustive allowlist.
-const fleetMigrationScope = Object.freeze(['fleets','fleetaccounts','fleetPrivacy','fleetorderops','fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes','fstaff','pros','orders','wallets','ledger','tx','private','restos','staff','cashset','buyreq','vouchers','coupons','config','inv','invlog','invprev','refresp','commlog','invgen','stmts','topuplog','cpnuse','treso','tresoproof','wd']);
+const fleetMigrationScope = Object.freeze(['fleets','fleetaccounts','fleetPrivacy','fleetorderops','fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes','fstaff','pros','orders','wallets','ledger','tx','private','restos','staff','cashset','buyreq','vouchers','coupons','config','inv','invlog','invprev','refresp','commlog','invgen','stmts','topuplog','cpnuse','treso','tresoproof','wd',
+  // Preserve explicit empty scope too after #62/#63; deleted proves retirement.
+  'deleted','ctpl','contracts','ctrsig','onb','ctrlog','ctrend','ctrcnt','pdocs','ids','dsim','dstat']);
 async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollectionIds,maxRequests=10000,fullDatabase=false}) {
   checkRoot(root);
   if(typeof fullDatabase!=='boolean'||(fullDatabase&&scope!==undefined))throw Error('ambiguous full inventory scope');
@@ -468,6 +470,7 @@ async function fullInventorySelfTest(){
     listDocuments:async q=>{calls.push(q);if(q.collectionId==='fleets')return {};if(q.collectionId==='unexpected_legacy')return {documents:[row(unexpected)]};if(q.collectionId==='history')return {documents:[row(child)]};throw Error('unexpected fixture collection');}};
   const i=await inventoryHierarchy(base);
   assert(i.scope.includes('unexpected_legacy'));
+  assert(['deleted','ctpl','contracts','ctrsig','onb','ctrlog','ctrend','ctrcnt','pdocs','ids','dsim','dstat'].every(c=>i.scope.includes(c)));
   assert(['fleetlog','reviews','fleetperm','fdsvc','fsinv','fleetcodes'].every(c=>i.scope.includes(c)));
   assert(['fleets','fleetaccounts','orders','pros','wallets','ledger','tx','fleetPrivacy','fleetorderops'].every(c=>i.scope.includes(c)));
   assert(i.documents.length===2&&i.documents.includes(unexpected)&&i.documents.includes(child));
@@ -956,7 +959,7 @@ async function selfTest() {
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==45)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
-  if(await fullInventorySelfTest()!==12)throw Error('full inventory fixture count mismatch');
+  if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
   if(await hierarchyCaptureSelfTest()!==15)throw Error('hierarchy capture fixture count mismatch');
