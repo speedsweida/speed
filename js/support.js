@@ -92,8 +92,8 @@ export function initSupport(ctx) {
     const i = e.target.closest('#as-support [data-spi]'); if (i) L.a.items[i.dataset.spi] = Math.max(0, Math.min(20, Math.round(+i.value || 0)));
   });
   document.addEventListener('input', e => {
-    const q = e.target.closest('#as-support [data-spq]'); if (q) { L.q = q.value; ctx.rerender(); const x = document.querySelector('#as-support [data-spq]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } return; }
-    const f = e.target.closest('#as-support input[data-spf]'); if (f) { L.a[f.dataset.spf] = f.value; if (f.dataset.spf === 'cq') { ctx.rerender(); const x = document.querySelector('#as-support [data-spf="cq"]'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } } }
+    const q = e.target.closest('#as-support [data-spq]'); if (q) { L.q = q.value; ctx.rerender(); return; }
+    const f = e.target.closest('#as-support input[data-spf]'); if (f) { L.a[f.dataset.spf] = f.value; if (f.dataset.spf === 'cq') ctx.rerender(); }
   });
   document.addEventListener('click', async e => {
     const tb = e.target.closest('#as-support [data-spt]'); if (tb) { L.tab = tb.dataset.spt; ctx.rerender(); return; }

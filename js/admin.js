@@ -1,5 +1,6 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { cashDue, speedPart, oldGap, split } from './money.js?v=__V__';
+import { keepCaret } from './typing.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { SECTIONS, PERMS, ROLES } from './admin-i18n.js?v=__V__';
 import { OWNER_UID } from './config.js?v=__V__';
@@ -109,7 +110,8 @@ export function initAdmin(ctx) {
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
-  const del2 = (kind, id) => S.confirm === kind + id ? `<button class="danger" data-aa="${kind}-del" data-id="${esc(id)}">${esc(t('a_confirmAcc'))}</button>` : `<button class="danger" data-aa="ask" data-k="${kind}" data-id="${esc(id)}">🗑 ${esc(t('a_delAcc'))}</button>`;
+  const DELO = { ar: 'حذف الطلب', fr: 'Supprimer la commande', en: 'Delete order' };
+  const del2 = (kind, id) => S.confirm === kind + id ? `<button class="danger" data-aa="${kind}-del" data-id="${esc(id)}">${esc(t('a_confirmAcc'))}</button>` : `<button class="danger" data-aa="ask" data-k="${kind}" data-id="${esc(id)}">🗑 ${esc(kind === 'o' ? DELO[lang()] || DELO.fr : t('a_delAcc'))}</button>`;
 
   // ---------- sections ----------
   // tâches qui attendent une action (affichées en tête du tableau de bord)
@@ -695,7 +697,7 @@ export function initAdmin(ctx) {
     $$('.asec').forEach(e => e.hidden = e.id !== 'as-' + S.sec);
     const dkBack = S.dkPrev !== S.sec; S.dkPrev = S.sec; // retour dans Speed Support : la conversation affichée est marquée lue
     $('#anoacc').hidden = ss.length > 1 || can('orders');
-    const el = $('#as-' + S.sec), focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.aq : null, tvF = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tv : null;
+    const el = $('#as-' + S.sec), tvF = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tv : null;
     if (S.sec === 'map') { if (!el.querySelector('#amap')) el.innerHTML = `<div class="amapw"><div id="amap"></div></div><div id="amapl" class="fpanel"></div>`; drawMap(); }
     if (S.sec === 'tech' && !S.bugW && ctx.store) { S.bugW = true; const st = ctx.store(); st.watch('errlog', [['at', '>=', Date.now() - 14 * 864e5]], d => { S.errlog = d || []; if (S.sec === 'tech') render(); }, 1000); st.watch('bugs', [], d => { S.bugs = d || []; if (S.sec === 'tech') render(); }, 500); }
     const fn = S.sec === 'map' ? null : { dash, orders, drivers, fleets, restos, clients, finance: () => topupTestCard() + books() + finance(), treso: () => TR.html(), billing: () => (ctx.inv ? ctx.inv().adminHtml() : ''), company: () => (ctx.inv ? ctx.inv().companyHtml() : ''), secu: secuSec, contracts: () => KA.html(), help: () => HA.html(), support: () => SP.html(), connect: () => CXA.html(), dispatch: () => DP.html(), profit: () => DP.profit(), team, cash: cashSec, cities, tech, growth }[S.sec];
@@ -703,9 +705,8 @@ export function initAdmin(ctx) {
     if (S.sec === 'team' && el.querySelector('#tnew') && el.dataset.lang === lang()) { S.listOnly = true; $('#tlist').innerHTML = team(); S.listOnly = false; $('#tmsg').textContent = S.msg; }
     else if (S.sec === 'support' && SP.tab() === 'conv' && dkRoot && el.contains(dkRoot) && el.dataset.lang === lang()) { if (dkBack && DK.state.sel) DK.select(DK.state.sel); const ch = el.querySelector('.sptabs'); if (ch) { const tmp = document.createElement('div'); tmp.innerHTML = fn(); const nt = tmp.querySelector('.sptabs'); if (nt && nt.innerHTML !== ch.innerHTML) ch.innerHTML = nt.innerHTML; } }
     else if (S.sec === 'contracts' && KA.typing() && el.dataset.lang === lang()) { /* saisie en cours : rien n'est redessiné */ }
-    else if (fn) { el.innerHTML = fn(); el.dataset.lang = lang(); if (S.sec === 'support') { const slot = el.querySelector('#spdesk'); if (slot) { startDesk(); slot.replaceWith(dkRoot); DK.draw(); if (DK.state.sel) DK.select(DK.state.sel); } } }
+    else if (fn) { keepCaret(el, () => { el.innerHTML = fn(); }); el.dataset.lang = lang(); if (S.sec === 'support') { const slot = el.querySelector('#spdesk'); if (slot) { startDesk(); slot.replaceWith(dkRoot); DK.draw(); if (DK.state.sel) DK.select(DK.state.sel); } } }
     const bk = $('#v-admin .back'); if (bk) bk.hidden = true;
-    if (focus) { const i = el.querySelector(`[data-aq="${focus}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
     if (tvF && S.sec === 'treso') { const i = el.querySelector(`[data-tv="${tvF}"]`); if (i && i.type !== 'file') i.focus(); }
   }
 

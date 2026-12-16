@@ -1587,3 +1587,15 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .of2s{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 0 8px}.of2s small{color:var(--mut);margin-inline-end:6px;font-size:13px}
 .of2s i{font-style:normal;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:14px;background:#1e88ff}.of2s i.c{background:#22c55e}.of2s em{width:10px;height:2px;background:var(--line)}
 .of2k{margin:0}
+
+/* boutons qui se chevauchaient : « Recentrer » et l'aide (Speed Driver), l'aide et « Déconnexion » (Speed Fleet) ; « Accepter » toujours entier */
+#v-pro .recenter{top:calc(118px + env(safe-area-inset-top))}
+body:has(#v-fleet:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}
+#v-pro .offer .ofrow{position:sticky;bottom:0;z-index:3;background:var(--bg);padding:8px 0 10px}
+/* Speed Go : barres translucides au bon ton (avant : texte blanc sur fond blanc, adresses du taxi et nom du chauffeur illisibles) */
+#v-client{--bar:rgba(10,17,40,.88)}:root[data-theme=light] #v-client{--bar:rgba(255,255,255,.92)}
+:root[data-theme=light] #v-client .logo .appn{color:#0077a8}
+/* carte de suivi du taxi : bord à bord des deux côtés */
+#ctrackw.tx{width:calc(100% + 32px);max-width:calc(100% + 32px)}
+/* le bouton d'aide ne couvre plus l'interrupteur « ouvert » du restaurant ni le titre de Speed Pro */
+body:has(#v-resto:not([hidden])) .gfab.mini,body:has(#v-spro:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}
