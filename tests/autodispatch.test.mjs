@@ -19,6 +19,7 @@ function mk() {
     if (path === ':runQuery') { const s = b.structuredQuery, F = s.where.compositeFilter ? s.where.compositeFilter.filters : [s.where], OP = { EQUAL: (a, x) => a === x, IN: (a, x) => x.includes(a), GREATER_THAN_OR_EQUAL: (a, x) => a >= x, GREATER_THAN: (a, x) => a > x, LESS_THAN_OR_EQUAL: (a, x) => a <= x };
       const r = [...D].filter(([p, d]) => p.split('/')[0] === s.from[0].collectionId && F.every(({ fieldFilter: g }) => g.field.fieldPath in d.o && OP[g.op](d.o[g.field.fieldPath], dec(g.value)))).slice(0, s.limit); reads += Math.max(1, r.length); return J(200, r.map(([p, d]) => ({ document: doc(p, d) }))); }
     if (path === ':commit') { if (before) { const g = before; before = null; await g(); } if (!b.writes.every(ok)) return J(409, {}); b.writes.forEach(ap); return J(200, {}); }
+    if (path === ':batchGet') { reads += b.documents.length; return J(200, b.documents.map(n => { const p = n.split('/documents/')[1], d = D.get(p); return d ? { found: doc(p, d) } : { missing: n }; })); }
     if (path === ':batchWrite') { b.writes.forEach(w => { if (ok(w)) ap(w); }); return J(200, {}); }
     reads++; const d = D.get(path.slice(1)); return d ? J(200, doc(path.slice(1), d)) : J(404, {});
   };

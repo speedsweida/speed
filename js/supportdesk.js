@@ -97,7 +97,8 @@ export function initDesk(root, ctx) {
     const c = conv(); txt = String(txt || '').trim().slice(0, 2000); if (!c || (!txt && !att)) return;
     const now = Date.now(), m = { by: 'a', txt, at: now, aname: meName(), aid: ctx.uid(), ...(att ? { att } : {}) };
     S.msgs.push({ id: 'tmp', ...m }); draw();
-    await st().put('sup/' + c.id + '/m', nid('m'), m);
+    try { await st().put('sup/' + c.id + '/m', nid('m'), m); } catch (x) { // refusé : le texte revient dans le champ, rien n'est perdu
+      console.warn('support', x); S.msgs = S.msgs.filter(y => y.id !== 'tmp'); draw(); const i = root.querySelector('#dkin'); if (i && txt) i.value = i.value ? txt + ' ' + i.value : txt; return; }
     const cA = Math.max(c.cA || 0, S.cA[c.id] || 0) + 1; S.cA[c.id] = cA;
     await st().put('sup', c.id, { last: { txt: txt || '📎', by: 'a', at: now }, upd: now, cA, st: 'open', asg: c.asg || ctx.uid(), aname: c.asg && c.asg !== ctx.uid() ? (safeName(c.aname) || meName()) : meName(), tA: 0, rA: c.cU || 0, rAt: now }, true);
     if (ctx.push) ctx.push('sup', c.id); // notification au client, même appli fermée
@@ -213,7 +214,9 @@ export function initDesk(root, ctx) {
     else if (k === 'file' && b.files && b.files[0]) { await attach(b.files[0]); b.value = ''; }
   });
   root.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' && S.later) setTimeout(draw, 0); });
-  root.addEventListener('keydown', e => { if (e.target.id === 'dkin' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const v = e.target.value; e.target.value = ''; send(v); } });
+  // toucher « envoyer » ne retire pas le champ : le clavier du téléphone reste ouvert pour le message suivant
+  for (const ev of ['pointerdown', 'mousedown']) root.addEventListener(ev, e => { if (e.target.closest('[data-dk="send"]')) e.preventDefault(); });
+  root.addEventListener('keydown', e => { if (e.target.id === 'dkin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = e.target.value; e.target.value = ''; send(v); } });
   root.addEventListener('input', e => { if (e.target.id === 'dkq') { S.q = e.target.value; loadPh(); draw(); return; } if (e.target.id === 'dkin') { const c = conv(), now = Date.now(); if (c && now - lastTyping > 3000) { lastTyping = now; st().put('sup', c.id, { tA: now }, true).catch(() => {}); } } });
   // présence de l'employé (toutes les minutes) et rafraîchissement des indicateurs « écrit… »
   setInterval(() => { const me = (S.agents || []).find(a => a.id === ctx.uid()); if (me && me.on && !document.hidden) st().put('agents', ctx.uid(), { seen: Date.now() }, 'set').catch(() => {}); }, 60000);

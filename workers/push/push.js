@@ -59,7 +59,7 @@ export function rest(env, f) {
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, '');
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   return {
-    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(); return Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); },
+    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(), d = Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); return Object.defineProperty(d, '_ut', { value: j.updateTime, enumerable: false }); },
     // « une seule fois » : création conditionnelle du journal (échoue si l'événement a déjà été envoyé)
     async once(key, data) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/pushlog/${key}`, fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)])) }, currentDocument: { exists: false } }] }) }); return r.ok; },
     async dropTokens(uid, keys) { if (!keys.length) return; await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/push/${uid}`, fields: {} }, updateMask: { fieldPaths: keys.map(k => 't.`' + k + '`') } }] }) }).catch(() => {}); },
@@ -105,7 +105,8 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 // mots d'une course de taxi quand ils existent
 const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 // proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
-export const offerNotify = (env, deps) => async (pid, o, until) => { const db = rest(env, deps.fetch || fetch); if (await db.once(`${o.id}_offer_${pid}_${until}`, { at: Date.now() })) await sendTo(env, deps, db, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
+// P : jetons du chauffeur, déjà lus par l'attribution (elle a aussi inscrit l'envoi dans pushlog, avec l'offre)
+export const offerNotify = (env, deps) => async (pid, o, until, P) => { if (!P) return; const db = rest(env, deps.fetch || fetch); await sendTo(env, deps, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
 
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
@@ -126,7 +127,7 @@ export async function pushEvent(env, deps, tok, b) {
     // le chauffeur à qui la commande est ou a été proposée signale son refus ou l'expiration : le suivant est cherché tout de suite
     const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
     // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
-    let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id)).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
+    let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id, { o: Object.assign({ _ut: o._ut }, o) })).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
     if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto }];
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
@@ -165,7 +166,5 @@ export async function pushEvent(env, deps, tok, b) {
     const q = await db.get('buyreq/' + id); if (!q) return [404, 'demande introuvable'];
     const k = q.status === 'coded' ? 'pay' : q.status === 'done' ? 'paid' : ''; if (k && await db.once(`${id}_pay_${q.status}`, { at: now })) out.push(await sendTo(env, deps, db, q.uid, k, '', { id, url: '/?app=go' }));
   } else return [400, 'événement inconnu'];
-  // commande libre sans offre en cours : le serveur cherche un chauffeur (voir workers/dispatch/auto.js)
-  let auto; if (free && deps.auto) { try { auto = await deps.auto(env, deps, { id, fast: true }); } catch (e) { console.log('auto', e.message); } }
-  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), ...(auto && auto.offers ? { offers: auto.offers } : {}) }];
+  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0) }];
 }
