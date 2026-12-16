@@ -160,7 +160,18 @@ if GH:
             if rolled or time.strftime('%Y-%m-%dT%H', time.gmtime()) > last[:13]:   # au plus un commentaire par heure (sauf retour en arrière)
                 gh('POST', f'issues/{n}/comments', {'body': body})
                 if rolled: notify('Speed', '↩️ ' + rolled)
-    elif open_iss:
+    # alerte de SÉCURITÉ (sans détail confidentiel : le canal ntfy n'est pas authentifié) : règles Firebase publiées
+    # plus anciennes que celles du code → les protections récentes ne s'appliquent pas encore. Un ticket « securite » + 1 notification.
+    sec = [w for w in warn if w.startswith('règles Firebase')]
+    sec_iss = gh('GET', 'issues?labels=securite&state=open&per_page=5') or []
+    if sec and not sec_iss:
+        gh('POST', 'issues', {'title': '🛡️ Speed : règles Firebase à republier (version ' + RULESV + ')', 'labels': ['securite'],
+                              'body': 'La surveillance a détecté que les règles Firebase en ligne ne sont pas les dernières (version attendue ' + RULESV + '). Republiez-les avec rules.html.'})
+        notify('Speed', '🛡️ Sécurité : les règles Firebase en ligne ne sont pas à jour. Republiez-les (rules.html).', 'high')
+    elif not sec and sec_iss:
+        for i in sec_iss: gh('POST', f"issues/{i['number']}/comments", {'body': '✅ Règles à jour.'}); gh('PATCH', f"issues/{i['number']}", {'state': 'closed'})
+        notify('Speed', '✅ Règles Firebase à jour.', 'default')
+    if ok and open_iss:
         for i in open_iss:
             gh('POST', f"issues/{i['number']}/comments", {'body': '✅ Tout refonctionne. ' + ', '.join(info)})
             gh('PATCH', f"issues/{i['number']}", {'state': 'closed'})
