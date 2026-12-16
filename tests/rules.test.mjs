@@ -1007,7 +1007,14 @@ await t('other user cannot read it', thief.doc('stmts/w_drv').get(), false);
 // --- Speed Fleet ---
 const fl = as('fl');
 await env.withSecurityRulesDisabled(c => c.firestore().doc('private/fl').set({ role: 'fleet', fleet: { fn: 'F' } }));
-await t('fleet owner registers (pending)', fl.doc('fleets/fl').set({ name: 'Taxi Abou', status: 'pending', vehicles: [] }), true);
+const registerFleetPair = (db, id, operational, account = {}) => { const b = db.batch(); b.set(db.doc('fleets/'+id), operational); b.set(db.doc('fleetaccounts/'+id), account); return b.commit(); };
+const newFleetFixture = { name: 'Taxi Abou', status: 'pending', vehicles: [] };
+await t('fleet registration: lone public create denied', fl.doc('fleets/fl').set(newFleetFixture), false);
+await t('fleet registration: lone private create denied', fl.doc('fleetaccounts/fl').set({}), false);
+await t('fleet registration: nonempty initial account denied', registerFleetPair(fl,'fl',newFleetFixture,{share:12}), false);
+await t('fleet owner registers (pending)', registerFleetPair(fl,'fl',newFleetFixture), true);
+await t('fleet registration: owner can read explicit empty account', fl.doc('fleetaccounts/fl').get(), true);
+await env.withSecurityRulesDisabled(async c => { const d = await c.firestore().doc('fleetaccounts/fl').get(); t2('fleet registration: private account exists and is empty', d.exists && Object.keys(d.data()).length===0); });
 await t('fleet owner cannot approve himself', fl.doc('fleets/fl').update({ status: 'approved' }), false);
 await t('pending fleet cannot create invite code', fl.doc('fleetcodes/ABC123').set({ fleet: 'fl', name: 'Taxi Abou' }), false);
 await t('admin approves fleet', boss.doc('fleets/fl').update({ status: 'approved' }), true);
@@ -1059,9 +1066,13 @@ await t('new account: only its own role profile', thief.doc('private/thief').set
 { const f2 = as('fl2'), f3 = as('fl3'), D = { fn: 'Mounes', ln: 'Wahbi', co: 'Wissam Delivery', ph: '0998159914', nv: 9 };
   await t('fleet signup writes role', f2.doc('private/fl2').set({ role: 'fleet' }, { merge: true }), true);
   await t('fleet form saves private', f2.doc('private/fl2').set({ role: 'fleet', fleet: D }, { merge: true }), true);
-  await t('fleet form creates fleet', f2.doc('fleets/fl2').set({ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await t('fleet form creates fleet', registerFleetPair(f2,'fl2',{ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
   await t('fleet form saves private (no role yet)', f3.doc('private/fl3').set({ role: 'fleet', fleet: D }, { merge: true }), true);
-  await t('fleet form creates fleet (no role yet)', f3.doc('fleets/fl3').set({ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await t('fleet form creates fleet (no role yet)', registerFleetPair(f3,'fl3',{ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleetaccounts/fl3').delete());
+  await t('fleet registration: missing private account cannot be recreated alone', f3.doc('fleetaccounts/fl3').set({}), false);
+  await t('fleet registration: missing private account cannot be recreated by replaying signup', registerFleetPair(f3,'fl3',newFleetFixture), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleetaccounts/fl3').set({}));
   await t('fleet reads its own fleet doc', f2.doc('fleets/fl2').get(), true);
   await t('fleet watches its drivers', f2.collection('pros').where('fleet', '==', 'fl2').get(), true); }
 // --- contrôle de sécurité : commandes, envoi, offres ---

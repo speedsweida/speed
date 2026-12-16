@@ -599,6 +599,9 @@ service cloud.firestore {
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
                     && !exists(/databases/$(db)/documents/deleted/$(uid))
                     && fleetClean(request.resource.data)
+                    && !exists(/databases/$(db)/documents/fleetaccounts/$(uid))
+                    && existsAfter(/databases/$(db)/documents/fleetaccounts/$(uid))
+                    && getAfter(/databases/$(db)/documents/fleetaccounts/$(uid)).data.keys().size() == 0
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
       // Aucun client, même propriétaire, ne peut ajouter, retirer ni modifier les anciennes données
       // financières. Leur déplacement doit être atomique et vérifié via un opérateur autorisé.
@@ -615,7 +618,17 @@ service cloud.firestore {
       function ownAccounts() { return authed() && fleetExists() && (uid == me() || fstf(uid, 'accounts')); }
       allow get: if fleetFinanceAdmin() || ownAccounts();
       allow list: if fleetFinanceAdmin();
-      allow create, update: if ownAccounts()
+      // Only a genuinely new fleet may create an explicitly empty account, in the same commit.
+      // A missing account on an existing fleet requires a verified administrative migration.
+      allow create: if authed() && uid == me()
+                    && !exists(/databases/$(db)/documents/fleets/$(uid))
+                    && !exists(/databases/$(db)/documents/deleted/$(uid))
+                    && existsAfter(/databases/$(db)/documents/fleets/$(uid))
+                    && getAfter(/databases/$(db)/documents/fleets/$(uid)).data.status == 'pending'
+                    && fleetClean(getAfter(/databases/$(db)/documents/fleets/$(uid)).data)
+                    && get(/databases/$(db)/documents/private/$(uid)).data.get('role', '') == 'fleet'
+                    && request.resource.data.keys().size() == 0;
+      allow update: if ownAccounts()
                     && fleetClean(get(/databases/$(db)/documents/fleets/$(uid)).data)
                     && request.resource.data.keys().hasOnly(fleetFinancialKeys());
       // Préserver les données de comptabilité et les sauvegardes après suppression du compte.

@@ -562,7 +562,7 @@ export function initFleet(ctx) {
     try {
       await st().put('private', me, { role: 'fleet', fleet: d }, 'set');
       step = 2;
-      await st().put('fleets', me, { name: d.co, owner: (d.fn + ' ' + d.ln).trim(), phone: d.ph, nv: d.nv, status: 'pending', vehicles: [], at: Date.now() });
+      await st().registerFleet(me, { name: d.co, owner: (d.fn + ' ' + d.ln).trim(), phone: d.ph, nv: d.nv, status: 'pending', vehicles: [], at: Date.now() });
     } catch (e) {
       console.warn(e); const c = (e && e.code) || '';
       $('#frerr').textContent = ctx.t('refused') + ` (${step}${c ? ' · ' + c : ''})` + (c === 'permission-denied' && step === 1 ? ' — ' + f('errAcc') : '');

@@ -114,6 +114,17 @@ async function firebaseStore() {
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
+    // Initial registration only: create both documents atomically. Never reset an existing fleet.
+    async registerFleet(id, operational) {
+      if (id !== auth.currentUser?.uid) throw new Error('fleet identity changed');
+      const fleet = F.doc(db, 'fleets', id), account = F.doc(db, 'fleetaccounts', id);
+      return F.runTransaction(db, async tx => {
+        if (id !== auth.currentUser?.uid) throw new Error('fleet identity changed');
+        if ((await tx.get(fleet)).exists()) throw new Error('fleet already exists');
+        // Rules require both documents to be new and the private record to be empty.
+        tx.set(fleet, operational); tx.set(account, {});
+      });
+    },
     // Owner-only retirement: the permanent revocation marker and fleet deletion commit together.
     // No write is made to accounting or historical orders.
     async retireFleet(id, by) {
@@ -245,6 +256,12 @@ function demoStore() {
     watchVerifiedQuery(c, filters, cb, lim, unavailable) { return this.watch(c, filters, cb, lim); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
+    async registerFleet(id, operational) {
+      fresh();
+      if (id !== this.uid || data.fleets?.[id] || data.fleetaccounts?.[id] || data.deleted?.[id]) throw new Error('fleet already exists or unavailable');
+      data.fleets = data.fleets || {}; data.fleetaccounts = data.fleetaccounts || {};
+      data.fleets[id] = operational; data.fleetaccounts[id] = {}; M.w += 2; save();
+    },
     async retireFleet(id, by) { fresh(); const fleet = data.fleets && data.fleets[id]; if (!fleet) return false; if (['exp', 'share', 'shares', 'hmax', 'contracts'].some(k => k in fleet)) throw new Error('fleet migration required'); data.deleted = data.deleted || {}; data.deleted[id] = { ...(data.deleted[id] || {}), at: Date.now(), by, fleetRetired: true }; delete data.fleets[id]; M.w++; M.d++; save(); return true; },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
