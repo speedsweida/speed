@@ -430,6 +430,10 @@ async function hierarchySelfTest(){
 // or storage here; the injected reader must be administrative and pinned.
 // A missing parent is not a document to restore. Never log the payload.
 async function captureHierarchyDocuments({snapshot,inventory,readDocument}) {
+  // Pin caller-owned top-level data before any descendant read awaits.
+  // Otherwise a late mutation of a later top-level document could alter the
+  // captured content while retaining the inventory's original version stamps.
+  snapshot=JSON.parse(canonical(snapshot));
   contentForVerification(snapshot);
   const {root,readTime}=snapshot;
   const scope=checkScope(snapshot.scope);
@@ -549,6 +553,16 @@ async function hierarchyCaptureSelfTest(){
   await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),createTime:'2026-12-13T11:59:59Z'})}));
   await rejects(()=>captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),updateTime:'2026-12-13T12:00:01Z'})}));
   assert((await captureHierarchyDocuments({...args,readDocument:async()=>({...row(child),updateTime:'2026-12-13T12:00:00.000000Z'})})).documents.length===2);
+  const z=root+'/fleets/z';
+  const mutable=JSON.parse(canonical(snapshot));
+  mutable.collections.fleets.push(row(z));
+  const mutableInventory={...inventory,documents:[a,child,z],versions:[a,child,z].map(name=>[name,...hierarchyVersion(row(name),readTime)])};
+  const captured=await captureHierarchyDocuments({snapshot:mutable,inventory:mutableInventory,readDocument:async()=>{
+    mutable.collections.fleets.find(d=>d.name===z).fields.x={integerValue:'999'};
+    return row(child);
+  }});
+  assert(canonical(captured.documents.find(d=>d.name===z))===canonical(row(z)));
+  assert(mutable.collections.fleets.find(d=>d.name===z).fields.x.integerValue==='999');
   return checks;
 }
 
@@ -1019,7 +1033,7 @@ async function selfTest() {
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==12)throw Error('hierarchy write plan fixture count mismatch');
   if(hierarchySplitSelfTest()!==12)throw Error('hierarchy split fixture count mismatch');
-  if(await hierarchyCaptureSelfTest()!==22)throw Error('hierarchy capture fixture count mismatch');
+  if(await hierarchyCaptureSelfTest()!==24)throw Error('hierarchy capture fixture count mismatch');
   if(await hierarchySelfTest()!==16)throw Error('hierarchy fixture count mismatch');
   if (await pinnedReaderSelfTest() !== 32) throw new Error('pinned reader checks failed');
   if (planSelfTest() !== 12) throw new Error('fleet write plan checks failed');
