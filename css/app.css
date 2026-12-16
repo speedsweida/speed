@@ -1608,3 +1608,11 @@ html.cxopen,html.cxopen body{overflow:hidden}
 #v-resto .rtabs button{position:relative}
 @media (max-width:899px){#v-resto .rtabs #rbadge:not(:empty){position:absolute;top:4px;inset-inline-end:8px}}
 @media (max-width:400px){#v-resto .top .logo{font-size:17px!important}#v-resto .top .tl{gap:6px}#v-resto .top .lang{padding:0 8px;font-size:13px}.gfab.mini.bar{width:34px;height:34px;min-height:34px}}
+/* boutons qui se chevauchaient : « Recentrer » et l'aide (Speed Driver), l'aide et « Déconnexion » (Speed Fleet) ; « Accepter » toujours entier */
+body:has(#v-fleet:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}
+#v-pro .offer .ofrow{position:sticky;bottom:0;z-index:3;background:var(--bg);padding:8px 0 10px}
+/* Speed Go : barres translucides au bon ton (avant : texte blanc sur fond blanc, adresses du taxi et nom du chauffeur illisibles) */
+#v-client{--bar:rgba(10,17,40,.88)}:root[data-theme=light] #v-client{--bar:rgba(255,255,255,.92)}
+:root[data-theme=light] #v-client .logo .appn{color:#0077a8}
+/* le bouton d'aide ne couvre plus le titre de Speed Pro */
+body:has(#v-spro:not([hidden])) .gfab.mini{top:auto;bottom:calc(86px + env(safe-area-inset-bottom))}

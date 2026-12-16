@@ -114,4 +114,6 @@ resetMem(); { const g = (id, x) => { const { id: _, ...o } = food(id, at(0, 0), 
 // ---------- journée simulée courte : invariants ----------
 { const d = makeDay({ n: 200, seed: 3 }), x = simulate(d, 'v2', { cancel: .06, gpsLoss: .1, refuse: .2, refuseAdd: .3 }); t('journée avec annulations, refus et GPS perdu : toutes les commandes livrées ou annulées, aucune prise deux fois', x.undone === 0 && x.dbl === 0 && x.maxAct <= 5 && x.cancelled > 3, { u: x.undone, d: x.dbl, m: x.maxAct });
   t('argent : paie + économie = coût séparé ; chaque commande payée une fois', Math.abs(x.pay + x.save - x.sep) < 1 && x.orders.filter(o => o.status === 3).every(o => o.pay > 0)); }
+{ const A = await import('../js/dispatch2admin.js'), out = A.peakOut(A.clean2({ peak: [[12, 15]] })), nested = v => Array.isArray(v) ? v.some(Array.isArray) || v.some(nested) : v && typeof v === 'object' ? Object.values(v).some(nested) : false;
+  t('réglages V2 enregistrables : aucune liste de listes (refusée par Firestore)', !nested(out) && out.peak[0].a === 12, out.peak); t('heures de pointe relues par Speed Admin et par le serveur', A.clean2(out).peak[0].join() === '12,15' && cleanCfg(out).peak[0].join() === '12,15'); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);
