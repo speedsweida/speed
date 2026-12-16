@@ -4,7 +4,7 @@ import subprocess, sys, re, os, time, shutil, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROOT = os.environ.get('E2E_ROOT') or ROOT  # E2E_ROOT : tester le site tel qu'il est publié (_site, minifié)
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALL = ['taffich','ttxui','tvcard','tupd','tupdride','tseq','tgohome','tgocover','tgotaxi','tprep','tmimg','tlivechat','tdispatch','tsupport','tguide','ttrack','tsec','ttopup','ttreso','tinv','tteam','tcycle','te2e','ttrk','tfood4','tfood5','tms','tstack','tbatch','tbon','tasg4','trd2','tsch','tcpn','ttip','tstf','tgo','tset2','tstore','tstore2','tsur','tadmx','tarch','thrs','tdel','tticket','tfst','tadm4','tspro','tmkt','tswitch','tdg','tapx','tqr','tsup2','tsup3','tconnect','tcontracts']
+ALL = ['ttxui','tvcard','tupd','tupdride','tseq','tgohome','tgocover','tgotaxi','tprep','tmimg','tlivechat','tdispatch','tsupport','tguide','ttrack','tsec','ttopup','ttreso','tinv','tteam','tcycle','te2e','ttrk','tfood4','tfood5','tms','tstack','tbatch','tbon','tasg4','trd2','tsch','tcpn','ttip','tstf','tgo','tset2','tstore','tstore2','tsur','tadmx','tarch','thrs','tdel','tticket','tfst','tadm4','tspro','tmkt','tswitch','tdg','tapx','tqr','tsup2','tsup3','tconnect','tcontracts']
 ALL.extend(['trlock','tadmwho','trrace','tbugapp','toffer2','tdisp2adm','tlistfood'])
 names = sys.argv[1:] or ALL
 # Include the focused regressions in the corresponding CI matrix groups.
@@ -31,6 +31,7 @@ for _ in range(50):
     except Exception: time.sleep(0.2)
 bad = re.compile(r"\b(errs|errors|ERRS)\s+\[(?!\])|^\[['\"]|Traceback", re.M)
 fails = []
+if not sys.argv[1:]: names.append('taffich')
 for n in names:
     t0 = time.time()
     try: p = subprocess.run([sys.executable, f'/tmp/{n}.py', 'fr'], capture_output=True, text=True, timeout=300); out = p.stdout + p.stderr; rc = p.returncode
