@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+# Version d'ESSAI isolée pour de vrais téléphones : mêmes applis, mais branchées sur un AUTRE projet Firebase et un AUTRE service Cloudflare (gratuits).
+# Elle ne peut pas toucher aux vraies commandes, soldes ou clients : la construction s'arrête si une seule adresse de production reste dans le résultat.
+# Usage : python3 scripts/build_test.py <dossier> essai.json
+#   essai.json : {"firebase": {apiKey, authDomain, projectId, …}, "sec_url": "https://speed-essai.<compte>.workers.dev", "owner_uid": "…"}
+# Étapes complètes : docs/TESTS-TELEPHONES.md. Rien n'est publié par ce script.
+import json, os, re, shutil, subprocess, sys, tempfile
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if len(sys.argv) < 3: sys.exit(__doc__ or 'usage : build_test.py <dossier> essai.json')
+out, C = os.path.abspath(sys.argv[1]), json.load(open(sys.argv[2], encoding='utf-8')); F = C['firebase']; PROD = ['osgo-soueida', 'api.speedsweida.com', 'topup.speedsweida.com', '463208514442']
+if any(p in json.dumps(C) for p in PROD): sys.exit('REFUSÉ : essai.json contient une adresse ou un projet de PRODUCTION.')
+if not (F.get('apiKey') and F.get('projectId') and str(C.get('sec_url', '')).startswith('https://')): sys.exit('essai.json incomplet (firebase.apiKey, firebase.projectId, sec_url).')
+tmp = tempfile.mkdtemp(); src = os.path.join(tmp, 's'); shutil.copytree(R, src, ignore=shutil.ignore_patterns('.git', 'node_modules', '_site', 'app-android', 'app-ios'))
+p = os.path.join(src, 'js/config.js'); s = open(p, encoding='utf-8').read()
+s = re.sub(r'export const FIREBASE = \{.*?\};', lambda m: 'export const FIREBASE = ' + json.dumps(F) + ';', s, flags=re.S)
+s = re.sub(r"(export const SEC_URL = )'[^']*'", lambda m: m[1] + json.dumps(C['sec_url']), s); s = re.sub(r"(export const TOPUP_URL = )'[^']*'", lambda m: m[1] + json.dumps(C.get('topup_url') or C['sec_url']), s)
+if C.get('owner_uid'): s = re.sub(r"(export const OWNER_UID = )'[^']*'", lambda m: m[1] + json.dumps(C['owner_uid']), s)
+s = re.sub(r'^\s*//.*$', '', s, flags=re.M); open(p, 'w', encoding='utf-8').write(s)
+BAN = '<div style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#b00020;color:#fff;font:700 11px/16px system-ui;text-align:center;pointer-events:none">ESSAI · نسخة تجريبية · TEST</div>'
+for f in ('index.html', 'support.html'):
+    q = os.path.join(src, f); h = open(q, encoding='utf-8').read().replace('</body>', BAN + '</body>', 1).replace('<head>', '<head>\n<meta name="robots" content="noindex,nofollow">', 1); open(q, 'w', encoding='utf-8').write(h)
+subprocess.run([sys.executable, os.path.join(src, 'scripts/build_site.py'), out, 'essai'], check=True)
+bad = []
+for d, _, L in os.walk(out):
+    if '/vendor' in d: continue
+    for f in L:
+        if f.endswith(('.js', '.html', '.json', '.webmanifest')):
+            t = open(os.path.join(d, f), encoding='utf-8', errors='ignore').read(); bad += [f'{f} : {x}' for x in PROD[1:] if x in t] + ([f'{f} : projet de production'] if re.search(r'projectId["\']?\s*:\s*["\']osgo-soueida', t) else [])
+shutil.rmtree(tmp, ignore_errors=True)
+if bad: shutil.rmtree(out, ignore_errors=True); sys.exit('REFUSÉ, adresse de production trouvée : ' + ', '.join(sorted(set(bad))[:8]))
+print('Version d’essai prête :', out, '· projet', F['projectId'])
