@@ -17,9 +17,41 @@ const FB = new URL('./vendor/firebase/', import.meta.url).href;
 // replace Firestore authorization.
 // A consumer must clear its data on unavailable and independently verify its
 // identity, fleet and permission before subscribing and rendering.
+// A malformed snapshot must invalidate previously displayed restricted data,
+// never be treated as an authoritative empty result or leave stale rows visible.
+const serverVerified = snap => snap?.metadata?.fromCache === false &&
+  snap.metadata.hasPendingWrites === false;
+const verifiedRow = doc => {
+  if (!doc || typeof doc.id !== 'string' || !doc.id || typeof doc.data !== 'function')
+    throw new Error('invalid verified document');
+  const data = doc.data();
+  if (!data || typeof data !== 'object' ||
+      (Object.getPrototypeOf(data) !== Object.prototype && Object.getPrototypeOf(data) !== null))
+    throw new Error('invalid verified document data');
+  return { ...data, id: doc.id };
+};
 export function verifiedQueryRows(snap) {
-  if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return null;
-  return snap.docs.map(d => ({ ...d.data(), id: d.id }));
+  try {
+    if (!serverVerified(snap) || !Array.isArray(snap.docs)) return null;
+    const ids = new Set(), rows = [];
+    for (const doc of snap.docs) {
+      const row = verifiedRow(doc);
+      if (ids.has(row.id)) return null;
+      ids.add(row.id); rows.push(row);
+    }
+    return rows;
+  } catch (e) { return null; }
+}
+// Distinguish a verified absence from an invalid/unavailable response.
+export function verifiedDocResult(snap, expectedId) {
+  try {
+    if (!serverVerified(snap) || snap.id !== expectedId ||
+        typeof snap.exists !== 'function') return null;
+    const exists = snap.exists();
+    if (exists === false) return { data: null };
+    if (exists !== true) return null;
+    return { data: verifiedRow(snap) };
+  } catch (e) { return null; }
 }
 export function verifiedQueryListener(subscribe, cb, unavailable) {
   let active = true;
@@ -154,8 +186,9 @@ async function firebaseStore() {
     // The consumer clears its local data on unavailable(), including when offline.
     watchVerifiedDoc(c, id, cb, unavailable) {
       return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, snap => {
-        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) { unavailable(); return; }
-        cb(snap.exists() ? { ...snap.data(), id: snap.id } : null);
+        const result = verifiedDocResult(snap, id);
+        if (result === null) { unavailable(); return; }
+        cb(result.data);
       }, () => unavailable());
     },
     // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur

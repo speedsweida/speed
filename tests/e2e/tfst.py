@@ -227,13 +227,33 @@ with sync_playwright() as p:
     T.close()
     # Synthetic snapshot checks: cache, pending writes, authoritative ID and empty result.
     log_rows=E.evaluate("""async () => {
-      const {verifiedQueryRows}=await import('/js/store.js?v=__V__');
+      const {verifiedQueryRows,verifiedQueryListener,verifiedDocResult}=await import('/js/store.js?v=__V__');
       const doc={id:'server-id',data:()=>({id:'fake-id',d:'fixture'})};
       const snap=(fromCache,hasPendingWrites,docs=[doc])=>({metadata:{fromCache,hasPendingWrites},docs});
+      const good=snap(false,false), single={...doc,metadata:good.metadata,exists:()=>true};
+      let receive, fail, rows=null, stopped=false;
+      const stop=verifiedQueryListener((cb,err)=>{receive=cb;fail=err;return()=>{stopped=true}},
+        data=>{rows=data},()=>{rows=null});
+      receive(good); const initiallyReady=rows?.length===1;
+      receive({metadata:good.metadata}); const cleared=rows===null;
+      receive(good); fail(); receive(good); const staysCleared=rows===null;
+      stop();
       return [verifiedQueryRows(snap(true,false))===null,verifiedQueryRows(snap(false,true))===null,
-        verifiedQueryRows(snap(false,false))[0].id==='server-id',verifiedQueryRows(snap(false,false,[])).length===0];
+        verifiedQueryRows(good)[0].id==='server-id',verifiedQueryRows(snap(false,false,[])).length===0,
+        verifiedQueryRows(null)===null,verifiedQueryRows({metadata:{},docs:[doc]})===null,
+        verifiedQueryRows(snap(false,false,[doc,doc]))===null,
+        verifiedQueryRows(snap(false,false,[{...doc,data:()=>null}]))===null,
+        verifiedQueryRows(snap(false,false,[{...doc,data:()=>{throw Error('fixture')}}]))===null,
+        verifiedQueryRows(snap(false,false,[{...doc,id:''}]))===null,
+        initiallyReady,cleared,staysCleared,stopped,
+        verifiedDocResult(single,'server-id')?.data.id==='server-id',
+        verifiedDocResult({...single,exists:()=>false},'server-id')?.data===null,
+        verifiedDocResult({...single,exists:()=>undefined},'server-id')===null,
+        verifiedDocResult(single,'other-id')===null,
+        verifiedDocResult({...single,data:()=>[]},'server-id')===null,
+        verifiedDocResult({...single,metadata:{}},'server-id')===null];
     }""")
-    assert all(log_rows), log_rows
+    assert len(log_rows)==20 and all(log_rows), log_rows
     # Synthetic verified stream lifecycle. This is not a Firestore rule test.
     feeds=E.evaluate("""async () => {
       const {createFleetOrderFeed}=await import('/js/fleet.js?v=__V__');
