@@ -53,6 +53,9 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
     const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: L.length === 1 ? L[0] : { compositeFilter: { op: 'AND', filters: L } }, limit, ...(sel ? { select: { fields: sel.map(fieldPath => ({ fieldPath })) } } : {}) } }) });
     if (!r.ok) throw new Error('lecture impossible ' + coll); return (await r.json()).filter(x => x.document).map(x => obj(x.document)); };
   const many = async paths => { const M = {}; if (paths.length) { const r = await f(base + ':batchGet', { method: 'POST', headers: await H(), body: JSON.stringify({ documents: [...new Set(paths)].map(p => `${root}/${p}`) }) }); if (!r.ok) throw new Error('lecture groupée impossible'); (await r.json()).forEach(x => { if (x.found) M[x.found.name.slice(root.length + 1)] = obj(x.found); }); } return M; };
+  // « vers la maison » : le village du domicile peut être dans la fiche privée du chauffeur (prosx) ; lu seulement pour ceux qui rentrent chez eux
+  const homes = async L => { const Z = L.filter(p => p && p.homeOn); if (Z.length) { const X = await many(Z.map(p => 'prosx/' + p.id)); Z.forEach(p => { const x = X['prosx/' + p.id]; if (x && x.home) p.home = x.home; }); } return L; };
+  const online = async () => homes(await query('pros', [['online', 'EQUAL', true]], 300));
   const commit = async writes => (await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) })).ok;
   const up = (path, o, pre) => ({ update: { name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, enc(x)])) }, updateMask: { fieldPaths: Object.keys(o) }, currentDocument: pre });
   if (MEM.base !== base) { resetMem(); MEM.base = base; }
@@ -68,7 +71,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   const due = free.filter(o => waiting(o, now, lead) && !(v2 && o.service === 'food') && (opt.fast || turn(o, now, lead))).sort((a, b) => dueAt(a, lead) - dueAt(b, lead)), todo = due.slice(0, opt.max || 5); // le reste part au contrôle suivant
   if (!todo.length) return { open: open.length, offers: 0, wait: free.length, next: next(lead) };
 
-  let cached = !!MEM.pros && now - MEM.prAt < 60e3 && now >= MEM.prAt; if (!cached) { MEM.pros = await query('pros', [['online', 'EQUAL', true]], 300); MEM.prAt = now; }
+  let cached = !!MEM.pros && now - MEM.prAt < 60e3 && now >= MEM.prAt; if (!cached) { MEM.pros = await online(); MEM.prAt = now; }
   const out = { open: open.length, todo: todo.length, left: due.length - todo.length, drivers: MEM.pros.length, offers: 0, lost: 0, none: 0 };
   const held = new Set(open.filter(o => o.disp && (o.disp.until || 0) > now).map(o => o.disp.pid)), until = now + OFFER_S * 1000;
   const W = todo.map(o => ({ o, tried: [...new Set([...(o.tried || []), ...(o.disp && o.disp.pid ? [o.disp.pid] : [])])], out: new Set(), best: null }));
@@ -80,9 +83,10 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
     for (const w of W) { if (w.best || w.end) continue; const all = rankDrivers(w.o, MEM.pros, now, held).filter(x => !w.out.has(x.p.id));
       if (all.length && all.every(x => w.tried.includes(x.p.id))) w.tried = []; // tous ont laissé passer : on recommence le tour, la commande n'est jamais bloquée
       const c = all.find(x => !w.tried.includes(x.p.id) && !taken.has(x.p.id)); if (!c) { if (!all.some(x => taken.has(x.p.id))) w.end = true; continue; } w.c = c.p.id; taken.add(w.c); ask.push(w); }
-    if (!ask.length) { if (cached && W.some(w => !w.best)) { MEM.pros = await query('pros', [['online', 'EQUAL', true]], 300); MEM.prAt = now; cached = false; W.forEach(w => { w.end = false; }); continue; } break; }
+    if (!ask.length) { if (cached && W.some(w => !w.best)) { MEM.pros = await online(); MEM.prAt = now; cached = false; W.forEach(w => { w.end = false; }); continue; } break; }
     const ids = ask.map(w => w.c), G = await many(ids.flatMap(i => ['pros/' + i, 'dlock/' + i, 'push/' + i])), fl = ids.filter(i => (G['pros/' + i] || {}).fleet), K = await many(fl.flatMap(i => ['fleetperm/' + G['pros/' + i].fleet, 'fdsvc/' + i]));
     const run = new Set((await query('orders', ids.length === 1 ? [['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', ids], ['status', 'IN', [1, 2]]], ids.length * 6, ['pid'])).map(o => o.pid));
+    await homes(ids.map(i => G['pros/' + i]));
     for (const w of ask) { const p = G['pros/' + w.c], L = G['dlock/' + w.c]; w.out.add(w.c);
       if (!p || run.has(w.c) || await locked(L, w.c, w.o.id) || !rankDrivers(w.o, [p], now, held).length || !svcState(p, p.fleet ? K['fleetperm/' + p.fleet] : null, p.fleet ? K['fdsvc/' + w.c] : null)[w.o.service].on) continue;
       w.best = w.c; w.lock = L; w.push = G['push/' + w.c]; held.add(w.c); }

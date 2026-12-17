@@ -73,4 +73,7 @@ t('échéance : 25 min → dans 15 min ; 8 min → tout de suite ; plat prêt �
 // 9) coût quand personne n'est libre : contrôles espacés, la commande n'est jamais abandonnée
 { const d = fake({ 'orders/t1': taxi({ createdAt: now }), 'pros/d1': drv(1, { busy: true }) }), T0 = Math.ceil(now / 3600e3) * 3600e3; d.set('orders/t1', taxi({ createdAt: T0 })); let tours = 0; for (let m = 0; m < 170; m++) { d.set('pros/d1', drv(1, { busy: true, seen: T0 + m * 60e3 })); const x = await go(d, {}, T0 + m * 60e3 + 1e3); if (x.todo) tours++; }
   t('personne de libre pendant 2 h 50 : contrôles espacés', tours > 40 && tours < 60, tours); const x = await go(d, { id: 't1', fast: true }, T0 + 171 * 60e3); t('un événement relance toujours la recherche', x.todo === 1, x); }
+// domicile rangé dans la fiche privée (prosx) : la règle « vers la maison » reste respectée par le serveur
+{ const H = { 'orders/t1': taxi(), 'pros/d1': drv(1, { homeOn: true }), 'pros/d2': drv(3) }; let d = fake({ ...H, 'prosx/d1': { home: 'soueida-centre' } }), x = await go(d); t('vers la maison : course qui l’en éloigne, proposée au suivant (domicile privé)', d.get('orders/t1').disp.pid === 'd2', [x, d.get('orders/t1')]);
+  d = fake({ ...H, 'prosx/d1': { home: 'shahba' } }); await go(d); t('vers la maison : course dans sa direction, proposée', d.get('orders/t1').disp.pid === 'd1', d.get('orders/t1')); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);
