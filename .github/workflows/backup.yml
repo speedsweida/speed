@@ -6,6 +6,8 @@ on:
   schedule:
     - cron: '47 1 * * *'
   workflow_dispatch:
+    inputs:
+      tout: { description: 'Tout l’historique (avant une publication) : 1', default: '' }
 permissions:
   contents: read
 concurrency:
@@ -22,6 +24,7 @@ jobs:
           SPEED_BOT_EMAIL: ${{ secrets.SPEED_BOT_EMAIL }}
           SPEED_BOT_PASSWORD: ${{ secrets.SPEED_BOT_PASSWORD }}
           SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
+          BACKUP_ALL: ${{ inputs.tout }}
         run: python3 scripts/backup_data.py
       - name: Vérifier qu'aucun fichier en clair n'est conservé
         run: find backup -type f ! -name '*.enc' -delete 2>/dev/null || true

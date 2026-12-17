@@ -1,6 +1,7 @@
 // Speed Fleet : les propriétaires de flotte gèrent leurs chauffeurs et véhicules (comme Uber Fleet).
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { fleetSvc } from './fleetsvc.js?v=__V__';
+import { join, putFin, joinFleet, leaveFleet } from './priv.js?v=__V__';
 // - inscription (compte « fleet »), validation par l'admin
 // - code d'invitation : le chauffeur le tape dans Speed Driver pour rejoindre la flotte
 // - tableau de bord : chauffeurs (en ligne, position, course en cours), gains, véhicules, relevés hebdomadaires PDF
@@ -136,10 +137,11 @@ export function initFleet(ctx) {
   function start(id) {
     uid = id;
     if (limited()) { opsLoad(true); clearInterval(opsT); opsT = setInterval(() => opsLoad(), 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) opsLoad(); }); }
-    else st().watchDoc('fleets', uid, d => { F = d; ctx.rerender(); });
+    else { let a = null, x = null; const mix = () => { F = join(a, x); ctx.rerender(); }; st().watchDoc('fleets', uid, d => { a = d; mix(); }); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => {}); } // finances : document privé
     if (own()) { st().watch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); st().watch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
-    let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
+    let raw = [], POS = {}, HRS = {}; const mix = () => { drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     st().watch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
+    if (P('drivers') || P('accounts')) st().watch('proswk', [['fleet', '==', uid]], d => { HRS = Object.fromEntries((d || []).map(x => [x.id, x.wk || {}])); mix(); }, undefined, () => {}); // heures de travail
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
     if (P('map')) { let ps = null; fposSync = () => { const on = tab === 2 && !document.hidden;
         if (on && !ps) ps = st().watch('pos', [['fleet', '==', uid]], d => { POS = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); });
@@ -359,7 +361,7 @@ export function initFleet(ctx) {
     if (a === 'code') { if (!own()) return; b.disabled = true; const m = document.getElementById('fcmsg'); try { await newCode(); log('code', F.code ? 'renew' : 'new'); if (m) m.textContent = ''; } catch (x) { console.warn(x); if (m) m.textContent = ctx.t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } b.disabled = false; }
     if (a === 'copy') { b.textContent = copyTxt(F.code) ? '✓ ' + f('copied') : f('copy'); setTimeout(() => { b.textContent = f('copy'); }, 2000); }
     if (a === 'share') { const u = 'https://wa.me/?text=' + encodeURIComponent(f('shareMsg', F.name || '', F.code || '')); if (ctx.native) location.href = u; else window.open(u, '_blank', 'noopener'); }
-    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; await st().put('pros', b.dataset.id, { fleet: '', fleetName: '', fleetCode: '', fleetVeh: '' }, true).then(() => log('drv-rm', nmx)).catch(x => console.warn(x)); }
+    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; await leaveFleet(st(), b.dataset.id).then(() => log('drv-rm', nmx)).catch(x => console.warn(x)); }
     if (a === 'fjoin') { fjoin(b); return; }
     if (a === 'vadd') {
       const plate = $('#fvp').value.trim().slice(0, 20), model = $('#fvm').value.trim().slice(0, 40); if (!plate) { $('#fvp').focus(); return; }
@@ -372,13 +374,13 @@ export function initFleet(ctx) {
     const b = e.target.closest('[data-fac]'); if (!b || !F) return; const a = b.dataset.fac, R = ctx.rate ? ctx.rate() : 1;
     if (a === 'per') { aper = +b.dataset.v; render(); }
     if (a === 'hcsv') { hoursCsv(); return; }
-    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await st().put('fleets', uid, { hmax: v }, true).then(() => log('hmax', v)).catch(x => console.warn(x)); return; }
-    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await st().put('fleets', uid, { share: v }, true).then(() => log('share', v + ' %')).catch(x => console.warn(x)); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
+    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await putFin(st(), uid, { hmax: v }).then(() => log('hmax', v)).catch(x => console.warn(x)); return; }
+    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await putFin(st(), uid, { share: v }).then(() => log('share', v + ' %')).catch(x => console.warn(x)); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
     if (a === 'csv') accCsv();
     if (a === 'eadd') { const amt = (+$('#fea').value || 0) / R; if (!(amt > 0)) { $('#fea').focus(); return; }
       const x = { id: 'e' + Date.now().toString(36), vid: $('#fev').value, k: +$('#fek').value, amt: +amt.toFixed(4), n: $('#fen').value.trim().slice(0, 60), at: Date.now() };
-      await st().put('fleets', uid, { exp: [...(F.exp || []), x].slice(-500) }, true).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(x => console.warn(x)); }
-    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await st().put('fleets', uid, { exp: (F.exp || []).filter(x => x.id !== b.dataset.id) }, true).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
+      await putFin(st(), uid, { exp: [...(F.exp || []), x].slice(-500) }).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(x => console.warn(x)); }
+    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await putFin(st(), uid, { exp: (F.exp || []).filter(x => x.id !== b.dataset.id) }).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
     if (a === 'rpdf') { reportPdf(); return; }
     if (a === 'rcsv') { reportCsv(); return; }
     if (a === 'lmore') { const last = (LOGX.length ? LOGX : LOG).slice(-1)[0]; try { const L = await st().pageId('fleetlog', [['fleet', '==', uid]], 50, last ? last.id : null); LOGX = (LOGX.length ? LOGX : LOG.slice()).concat(L.filter(x => !LOG.some(y => y.id === x.id))); LOGM = L.length === 50; } catch (x) { console.warn(x); } render(); return; }
@@ -390,10 +392,10 @@ export function initFleet(ctx) {
   document.addEventListener('change', async e => {
     const ct = e.target.closest('[data-fct]'); if (ct && F) { const id = ct.dataset.fct, row = ct.closest('.fctr'), q = k => (row.querySelector(`[data-fct="${id}"][data-k="${k}"]`) || {}).value || '';
       const c = { t: q('t') || 'com', v: Math.max(0, +q('v') || 0), s: q('s') || '' }; if (c.t !== 'com') c.v = +(c.v / (ctx.rate ? ctx.rate() : 1)).toFixed(4); else c.v = Math.min(100, Math.round(c.v));
-      const C = { ...(F.contracts || {}), [id]: c }; await st().put('fleets', uid, { contracts: C }, true).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
+      const C = { ...(F.contracts || {}), [id]: c }; await putFin(st(), uid, { contracts: C }).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
     const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
-    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await st().put('fleets', uid, { shares: S2 }, true).catch(x => console.warn(x)); return; }
+    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await putFin(st(), uid, { shares: S2 }).catch(x => console.warn(x)); return; }
     const vd = e.target.closest('[data-fvd]'); if (vd && F) { await st().put('fleets', uid, { vehicles: (F.vehicles || []).map(v => v.id === vd.dataset.id ? { ...v, [vd.dataset.fvd]: vd.value } : v) }, true).then(() => opsLoad()).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', e => {
@@ -507,10 +509,10 @@ export function driverFleetHtml(lang, esc, me) {
   return `<div class="card"><b>🚖 ${esc(d.t)}</b>${me.fleet ? `<p class="note">${esc(d.in(me.fleetName || ''))}</p><button data-dfl="leave">${esc(d.leave)}</button>` : `<p class="note">${esc(d.s)}</p><div class="row"><input id="dflc" maxlength="6" autocapitalize="characters" placeholder="${esc(d.ph)}"><button class="pri" data-dfl="join">${esc(d.join)}</button></div><p class="err" id="dflerr"></p>`}</div>`;
 }
 export async function driverFleetAction(a, store, uid, me, lang) {
-  if (a === 'leave') { await store.put('pros', uid, { fleet: '', fleetName: '', fleetCode: '', fleetVeh: '' }, true); return { fleet: '', fleetName: '' }; }
+  if (a === 'leave') { await leaveFleet(store, uid, true); return { fleet: '', fleetName: '' }; }
   const c = String(document.getElementById('dflc').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const x = c.length === 6 ? await store.get('fleetcodes', c).catch(() => null) : null;
   if (!x) { document.getElementById('dflerr').textContent = (DTX[lang] || DTX.fr).bad; return null; }
-  await store.put('pros', uid, { fleet: x.fleet, fleetName: x.name || '', fleetCode: c }, true);
+  await joinFleet(store, uid, x.fleet, x.name || '', c);
   return { fleet: x.fleet, fleetName: x.name || '' };
 }

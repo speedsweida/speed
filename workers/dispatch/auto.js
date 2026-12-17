@@ -79,15 +79,16 @@ const VEH_OK = { 1: [0, 3, 4], 2: [3, 4], 3: [4] }; // véhicule demandé → v�
 const posOf = p => inZone(p.cl) ? p.cl : inZone(p) ? p : PLACES[p.at] || null; // GPS hors de la zone Speed : village choisi, comme dans l'appli
 // courses en cours de ces chauffeurs ; si la base refuse le filtre combiné (index manquant), toutes les courses en cours sont lues : jamais de panne
 const active = (db, ids) => db.query('orders', [ids.length > 1 ? ['pid', 'IN', ids] : ['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]], 60, ['pid']).catch(() => db.query('orders', [['status', 'IN', [1, 2]]], 500, ['pid']));
+// « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
+const homeOk = (o, home) => { const H = PLACES[home]; if (!H) return true; const A = place(o, 'from'), B = place(o, 'to') || A; return hav(B, H) < hav(A, H) + 0.5; };
 /** chauffeurs possibles pour une commande, du plus proche au plus loin ; un refus récent passe après les autres */
 export function rank(o, pros, now) {
-  const A = place(o, 'from'), B = place(o, 'to') || A, L = [];
+  const A = place(o, 'from'), L = [];
   for (const p of pros) {
     if (p.id === o.cid || p.status !== 'approved' || p.online !== true || p.busy || now - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) > AUTO.stale) continue;
     if (!svcState(p, null, null)[o.service].on || (Array.isArray(p.wsvc) && !p.wsvc.includes(o.service)) || (o.nveh && !(VEH_OK[o.nveh] || []).includes(+p.veh || 0))) continue;
     const q = posOf(p); if (!q) continue; const km = hav(q, A); if (km > (+p.rad || 5)) continue;
-    // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
-    const H = p.homeOn && PLACES[p.home]; if (H && hav(B, H) >= hav(A, H) + 0.5) continue;
+    if (p.homeOn && !homeOk(o, p.home)) continue; // ancien emplacement du domicile ; le document privé (prosx) est vérifié plus bas
     L.push({ p, id: p.id, km, k: km + (p.refAt && now - p.refAt < AUTO.refuse ? 1e4 : 0) });
   }
   return L.sort((a, b) => a.k - b.k);
@@ -121,7 +122,7 @@ export async function assign(env, deps, list, cfg, again = 0) {
       const N = T.filter(x => !x.best), U = new Map(), want = new Map(), per = Math.max(2, Math.min(4, Math.floor(15 / Math.max(1, N.length)))); if (turn && deps.room && !deps.room(12)) break;
       for (const x of N) { let n = 0; for (const c of x.L) { if (seen.has(c.id) || (!U.has(c.id) && U.size >= 15)) continue; if ((want.get(c.id) || 0) >= per && N.length > 1) continue; U.set(c.id, c.p); want.set(c.id, (want.get(c.id) || 0) + 1); if (++n >= per) break; } }
       if (!U.size) break;
-      const ids = [...U.keys()], fl = [...new Set(ids.map(i => U.get(i).fleet).filter(Boolean))], Q = [...ids.flatMap(i => ['dlock/' + i, 'pos/' + i, 'push/' + i]), ...fl.map(i => 'fleetperm/' + i), ...ids.filter(i => U.get(i).fleet).map(i => 'fdsvc/' + i)];
+      const ids = [...U.keys()], fl = [...new Set(ids.map(i => U.get(i).fleet).filter(Boolean))], Q = [...ids.flatMap(i => ['dlock/' + i, 'pos/' + i, 'push/' + i]), ...fl.map(i => 'fleetperm/' + i), ...ids.filter(i => U.get(i).fleet).map(i => 'fdsvc/' + i), ...ids.filter(i => U.get(i).homeOn).map(i => 'prosx/' + i)];
       // vérification en direct : verrou, position précise, jetons de notification, droits de la flotte ; et les commandes elles-mêmes
       // (jamais une course de taxi et une livraison en même temps)
       const [g, act] = await Promise.all([db.many(Q), active(db, ids)]), busy = new Set(act.map(x => x.pid)); Q.forEach(p => M.set(p, g(p)));
@@ -130,6 +131,7 @@ export async function assign(env, deps, list, cfg, again = 0) {
         for (const c of x.L) {
           if (!U.has(c.id) || used.has(c.id) || busy.has(c.id)) continue; const l = G('dlock/' + c.id); if (l && l.until > now && l.oid !== id) continue;
           if (c.p.fleet && !svcState(c.p, G('fleetperm/' + c.p.fleet), G('fdsvc/' + c.id))[o.service].on) continue;
+          if (c.p.homeOn && !homeOk(o, (G('prosx/' + c.id) || {}).home)) continue;
           const P = G('pos/' + c.id), km = P && inZone(P) && now - (+P.at || 0) < AUTO.stale ? hav(P, A) : c.km, k = km + c.k - c.km; if (km > (+c.p.rad || 5)) continue;
           if (!best || k < best.k) best = { id: c.id, k, l };
         }

@@ -2,6 +2,7 @@
 import './clock.js?v=__V__';
 import { stateText, foodN } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
+import { putPriv, putHours, joinFleet } from './priv.js?v=__V__';
 import { mergeLists } from './ordmerge.js?v=__V__';
 import { split, cashDue as dueOf, rateAt, rateLog, restoRate } from './money.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
@@ -609,7 +610,8 @@ const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) 
 const nearFrom = (L, at, skills) => L.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 const nearPros = (at, skills) => pros.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 // « vers la maison » : le chauffeur ne reçoit que les courses qui le rapprochent de chez lui
-const homeOk = (p, o) => !p.homeOn || !p.home || !P[p.home] || !o ? true : (() => { const H = P[p.home], A = pt(o, 'from'), B = dropPt(o) || A; return A && B && haversine(B, H) < haversine(A, H) + 0.5; })();
+// domicile privé : pour un autre chauffeur qui rentre chez lui, seul le serveur (et son propre téléphone) sait décider
+const homeOk = (p, o) => !p.homeOn || !o ? true : p.id === UID && !P[me.home] ? true : !P[p.id === UID ? me.home : p.home] ? false : (() => { const H = P[p.id === UID ? me.home : p.home], A = pt(o, 'from'), B = dropPt(o) || A; return A && B && haversine(B, H) < haversine(A, H) + 0.5; })();
 // catégories du menu, dans l'ordre où le restaurant les a créées (plats sans catégorie en premier)
 const byCat = menu => { const m = new Map([['', []]]); (menu || []).forEach(x => { const c = x.cat || ''; if (!m.has(c)) m.set(c, []); m.get(c).push(x); }); return [...m.entries()].filter(([, L]) => L.length); };
 function renderMenu() { const r = curResto(); $('#menu').innerHTML = !r ? `<div class="empty">${esc(t('noResto'))}</div>` : r.menu.map(m => { const k = r.id + ':' + m.id; return `<div class="item"><span>${esc(m.n)} <span class="note">${eur(m.p)}</span></span><span class="qty"><button data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${cart[k] || 0}</b><button data-q="${esc(k)}" data-d="1" aria-label="+">+</button></span></div>`; }).join(''); $('#cfood .note').hidden = !(r && r.sample); }
@@ -1239,7 +1241,6 @@ function sendPos(now) {
     store.put('pos', UID, d, 'set').then(ok).catch(e => { if (!('svc' in d)) return ko(e); // règles plus anciennes que l'appli : même position, sans le champ ajouté depuis
       const { svc: _, ...m } = d; return store.put('pos', UID, m, 'set').then(() => { posMin = true; ok(); }).catch(ko); }); }
   // secours (« pos » refusé) : position aussi dans la fiche du chauffeur, seulement pendant une course
-  if (POSOK === false && act.length) store.put('pros', UID, { lat: +L.lat.toFixed(6), lon: +L.lon.toFixed(6), hd: myHd, gpsAt: now, seen: now }, true).catch(() => {});
   // pros : position approchée (≈ 400 m) au plus une fois par minute, ou signe de vie toutes les 2 min
   const Z = proPos(), g = geohash(Z.lat, Z.lon, 6), cl = { lat: coarse(Z.lat), lon: coarse(Z.lon) }; // hors de la zone Speed : village choisi, comme sur la carte du chauffeur
   if (!lastPros || ((lastPros.g !== g || lastPros.cl.lat !== cl.lat || lastPros.cl.lon !== cl.lon) && now - lastPros.t >= 60e3) || now - lastPros.t > 2 * 60e3) { lastPros = { g, cl, t: now }; lastBeat = now; store.put('pros', UID, { ogh: g, cl, seen: now, approx: false }, true).catch(() => saveMe()); }
@@ -1976,7 +1977,7 @@ async function submitReg(role, box, btn) {
       if (isBlk(rv)) blkAlert('reg', rv, { role, name: ((d.fn || '') + ' ' + (d.ln || '')).trim() + (d.rn ? ' · ' + d.rn : ''), ph: d.ph || '' }); }
     if (role === 'client') { $('#cname').value = d.fn; $('#cphone').value = d.ph; ls.set('osgo-cn', d.fn); ls.set('osgo-cp', d.ph); if (!clientRegOpen) $('#from').value = d.vil; }
     if (role === 'pro') { me.av = await thumb(regPhotos.selfie); me = { ...me, name: d.fn + ' ' + d.ln, phone: d.ph, skills: d.skills, veh: d.veh, docs: d.need }; proSt = 'pending'; saveMe(true);
-      if (fc) { me.fleet = fc.fleet; me.fleetName = fc.name || ''; ls.set('osgo-pro', JSON.stringify(me)); for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 700)); try { await store.put('pros', UID, { fleet: fc.fleet, fleetName: fc.name || '', fleetCode: d.fcode }, true); break; } catch (e) { console.warn(e); } } } $$('#pskills input').forEach(i => i.checked = d.skills.includes(i.value)); $('#pveh').value = String(d.veh); $('#pname').value = me.name; $('#pphone').value = me.phone; }
+      if (fc) { me.fleet = fc.fleet; me.fleetName = fc.name || ''; ls.set('osgo-pro', JSON.stringify(me)); for (let i = 0; i < 6; i++) { await new Promise(r => setTimeout(r, 700)); try { await joinFleet(store, UID, fc.fleet, fc.name || '', d.fcode); break; } catch (e) { console.warn(e); } } } $$('#pskills input').forEach(i => i.checked = d.skills.includes(i.value)); $('#pveh').value = String(d.veh); $('#pname').value = me.name; $('#pphone').value = me.phone; }
     // nouveau restaurant : menu vide (jamais celui d'un ancien compte)
     if (role === 'resto') { rme = { name: d.rn, phone: d.ph, at: d.ra, open: false, menu: [] }; restoSt = 'pending'; saveResto(true); $('#rnm').value = rme.name; $('#rph').value = rme.phone; }
     const resume = role === 'client' && clientRegOpen; clientRegOpen = false;
@@ -2512,9 +2513,9 @@ $('#pstseg').addEventListener('click', e => { const b = e.target.closest('[data-
 $('#v-pro').addEventListener('change', e => { const x = e.target.closest('[data-set]'); if (!x) return;
   if (x.dataset.set === 'th') { ls.set('osgo-drvth', x.value); applyDrvTheme(); }
   if (x.dataset.set === 'nav') ls.set('osgo-nav', x.value);
-  if (x.dataset.set === 'home') { me.home = x.value || ''; if (!me.home) me.homeOn = false; saveMe(); if (store && isReg('pro')) put('pros', UID, { home: me.home, homeOn: !!me.homeOn }, true); renderDrvPages(); }
+  if (x.dataset.set === 'home') { me.home = x.value || ''; if (!me.home) me.homeOn = false; saveMe(); if (store && isReg('pro')) { put('pros', UID, { homeOn: !!me.homeOn }, true); putPriv(store, UID, { home: me.home }).catch(e => console.warn(e)); } renderDrvPages(); }
   if (x.dataset.set === 'homeOn') { me.homeOn = x.checked && !!me.home; saveMe(); if (store && isReg('pro')) put('pros', UID, { homeOn: me.homeOn }, true); }
-  if (x.dataset.set.startsWith('exp-')) { me.exp = { ...(me.exp || {}), [x.dataset.set.slice(4)]: x.value }; saveMe(); if (store && isReg('pro')) put('pros', UID, { exp: me.exp }, true); renderDrvPages(); }
+  if (x.dataset.set.startsWith('exp-')) { me.exp = { ...(me.exp || {}), [x.dataset.set.slice(4)]: x.value }; saveMe(); if (store && isReg('pro')) putPriv(store, UID, { exp: me.exp }).catch(e => console.warn(e)); renderDrvPages(); }
   if (x.dataset.set === 'lang') { const lb = $('#v-pro [data-lang]'); let n = 0; while (lang !== x.value && lb && n++ < 3) lb.click(); renderDrvPages(); } });
 $('#v-pro').addEventListener('click', async e => { const x = e.target.closest('button[data-set]'); if (!x) return;
   if (x.dataset.set === 'sndt' || x.dataset.set === 'sndf') { ls.set('osgo-' + x.dataset.set, x.dataset.v); renderDrvPages(); if (x.dataset.set === 'sndt' && x.dataset.v !== 'off') beep(x.dataset.v); }
@@ -2543,7 +2544,7 @@ async function runCheck() {
     if (img) {
       await store.put('ids/' + UID + '/photos', 'check', { img, at: Date.now() });
       me.chkAt = Date.now(); me.chkDone = true; me.chkDue = false; ls.set('osgo-pro', JSON.stringify(me));
-      store.put('pros', UID, { chkAt: me.chkAt }, true).catch(() => {});
+      putPriv(store, UID, { chkAt: me.chkAt }).catch(() => {});
     }
   } catch (e) { console.warn(e); }
   chkRunning = false; if (view() === 'pro') renderPro();
@@ -2740,8 +2741,11 @@ route_();
     const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
   if (NEED.stm) STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
   if (NEED.pro || NEED.resto) store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
+  // limite d'espèces personnelle : document privé (ancien emplacement lu avant les règles v30)
+  let PUBX = null, PRVX = null; const cashLim = () => { const v = PRVX && 'cashMax' in PRVX ? PRVX.cashMax : PUBX ? PUBX.cashMax : null; myCashMax = v != null && v !== '' ? +v : null; };
+  if (acctRole() === 'pro' || view() === 'pro') store.watchDoc('prosx', UID, d => { PRVX = d; cashLim(); if (view() === 'pro') render(); }, () => {});
   store.watchDoc('pros', UID, d => {
-    { const was = proSt; proSt = d ? d.status || 'pending' : null; if (was !== proSt) setTimeout(nearTick, 0); } ls.set('osgo-prost', proSt || ''); myCashMax = d && d.cashMax != null && d.cashMax !== '' ? +d.cashMax : null;
+    { const was = proSt; proSt = d ? d.status || 'pending' : null; if (was !== proSt) setTimeout(nearTick, 0); } ls.set('osgo-prost', proSt || ''); PUBX = d; cashLim();
     if (!pSync && me.name && view() === 'pro' && isReg('pro')) { pSync = true; if (d && (+me.updatedAt || 0) > (+d.updatedAt || 0) || d && !!d.online !== !!me.online) saveMe(); } if (window.__speedOpenWatch) window.__speedOpenWatch(); myAv = (d && d.av) || ''; me.fleet = (d && d.fleet) || ''; me.fleetName = (d && d.fleetName) || ''; PROD = d || null; try { wsWatch(me.fleet); wsRecalc(); } catch (e) { console.warn(e); }
     if (d) { let ch = false; if (!me.name && d.name) { me.name = d.name; ch = true; } if ((!me.skills || !me.skills.length) && d.skills && d.skills.length) { me.skills = d.skills; ch = true; }
       if (d.veh != null && me.veh !== d.veh) { me.veh = d.veh; ch = true; } if (d.at && P[d.at] && me.at !== d.at && !me.atSet) { me.at = d.at; ch = true; } if (d.rad && !me.radSet) { me.rad = d.rad; }
@@ -2979,7 +2983,7 @@ setInterval(() => {
   if (!(me && me.online && isReg('pro') && proSt === 'approved')) return;
   const k = dayK(now); WK[k] = Math.round(((+WK[k] || 0) + gap / 60e3) * 10) / 10;
   const keep = Object.keys(WK).sort().slice(-35); WK = Object.fromEntries(keep.map(x => [x, WK[x]])); ls.set('osgo-wk', JSON.stringify(WK));
-  if (now - wkSent > 15 * 60e3 && store) { wkSent = now; put('pros', UID, { wk: Object.fromEntries(Object.entries(WK).map(([a, b]) => [a, Math.round(b)])) }, true); }
+  if (now - wkSent > 15 * 60e3 && store) { wkSent = now; putHours(store, UID, me.fleet, Object.fromEntries(Object.entries(WK).map(([a, b]) => [a, Math.round(b)]))).catch(e => console.warn(e)); }
 }, 60e3);
 const wkSum = (from, n) => { let m = 0; for (let i = 0; i < n; i++) m += +WK[dayK(from + i * 864e5)] || 0; return m; };
 const hmW = m => Math.floor(m / 60) + ':' + String(Math.round(m) % 60).padStart(2, '0');
