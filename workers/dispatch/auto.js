@@ -86,7 +86,8 @@ function fits(c, o, now, G, K, active) {
   if (!p || p.status !== 'approved' || p.online !== true || p.busy || c.km > (+p.rad || 5) || active.has(c.id)) return null;
   const fl = p.fleet || ''; if (!svcState(p, fl && K ? K('fleetperm/' + fl) : null, fl && K ? K('fdsvc/' + c.id) : null)[o.service].on) return null;
   // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
-  if (p.homeOn && PLACES[p.home]) { const H = PLACES[p.home], A = place(o, 'from'), B = place(o, 'to') || A; if (hav(B, H) >= hav(A, H) + 0.5) return null; }
+  const home = p.homeOn ? ((K && K('prosx/' + c.id)) || {}).home || p.home : ''; // domicile : document privé, lu seulement s'il rentre chez lui
+  if (p.homeOn && PLACES[home]) { const H = PLACES[home], A = place(o, 'from'), B = place(o, 'to') || A; if (hav(B, H) >= hav(A, H) + 0.5) return null; }
   return { id: c.id, lock, push: G('push/' + c.id), late: p.refAt && now - p.refAt < AUTO.refuse };
 }
 /**
@@ -105,7 +106,7 @@ async function propose(db, deps, cfg, L, now, S, busy = new Set()) {
       for (const w of T) { if (w.best || w.n >= AUTO.maxTry) continue; while (w.i < w.C.length && (held.has(w.C[w.i].id) || taken.has(w.C[w.i].id))) { if (taken.has(w.C[w.i].id)) w.skip = true; w.i++; } if (w.i >= w.C.length) continue; w.c = w.C[w.i++]; w.n++; taken.add(w.c.id); ask.push(w); }
       if (!ask.length) break;
       const P = ask.map(w => w.c.id), G = await db.many(P.flatMap(id => ['pros/' + id, 'dlock/' + id, 'push/' + id]));
-      const F = P.map(id => G('pros/' + id)).filter(p => p && p.fleet), K = F.length ? await db.many([...new Set(F.map(p => 'fleetperm/' + p.fleet)), ...F.map(p => 'fdsvc/' + p.id)]) : null;
+      const F = P.map(id => G('pros/' + id)).filter(p => p && p.fleet), Z = P.filter(id => (G('pros/' + id) || {}).homeOn), K = F.length || Z.length ? await db.many([...new Set(F.map(p => 'fleetperm/' + p.fleet)), ...F.map(p => 'fdsvc/' + p.id), ...Z.map(id => 'prosx/' + id)]) : null;
       // dernière vérification, sur les commandes elles-mêmes : jamais une course de taxi et une livraison en même temps
       const active = new Set((await db.query('orders', P.length === 1 ? [['pid', 'EQUAL', P[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', P], ['status', 'IN', [1, 2]]], P.length * 5, ['pid'])).map(x => x.pid));
       for (const w of ask) { const e = fits(w.c, w.o, now, G, K, active); if (!e) continue; if (e.late) { w.alt = w.alt || e; continue; } w.best = e; held.add(e.id); } // refus récent : servi après les autres

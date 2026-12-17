@@ -81,6 +81,8 @@ async function firebaseStore() {
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
+    // déplace des champs vers un autre document, dans une seule opération (tout ou rien)
+    async move(c, id, L) { const b = F.writeBatch(db), x = {}; L.forEach(m => { if (Object.keys(m.data).length) b.set(F.doc(db, m.dst, id), m.data, { merge: true }); m.keys.forEach(k => { x[k] = F.deleteField(); }); }); b.update(F.doc(db, c, id), x); await b.commit(); },
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
     async get(c, id) { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
@@ -186,6 +188,7 @@ function demoStore() {
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
+    async move(c, id, L) { fresh(); L.forEach(m => { M.w++; if (Object.keys(m.data).length) { data[m.dst] = data[m.dst] || {}; data[m.dst][id] = { ...(data[m.dst][id] || {}), ...m.data }; } m.keys.forEach(k => { delete data[c][id][k]; }); }); M.w++; save(); },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },

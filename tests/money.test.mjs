@@ -1,7 +1,7 @@
 // Argent : formule unique (js/money.js) comparée au relevé hebdomadaire, au portefeuille (paiements réels) et à l'ancien calcul. Données fictives.
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { split, cashDue, speedPart, oldGap, commAt, paused } from '../js/money.js';
+import { split, cashDue, speedPart, oldGap, rateAt, rateLog, paused } from '../js/money.js';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x)?.slice(0, 400)); };
 globalThis.window = globalThis.window || {}; globalThis.document = globalThis.document || { addEventListener() {}, querySelector: () => null };
 // les modules de l'appli portent « ?v=__V__ » : Node les charge tels quels
@@ -40,7 +40,12 @@ t('20 000 courses au hasard : chauffeur + Speed = prix, identique au portefeuill
 { const g = x => food({ fee: 2, stack: true, stackPct: 20, ...x }), O = Array.from({ length: 400 }, (_, i) => g({ fee: 1 + i / 40, doneAt: i * 10 })), amt = P => O.map(o => cashDue(o, 15, P, .2)), A0 = amt({ from: 1000, sw: [] }), A1 = amt({ from: 1000, sw: [2000] }), A2 = amt({ from: 1000, sw: [2000, 3000] }), old = amt(0);
   t('suspendre : aucune commande terminée avant la pause ne change', O.every((o, i) => o.doneAt >= 2000 || A1[i] === A0[i])); t('suspendre : les suivantes reprennent l’ancien montant', O.every((o, i) => o.doneAt < 2000 || A1[i] === old[i]));
   t('reprendre : ni les commandes d’avant, ni celles de la pause ne changent', O.every((o, i) => o.doneAt >= 3000 ? A2[i] === A0[i] : A2[i] === A1[i])); t('état affiché', paused({ from: 1, sw: [2] }) && !paused({ from: 1, sw: [2, 3] }) && !paused({ from: 0, sw: [] })); }
-{ const H = [{ at: 100, v: 10 }, { at: 200, v: 12 }]; t('changement de commission : les courses déjà terminées gardent leur ancien taux', commAt(H, 15, 50) === 10 && commAt(H, 15, 150) === 12 && commAt(H, 15, 250) === 15 && commAt(H, 15, 0) === 15 && commAt(undefined, 15, 50) === 15); }
+{ // changement de commission : les anciennes dettes gardent leur taux
+  const J = 864e5, H = rateLog(undefined, 15, 20, 10 * J), a = taxi({ total: 10, createdAt: 5 * J, doneAt: 5 * J }), b = taxi({ total: 10, createdAt: 11 * J, doneAt: 11 * J });
+  t('commission 15 → 20 % : ancienne course toujours à 15 %, nouvelle à 20 %', rateAt(a, 20, H) === 15 && rateAt(b, 20, H) === 20 && eq(cashDue(a, rateAt(a, 20, H), 0), 1.5) && eq(cashDue(b, rateAt(b, 20, H), 0), 2));
+  t('sans historique : taux actuel, comme avant', rateAt(a, 15, undefined) === 15 && rateAt(a, 15, [{ at: 0, v: 15 }]) === 15);
+  let K = rateLog([{ at: 0, v: 15 }], 15, 1, J); K = rateLog(K, 1, 18, J + 900); t('saisie chiffre par chiffre (1 puis 18) : une seule ligne', K.length === 2 && K[1].v === 18 && K[0].v === 15, K);
+  t('retour au taux d’origine pendant la saisie : aucune ligne', rateLog(K, 18, 15, J + 2000).length === 1); const L = rateLog(K, 18, 12, 3 * J); t('deux changements : trois périodes', [J / 2, 2 * J, 4 * J].map(x => rateAt({ createdAt: x }, 12, L)).join() === '15,18,12', L); }
 // plus aucune deuxième formule dans les applis
 { const src = ['app', 'admin', 'dispatchadmin', 'fleet', 'statements'].map(f => readFileSync(new URL(`../js/${f}.js`, import.meta.url), 'utf8')).join('\n'); t('aucun autre calcul du montant dû en espèces dans les applis', !/ofBase\(o\) \* comm \/ 100 \* stackF|base\(o\) \* C \/ 100/.test(src)); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

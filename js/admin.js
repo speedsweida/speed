@@ -1,9 +1,10 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
+import { join, putPriv, tidy, left } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
-import { commAt, paused, cashDue, speedPart, oldGap, split } from './money.js?v=__V__';
+import { rateAt, paused, cashDue, speedPart, oldGap, split } from './money.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { SECTIONS, PERMS, ROLES } from './admin-i18n.js?v=__V__';
 import { OWNER_UID } from './config.js?v=__V__';
@@ -78,7 +79,7 @@ export function initAdmin(ctx) {
   const comm = () => ctx.comm();
   const tipA = o => Math.max(0, +o.tip || 0), base = o => split(o, 0).base;
   // formule unique de l'argent (js/money.js) : la même dans Speed Driver, Speed Fleet et les relevés hebdomadaires
-  const grpP = () => ({ from: +(ctx.cfg().grpFrom) || 0, sw: ctx.cfg().grpSw || [] }), grpFrom = () => grpP().from, cmOf = o => commAt(ctx.cfg().commH, comm(), +o.doneAt || 0), dcomm = o => speedPart(o, cmOf(o), grpP());
+  const grpP = () => ({ from: +(ctx.cfg().grpFrom) || 0, sw: ctx.cfg().grpSw || [] }), grpFrom = () => grpP().from, cmOf = o => rateAt(o, comm(), ctx.cfg().commH), dcomm = o => speedPart(o, cmOf(o), grpP());
   // commande envoyée par le restaurant lui-même (téléphone, WhatsApp) : aucune commission sur ses plats, comme sur sa facture
   const rcomOf = o => o.service === 'food' && o.src !== 'store' ? Math.round((+o.sub || 0) * ctx.rcomm(o.rid)) / 100 : 0;
   const commOf = o => dcomm(o) + rcomOf(o);
@@ -113,7 +114,7 @@ export function initAdmin(ctx) {
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
     await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('fleetx', uid), st.del('ids', uid),
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
@@ -559,9 +560,9 @@ export function initAdmin(ctx) {
     return { L, RL, lim0, cs };
   }
   // espèces : la formule unique ne s'applique qu'à partir du moment choisi par le propriétaire (jamais aux anciennes)
-  const GB = { ar: { t: 'حساب النقد الموحّد (طلبات مجمّعة وأكواد خصم)', off: 'الحساب الموحّد غير مفعّل بعد: المبالغ القديمة كما هي (توفير الطلبات المجمّعة يبقى مع السائق). بعد التفعيل يُطبَّق على الطلبات الجديدة فقط، ولا يتغيّر أي رصيد قديم.', b: 'تفعيل الحساب الموحّد من الآن', q: 'تطبيق الحساب الموحّد على الطلبات النقدية المنتهية من الآن؟ لن يتغيّر أي رصيد قديم.', on: d => `الحساب الموحّد مطبّق منذ ${d}. الطلبات الأقدم لم تتغيّر.`, pz: d => `موقوف مؤقتاً منذ ${d}: الطلبات المنتهية بعد هذا الوقت تُحسب بالطريقة القديمة. الطلبات المحسوبة سابقاً لم تتغيّر.`, pa: 'إيقاف مؤقت للطلبات القادمة', re: 'استئناف الحساب الموحّد من الآن', paQ: 'إيقاف الحساب الموحّد للطلبات القادمة؟ الطلبات المنتهية تبقى كما حُسبت.', reQ: 'استئناف الحساب الموحّد للطلبات المنتهية من الآن؟', gap: x => `فرق قديم غير مُطالَب به (للعلم فقط): ${x}` },
-    fr: { t: 'Calcul unique des espèces (commandes groupées et codes promo)', off: 'Le calcul unique n’est pas encore activé : les anciens montants sont gardés (l’économie des commandes groupées reste chez le chauffeur). Une fois activé, il s’applique aux nouvelles commandes seulement ; aucun ancien solde ne change.', b: 'Activer le calcul unique à partir de maintenant', q: 'Appliquer le calcul unique aux commandes en espèces terminées à partir de maintenant ? Aucun ancien solde ne change.', on: d => `Calcul unique appliqué depuis le ${d}. Les commandes plus anciennes n’ont pas changé.`, pz: d => `Suspendu depuis le ${d} : les commandes terminées après cette date suivent l’ancien calcul. Celles déjà comptées n’ont pas changé.`, pa: 'Suspendre pour les prochaines commandes', re: 'Reprendre à partir de maintenant', paQ: 'Suspendre le calcul unique pour les prochaines commandes ? Les commandes déjà terminées gardent leur montant.', reQ: 'Reprendre le calcul unique pour les commandes terminées à partir de maintenant ?', gap: x => `Ancien écart non réclamé (information) : ${x}` },
-    en: { t: 'Single cash calculation (batched orders and promo codes)', off: 'The single calculation is not active yet: old amounts are kept (the batching saving stays with the driver). Once active it applies to new orders only; no old balance changes.', b: 'Use the single calculation from now on', q: 'Apply the single calculation to cash orders finished from now on? No old balance changes.', on: d => `Single calculation applied since ${d}. Older orders did not change.`, pz: d => `Paused since ${d}: orders finished after that use the old calculation. Orders already counted did not change.`, pa: 'Pause for future orders', re: 'Resume from now on', paQ: 'Pause the single calculation for future orders? Finished orders keep their amount.', reQ: 'Resume the single calculation for orders finished from now on?', gap: x => `Old unclaimed difference (information): ${x}` } };
+  const GB = { ar: { t: 'حساب النقد الموحّد (طلبات مجمّعة وأكواد خصم)', off: 'الحساب الموحّد غير مفعّل بعد: المبالغ القديمة كما هي (توفير الطلبات المجمّعة يبقى مع السائق). بعد التفعيل يُطبَّق على الطلبات الجديدة فقط، ولا يتغيّر أي رصيد قديم.', b: 'تفعيل الحساب الموحّد من الآن', q: 'تطبيق الحساب الموحّد على الطلبات النقدية المُنشأة من الآن؟ لن يتغيّر أي رصيد قديم.', on: d => `الحساب الموحّد مطبّق منذ ${d}. الطلبات الأقدم لم تتغيّر.`, pz: d => `موقوف مؤقتاً منذ ${d}: الطلبات المُنشأة بعد هذا الوقت تُحسب بالطريقة القديمة. الطلبات المحسوبة سابقاً لم تتغيّر.`, pa: 'إيقاف مؤقت للطلبات القادمة', re: 'استئناف الحساب الموحّد من الآن', paQ: 'إيقاف الحساب الموحّد للطلبات القادمة؟ الطلبات المنتهية تبقى كما حُسبت.', reQ: 'استئناف الحساب الموحّد للطلبات المُنشأة من الآن؟', gap: x => `فرق قديم غير مُطالَب به (للعلم فقط): ${x}` },
+    fr: { t: 'Calcul unique des espèces (commandes groupées et codes promo)', off: 'Le calcul unique n’est pas encore activé : les anciens montants sont gardés (l’économie des commandes groupées reste chez le chauffeur). Une fois activé, il s’applique aux nouvelles commandes seulement ; aucun ancien solde ne change.', b: 'Activer le calcul unique à partir de maintenant', q: 'Appliquer le calcul unique aux commandes en espèces créées à partir de maintenant ? Aucun ancien solde ne change.', on: d => `Calcul unique appliqué depuis le ${d}. Les commandes plus anciennes n’ont pas changé.`, pz: d => `Suspendu depuis le ${d} : les commandes créées après cette date suivent l’ancien calcul. Celles déjà comptées n’ont pas changé.`, pa: 'Suspendre pour les prochaines commandes', re: 'Reprendre à partir de maintenant', paQ: 'Suspendre le calcul unique pour les prochaines commandes ? Les commandes déjà créées gardent leur calcul.', reQ: 'Reprendre le calcul unique pour les commandes créées à partir de maintenant ?', gap: x => `Ancien écart non réclamé (information) : ${x}` },
+    en: { t: 'Single cash calculation (batched orders and promo codes)', off: 'The single calculation is not active yet: old amounts are kept (the batching saving stays with the driver). Once active it applies to new orders only; no old balance changes.', b: 'Use the single calculation from now on', q: 'Apply the single calculation to cash orders created from now on? No old balance changes.', on: d => `Single calculation applied since ${d}. Older orders did not change.`, pz: d => `Paused since ${d}: orders created after that use the old calculation. Orders already counted did not change.`, pa: 'Pause for future orders', re: 'Resume from now on', paQ: 'Pause the single calculation for future orders? Finished orders keep their amount.', reQ: 'Resume the single calculation for orders created from now on?', gap: x => `Old unclaimed difference (information): ${x}` } };
   const grpBox = () => { const g = GB[lang()] || GB.fr, f = grpFrom(), gap = oldGap(ctx.orders(), cmOf, grpP()); return `<div class="card" id="cgrp"><b>${esc(g.t)}</b><p class="note">${esc(f ? g.on(fdt(f)) : g.off)}</p>${gap > 0.005 ? `<p class="note">${esc(g.gap(eur(gap)))}</p>` : ''}${f && paused(grpP()) ? `<p class="note" id="cgrpoff"><b>${esc(g.pz(fdt(grpP().sw.at(-1))))}</b></p>` : ''}${isOwner() ? (f ? `<button data-aa="c-grpsw">${esc(paused(grpP()) ? g.re : g.pa)}</button>` : `<button data-aa="c-grp">${esc(g.b)}</button>`) : ''}</div>`; };
   function cashSec() {
     const { L, RL, lim0, cs } = cashData(), cp = S.cp, row = (x, kind) => `<tr><td data-l="${esc(t('c_drv'))}"><b>${esc(x.name)}</b>${x.blk ? ` <span class="st s9">${esc(t('c_blk'))}</span>` : ''}</td><td class="n">${x.n}</td>${kind === 'd' ? `<td class="n">${eur(x.coll)}</td>` : ''}<td class="n">${eur(x.due)}</td><td class="n">${eur(x.paid)}</td><td class="n"><b>${eur(x.bal)}</b></td>
@@ -745,7 +746,7 @@ export function initAdmin(ctx) {
     store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).then(() => { if (window.__commLog) window.__commLog('resto', was, v === '' ? null : n, f.dataset.rcm); }).catch(err => alert(err.message || err)); });
   document.addEventListener('change', e => { const r = e.target.closest('#v-admin select[data-role]'); if (r) (S.edit[r.dataset.role] = S.edit[r.dataset.role] || {}).__preset = ROLES[r.value] ? r.value : ''; if (r && ROLES[r.value]) { const pid = r.dataset.role; S.edit[pid] = { ...Object.fromEntries(PERMS.map(p => [p, ROLES[r.value].includes(p)])), __preset: r.value }; $$(`[data-perm][data-pid="${CSS.escape(pid)}"]`).forEach(c => { c.checked = ROLES[r.value].includes(c.dataset.perm); }); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-df]'); if (f) { S.df = S.df || {}; S.df[f.dataset.df] = f.dataset.df === 'per' ? +f.value : f.value; render(); } });
-  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await store().put('pros', f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }, true).catch(x => alert(x.message || x)); });
+  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await putPriv(store(), f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }).catch(x => alert(x.message || x)); });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-afs]'); if (f) { S.f[f.dataset.afs] = f.value; render(); } });
   // villes : enregistrement immédiat à chaque changement (un seul document config/cities)
   document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.tkid) { if (d.open) S.tkOpen = d.dataset.tkid; else if (S.tkOpen === d.dataset.tkid) S.tkOpen = null; } }, true);
@@ -955,8 +956,14 @@ export function initAdmin(ctx) {
   function watch(st) {
     if (!st.isAdmin) return;
     // positions précises : collection pos (seulement l'équipe, la flotte et le client de la course peuvent la lire)
-    const mix = () => { S.allPros = (S.prosRaw || []).map(p => { const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
-    if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); });
+    const mix = () => { S.allPros = (S.prosRaw || []).map(p0 => { let p = join(p0, S.px && S.px[p0.id]); if (S.pw && S.pw[p0.id]) p = { ...p, wk: S.pw[p0.id].wk || {} }; const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
+    if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); order(); });
+    // données privées des chauffeurs (équipe « chauffeurs » ou « finances ») et heures de travail (équipe « chauffeurs »)
+    if (canR('drivers') || canR('finance')) st.watch('prosx', [], d => { S.px = Object.fromEntries((d || []).map(x => [x.id, x])); S.pxOk = true; mix(); order(); }, undefined, () => {});
+    if (canR('drivers')) st.watch('proswk', [], d => { S.pw = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); }, undefined, () => {});
+    // propriétaire, règles v30 en ligne : anciennes fiches rangées une fois (js/priv.js) ; valeurs copiées telles quelles, aucun montant recalculé
+    let busy = false; const order = async () => { if (!isOwner() || !S.pxOk || busy || !st.move) return; const A = (S.prosRaw || []).filter(p => left('pros', p).length), B = (S.fleets || []).filter(x => left('fleets', x).length); if (!A.length && !B.length) return;
+      busy = true; try { await tidy(st, 'pros', A); await tidy(st, 'fleets', B); } catch (e) { console.warn('rangement', e); await new Promise(r => setTimeout(r, 60e3)); } busy = false; };
     // positions GPS précises : écoutées seulement quand la carte est affichée (chaque position envoyée par un chauffeur en course
     // = 1 lecture par onglet d'administration qui l'écoute ; ailleurs, la position approchée des fiches chauffeurs suffit)
     if (can('drivers') || can('orders')) { const sync = () => { const on = S.sec === 'map' && !document.hidden;
@@ -965,7 +972,7 @@ export function initAdmin(ctx) {
       posSync = sync; document.addEventListener('visibilitychange', sync); sync(); }
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
-    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); });
+    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); order(); });
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)

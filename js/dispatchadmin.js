@@ -1,7 +1,7 @@
 // Speed Admin › Smart Dispatch (réglages + simulation comparée à l'ancien système) et › Rentabilité des livraisons.
 // Les indicateurs sont calculés à partir des données réelles disponibles ; quand une donnée manque, on l'indique au lieu d'inventer.
 import { noW } from './num.js?v=__V__';
-import { split, speedPart, commAt } from './money.js?v=__V__';
+import { split, speedPart, rateAt } from './money.js?v=__V__';
 import { initDispatch2, clean2, parsePeak, peakOut } from './dispatch2admin.js?v=__V__';
 const DEF = { auto: true, mode: 'off', engine: 'v1', lead: 10, buffer: 2, radius: 8, maxBatch: 2, batch: true, maxRestKm: 1.5, maxDetourMin: 8, maxExtraDelayMin: 10, bonusPct: 50, offerSec: 45, prio: 'eta' };
 const TX = {
@@ -58,7 +58,7 @@ export function initDispatchAdmin(ctx) {
     const since = per === 'all' ? 0 : Date.now() - (+per) * 864e5, O = ctx.orders().filter(o => o.status === 3 && (o.doneAt || o.createdAt || 0) >= since), food = o => o.service === 'food';
     const grp = O.filter(o => o.stack || o.grp || (o.disp && o.disp.stack)), single = O.length - grp.length;
     // formule unique de l'argent (js/money.js)
-    const K = (ctx.cfg && ctx.cfg()) || {}, from = { from: +K.grpFrom || 0, sw: K.grpSw || [] }, cm = o => commAt(K.commH, ctx.comm(), +o.doneAt || 0), fee = o => split(o, 0).base, margin = o => speedPart(o, cm(o), from) + (food(o) && o.src !== 'store' ? (+o.sub || 0) * ctx.rcomm() / 100 : 0);
+    const K = (ctx.cfg && ctx.cfg()) || {}, from = { from: +K.grpFrom || 0, sw: K.grpSw || [] }, cm = o => rateAt(o, ctx.comm(), K.commH), fee = o => split(o, 0).base, margin = o => speedPart(o, cm(o), from) + (food(o) && o.src !== 'store' ? (+o.sub || 0) * ctx.rcomm() / 100 : 0);
     // heures réelles : arrivée du chauffeur au restaurant (ts.arr) → récupération (ts.pk)
     const waits = O.filter(o => o.ts && o.ts.pk && o.ts.arr).map(o => (o.ts.pk - o.ts.arr) / 60e3).filter(x => x >= 0 && x < 120);
     // à l'heure : livrée avant l'heure promise (préparation annoncée + trajet à 25 km/h + 10 min de marge)
