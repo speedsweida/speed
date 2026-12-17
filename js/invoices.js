@@ -210,7 +210,7 @@ export function initInvoices(ctx) {
   // ---------- Speed Store : finances du restaurant ----------
   function storeHtml(rid) {
     watchStore(rid);
-    const now = Date.now(), wk = weekStart(now), rate = ctx.rate(), cur = computeInvoice({ rid, wk, orders: ctx.orders(), rate });
+    const now = Date.now(), wk = weekStart(now), rate = ctx.rate(), cur = computeInvoice({ rid, wk, orders: ctx.orders(), rate, rateAt: ctx.rateOf });
     const k = (lbl, v, c = '') => `<div class="${c}"><span>${esc(lbl)}</span><b>${esc(v)}</b></div>`;
     const hist = STORE.map(i => `<div class="ivrow"><div><b>${esc(i.no)}</b> ${chip(i.status)}<div class="note">${esc(span(i))} · ${esc(s('n'))} ${i.n}</div><div class="ivamt ${i.netC >= 0 ? 'pos' : 'neg'}">${esc(netTxt(i.netC))} : <b>${esc(m(Math.abs(i.netC)))}</b>${i.status === 'paid' ? ` · ${esc(s('payDone', dfmt(i.payAt), L().pm[i.payMode] || i.payMode))}` : ''}</div></div>
       <div class="ivbtns"><button data-iv="pdf" data-id="${esc(i.id)}">⬇️ ${esc(s('invPdf'))}</button><button data-iv="stmt" data-id="${esc(i.id)}">📄 ${esc(s('stmtBtn'))}</button></div></div>`).join('');

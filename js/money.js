@@ -7,30 +7,47 @@ export const tipC = o => Math.max(0, c100(o.tip));
 export const baseC = o => o.service === 'food' && o.fee != null ? c100(o.fee) : Math.max(0, c100(o.total) + c100(o.cdisc) - tipC(o));
 /** part gardée par le chauffeur sur une commande groupée (0,10 à 1) ; 1 pour une commande seule */
 export const part = o => o.stack ? Math.min(1, Math.max(0, (+o.stackPct || 50) / 100)) : 1;
-/** Commission en vigueur quand la course s'est terminée. H = config/tarifs.commH : [{ at, v }], v = ancien taux, valable AVANT « at ». Sans historique : taux actuel.
- *  Un changement de commission ne touche donc que les courses suivantes ; les dettes déjà comptées gardent leur taux. */
-export const commAt = (H, cur, t) => { for (const x of Array.isArray(H) ? H : []) if (x && t && t < x.at && Number.isFinite(+x.v)) return +x.v; return cur; };
-/** La formule unique s'applique-t-elle à cette course ? P = { from, sw } (config/cash : grpFrom, grpSw) ou seulement la date de départ.
- *  Une commande créée AVANT l'activation garde l'ancien calcul même si elle se termine après : le chauffeur a vu ce gain-là en l'acceptant.
- *  sw : pauses et reprises, dans l'ordre. Chaque course garde pour toujours la règle en vigueur quand elle s'est terminée : suspendre ne recalcule rien. */
-export function unique(o, P) { const from = P && typeof P === 'object' ? +P.from || 0 : +P || 0, t = +o.doneAt || 0; if (!from || t < from || (+o.createdAt && +o.createdAt < from)) return false; return ((P && P.sw) || []).filter(x => x <= t).length % 2 === 0; }
-export const paused = P => !!(P && P.from) && (P.sw || []).length % 2 === 1;
 export function split(o, comm) { const b = baseC(o), dr = Math.round((b - Math.round(b * comm / 100)) * part(o)), t = tipC(o); return { base: b / 100, tip: t / 100, driver: (dr + t) / 100, speed: (b - dr) / 100 }; }
+const born = o => +o.createdAt || +o.doneAt || 0; // toutes les règles d'argent d'une commande sont celles du moment où elle a été créée
+/**
+ * Réglage (%) en vigueur quand la commande a été créée. H : historique [{ at, v }, …] écrit quand le propriétaire change ce réglage (premier élément :
+ * valeur d'avant, at = 0). Sans historique : valeur actuelle. Un nouveau taux ne recalcule donc jamais une ancienne commande.
+ */
+export function rateAt(o, cur, H) { if (!Array.isArray(H) || H.length < 2) return cur; const t = born(o); for (let i = H.length - 1; i >= 0; i--) if (t >= (+H[i].at || 0)) return i === H.length - 1 ? cur : H[i].v; return H[0].v; }
+const val = v => v === null || v === undefined || v === '' || !Number.isFinite(+v) ? null : +v;
+/** nouvel historique après un changement de `was` à `v` (null : pas de taux propre) ; les frappes d'une même saisie (60 s) ne font qu'une ligne */
+export function rateLog(H, was, v, now = Date.now()) { const L = Array.isArray(H) && H.length ? H.map(x => ({ at: +x.at || 0, v: val(x.v) })) : [{ at: 0, v: val(was) }], z = L[L.length - 1], n = val(v);
+  if (L.length > 1 && now - z.at < 60e3) z.v = n; else if (z.v !== n) L.push({ at: now, v: n }); if (L.length > 1 && L[L.length - 1].v === L[L.length - 2].v) L.pop(); return L.length > 60 ? [{ ...L[L.length - 60], at: 0 }, ...L.slice(-59)] : L; }
+/** Commission (%) du restaurant sur les plats d'une commande : la sienne, sinon celle des restaurants, sinon la générale — au moment de la commande, comme sa facture. */
+export function restoRate(o, r, cfg, comm) {
+  const own = val(r ? rateAt(o, r.comm, r.commH) : null); if (own !== null) return Math.min(50, Math.max(0, own));
+  const C = cfg || {}, g = val(rateAt(o, C.rcomm, C.rcommH)); return g !== null ? g : rateAt(o, comm, C.commH);
+}
+/**
+ * La formule unique s'applique-t-elle à cette commande ? P = { from, sw } (config/cash : grpFrom, grpSw) ou seulement la date de départ.
+ * sw : suspensions et reprises, dans l'ordre. Chaque commande garde pour toujours la règle en vigueur à sa création : suspendre ne recalcule rien.
+ */
+export function unique(o, P) { const from = P && typeof P === 'object' ? +P.from || 0 : +P || 0, t = born(o); return !!from && t >= from && ((P && P.sw) || []).filter(x => x <= t).length % 2 === 0; }
+export const paused = P => !!(P && P.from) && (P.sw || []).length % 2 === 1;
 /**
  * Ce que le chauffeur doit reverser à Speed pour une course payée en ESPÈCES (0 si annulée, non terminée ou payée par le solde).
- * from : période { from, sw } ou date (ms) à partir de laquelle la formule unique s'applique, fixée une seule fois par le propriétaire (config/cash.grpFrom).
- * Avant cette date — ou tant qu'elle n'est pas fixée — CHAQUE appli garde son ancien montant, au centime : aucun ancien solde ne change, dans aucune appli.
- * drvPart : part groupée, donnée par Speed Driver et Speed Fleet seulement (ancien calcul : prix, code promo rajouté × commission × part) ; sans elle,
- * ancien calcul de Speed Admin. Ces deux anciens calculs diffèrent pour les commandes groupées et les codes
- * promo ; les réunir rétroactivement relèverait la dette des chauffeurs et pourrait les bloquer (limite d'espèces). L'écart est affiché à part (oldGap).
+ * P : période de la formule unique, voir unique(). Avant l'activation, ou pendant une suspension, CHAQUE appli garde son ancien montant, au centime :
+ * aucun ancien solde ne change, dans aucune appli. drvPct : part groupée par défaut, donnée par Speed Driver et Speed Fleet seulement.
  */
-export function cashDue(o, comm, from, drvPart = null) {
+export function cashDue(o, comm, P, drvPct) {
   if (o.status !== 3 || o.paid === 'wallet') return 0;
-  return unique(o, from) ? split(o, comm).speed : drvPart != null ? baseC(o) / 100 * comm / 100 * drvPart : legacy(o, comm);
+  return unique(o, P) ? split(o, comm).speed : drvPct ? legacyDrv(o, comm, drvPct) : legacy(o, comm);
 }
+/** ancien calcul de Speed Driver et Speed Fleet (drvPct : part groupée par défaut). Gardé pour les anciennes commandes : la dette affichée au
+ *  chauffeur ne monte jamais toute seule, et personne n'est bloqué par la limite d'espèces à cause d'un nouveau calcul. */
+const legacyDrv = (o, comm, pct) => baseC(o) / 100 * comm / 100 * (o.stack ? (+o.stackPct || pct) / 100 : 1);
 /** ancien calcul de Speed Admin : ni la part des commandes groupées, ni la réduction du code promo */
 const legacy = (o, comm) => Math.round((o.service === 'food' && o.fee != null ? c100(o.fee) : Math.max(0, c100(o.total) - tipC(o))) * comm / 100) / 100;
 /** Recette de Speed sur la livraison : montant réellement réclamé (même règle de date pour les espèces). */
-export const speedPart = (o, comm, from) => o.paid === 'wallet' || o.status !== 3 ? split(o, comm).speed : cashDue(o, comm, from);
-/** Écart non réclamé sur les anciennes commandes en espèces (groupées, codes promo) : information seulement. */
-export const oldGap = (orders, comm, from) => orders.reduce((a, o) => { const c = typeof comm === 'function' ? comm(o) : comm; return a + (o.status === 3 && o.paid !== 'wallet' ? split(o, c).speed - cashDue(o, c, from) : 0); }, 0);
+export const speedPart = (o, comm, P) => o.paid === 'wallet' || o.status !== 3 ? split(o, comm).speed : cashDue(o, comm, P);
+/**
+ * Écarts historiques, pour vérification seulement : commandes en espèces de l'ancien calcul où Speed Admin, Speed Driver et le calcul unique ne donnent pas
+ * le même montant (groupées, codes promo). Rien n'est réclamé ni corrigé. rate : commission de chaque commande.
+ */
+export const oldGaps = (orders, rate, P, pct = 50) => orders.filter(o => o.status === 3 && o.paid !== 'wallet' && o.pid && !unique(o, P))
+  .map(o => { const c = rate(o); return { o, adm: legacy(o, c), drv: Math.round(legacyDrv(o, c, pct) * 100) / 100, one: split(o, c).speed }; }).filter(x => Math.abs(x.adm - x.one) > 0.005 || Math.abs(x.drv - x.one) > 0.005);
