@@ -1,27 +1,29 @@
 # Publication de la version finale (PR #71)
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, la confidentialité prévue par #41 et #65, et ce qui a été fusionné entre-temps : nouveau design de Speed Go (#75), nouveau design de Speed Driver et fin du retrait manuel (#73, #74).
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, #76, #77, toutes les protections de #41 et #65, et ce qui est déjà en ligne : nouveau design de Speed Go (#75) et de Speed Driver (#73, #74), attribution de #76 (fusionnée le 17/12 à 18 h 42), remplacée ici par un moteur plus léger.
 
 **État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
 ## Avant
-- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `cb978fc`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #69, #70, #72, #76, #77 ou #78 : même contenu.
+- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `25e6dbd`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #41, #65, #69, #70, #72 ou #77 : même contenu.
 - Ne pas changer de commission entre les étapes 3 et 7.
 
 ## Ordre exact
 | # | Étape | Qui | Durée |
 |---|---|---|---|
-| 1 | **Sauvegarde complète** : GitHub › Actions › « Sauvegarde Speed » › Run workflow (case « tout » = 1 une fois #71 fusionnée ; avant, la sauvegarde quotidienne contient 8 jours). Fichier chiffré, gardé 30 jours. Noter la version en ligne (Speed Admin, ou `speedsweida.com/v.json`) | Claude, après accord | 5 min |
+| 1 | **Sauvegarde complète** : GitHub › Actions › « Sauvegarde Speed » › Run workflow, case « tout » = 1. Elle est chiffrée, gardée 30 jours, puis **restaurée et comparée champ par champ** dans une base isolée, où le rangement et son retour arrière sont répétés. Tout doit être vert (fait le 17/12 à 19 h 18 : 410 documents identiques). Noter la version en ligne (`speedsweida.com/v.json`) | Claude, après accord | 5 min |
 | 2 | **Copie des règles en ligne** : console Firebase › Firestore › Règles, tout copier dans un fichier. La version en ligne doit être **v29-2026-12-15** (constaté le 17/12/2026) ; sinon s'arrêter | propriétaire | 2 min |
 | 3 | **Fusionner #71**, heure creuse (matin, hors repas) | après accord écrit | 1 min |
 | 4 | Le service `speed-security` s'installe seul, puis le site après les tests | automatique | 30 à 40 min |
 | 5 | **Contrôles** ci-dessous | propriétaire | 15 min |
 | 6 | **Publier les règles v30-2026-12-17** : `speedsweida.com/rules.html`, Copier, console Firebase, Publier. Seulement quand le nouveau site est en ligne | propriétaire | 2 min |
 | 7 | `rules.html` affiche v30 en vert ; ouvrir Speed Fleet, Speed Driver et Speed Admin | propriétaire | 5 min |
-| 8 | Après 48 h sans problème : Speed Admin, accueil › « Les déplacer à l'abri » (données privées des anciennes fiches). Aucune valeur ne change | propriétaire | 1 min |
+| 8 | **Le même jour** : refaire l'étape 1 (sauvegarde après les règles), puis Speed Admin, accueil › « Les déplacer à l'abri ». Aucune valeur ne change ; en cas de valeurs différentes, rien n'est effacé et Speed Admin demande | propriétaire | 5 min |
 | 9 | Quand vous le décidez : Speed Admin › Espèces › « Activer le calcul unique ». Commandes créées ensuite seulement | propriétaire | 1 min |
 
-**Pourquoi les règles passent après le site :** avec v30, un employé de flotte sans le droit « Comptes » ne lit plus les commandes complètes. Le nouveau site passe par le serveur ; l'ancien, non. Le nouveau site fonctionne aussi avec v29 : personne n'est coupé.
+**Pourquoi les règles passent après le site :** avec v30, un employé de flotte sans le droit « Comptes » ne lit plus les commandes complètes. Le nouveau site passe par le serveur ; l'ancien, non. Le nouveau site fonctionne aussi avec v29 : personne n'est coupé. **Entre les étapes 3 et 6, n'inviter aucun employé de flotte** (il n'y en a aucun aujourd'hui) : tant que les anciennes règles sont en ligne, elles laissent un employé lire la fiche entière, comme aujourd'hui.
+
+**Aucune attente de 48 h :** dès l'étape 6, les anciennes finances sont fermées aux employés et à l'équipe sans « Finances », même avant l'étape 8. L'équipe « Chauffeurs » sans « Finances » retrouve la liste des flottes après l'étape 8.
 
 ## Pourquoi l'attribution ne s'arrête jamais
 - Entre 3 et 4, les anciennes applis envoient les mêmes événements ; le nouveau service y répond. Une offre déjà envoyée reste valable jusqu'à sa fin, une course acceptée n'est jamais touchée.
@@ -35,14 +37,21 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 |---|---|---|
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent | 1 min |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant | 1 min |
-| Règles | Console › Règles, recoller la copie de l'étape 2, Publier. **En premier** si l'on revient aussi à l'ancien site | 2 min |
+| Règles | **Avant l'étape 8 seulement** : console › Règles, recoller la copie de l'étape 2, Publier. **Après l'étape 8 : garder v30**, l'ancien site fonctionne avec | 2 min |
+| Données privées | Speed Admin › Centre technique › « Annuler le rangement des flottes » : les comptes ACTUELS sont recopiés pour l'ancien site, toujours invisibles pour les employés. Les valeurs d'origine restent archivées | 1 min |
 | Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`cb978fc8` ou plus récent) | 5 min |
 | Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
-| Tout | dans l'ordre : règles, site, serveur | 10 min |
+| Tout | avant l'étape 8 : règles, site, serveur ; après : données privées, site, serveur (règles v30 gardées) | 10 min |
 
 Les commandes en cours ne sont pas touchées : les champs et collections ajoutés (`dm`, `dq`, `dlock`, `commH`, `rcommH`, `grpSw`, `prosx`, `proswk`, `fleetx`) sont ignorés par l'ancienne version et restent dans la base.
 
-**Deux limites du retour à l'ancien site :** après l'étape 8, l'ancienne version ne voit plus les données déplacées (elles restent enregistrées) : c'est pourquoi cette étape attend 48 h. Après l'étape 9, l'ancienne version réaffiche les anciens montants : utiliser la suspension plutôt que le retour.
+**Limites du retour à l'ancien site après l'étape 8 :** les finances des flottes y sont lisibles mais plus modifiables ; les données privées des chauffeurs (dates des documents, domicile, limite d'espèces personnelle, heures) restent à l'abri et ne s'y affichent plus : la limite générale s'applique. Après l'étape 9, l'ancienne version réaffiche les anciens montants : utiliser la suspension plutôt que le retour.
+
+## Suppression d'une flotte
+Comptes (`fleetx`), véhicules et contrats (`fleetarch`), commandes et journal sont conservés ; les accès de la flotte et de ses employés sont coupés dans la même opération. Aucune règle ne permet d'effacer ces archives. La durée légale de conservation reste à décider par le propriétaire.
+
+## Règlement hebdomadaire des chauffeurs : à régler avant le premier versement
+Depuis #74 (déjà en ligne), l'appli annonce « Speed vous verse votre solde tous les 7 jours », et le bouton de retrait a disparu. Or Speed Admin ne peut pas enregistrer ce versement : les règles ne laissent l'équipe débiter un solde que pour une facture de restaurant, un achat refusé ou un remboursement (constaté par un essai, `tests/migration.test.mjs`). Un chauffeur payé garderait donc son solde, avec un risque de double paiement. Les restaurants ne sont pas concernés (facture hebdomadaire). Rien n'a été ajouté sans décision du propriétaire.
 
 ## Surveillance
 La surveillance existante reste active (contrôle automatique et retour automatique du site si une appli ne démarre plus). Entre 3 et 6, elle signale « règles pas à jour » : c'est normal. Pendant 48 h, regarder aussi le quota Firebase.

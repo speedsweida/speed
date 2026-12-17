@@ -12,5 +12,9 @@ with sync_playwright() as p:
     A.click('[data-asec="drivers"]'); A.wait_for_timeout(500); A.click('[data-af="drivers"][data-v="approved"]'); A.wait_for_timeout(500); assert '2020-01-01' in A.text_content('#v-admin'), 'alerte de document expiré toujours affichée à l’équipe'
     F=ctx.new_page(); F.on('pageerror',lambda e:errs.append(str(e)[:200])); route(F); F.add_init_script("sessionStorage.setItem('osgo-demo-uid','flX');sessionStorage.setItem('osgo-demo-user','flX@t')"); F.goto('http://localhost:8766/?app=fleet'); F.wait_for_timeout(2500); F.click('[data-ft="5"]'); F.wait_for_timeout(500)
     assert F.input_value('#fshare')=='33', F.input_value('#fshare'); assert '2:05' in F.inner_text('#fpane'), 'heures de travail conservées'; F.fill('#fshare','35'); F.click('[data-fac="share"]'); F.wait_for_timeout(600); d=db(F); assert d['fleetx']['flX']['share']==35 and 'share' not in d['fleets']['flX']
+    # retour arrière (Centre technique) : comptes ACTUELS recopiés, puis suppression de la flotte avec archives
+    A.bring_to_front(); A.click('[data-asec="tech"]'); A.wait_for_timeout(500); A.click('#auntidy summary'); A.click('[data-aa="untidy"]'); A.wait_for_timeout(900); d=db(A); assert d['fleets']['flX']['share']==35 and d['fleetx']['flX']['share']==35 and d['privstate']['fleets']['done'] is False and 'cashMax' not in d['pros']['d0'], d['fleets']['flX']
+    assert d['migr']['fleets_flX']['hist'][0]['from']['share']==33, 'valeurs d’origine archivées'
+    A.click('[data-asec="fleets"]'); A.wait_for_timeout(400); A.click('[data-aa="ask"][data-id="flX"]'); A.wait_for_timeout(300); A.click('[data-aa="f-del"][data-id="flX"]'); A.wait_for_timeout(900); d=db(A); assert 'flX' not in d['fleets'] and d['fleetx']['flX']['exp'][0]['amt']==12.5 and d['fleetarch']['flX']['f']['name'] and d['deleted']['flX']['fleetRetired'] is True
     print('errs',errs); b.close(); assert not errs
 print('OK tprive')

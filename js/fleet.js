@@ -142,12 +142,13 @@ export function initFleet(ctx) {
     if (!own() && st().mode === 'firebase') { const r = await fetch(ctx.secUrl + '/f/ops', { method: 'POST', headers: { Authorization: 'Bearer ' + await st().token(), 'Content-Type': 'application/json' }, body: JSON.stringify({ veh: { op, v } }) }), j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.error || String(r.status)); if (limited()) opsLoad(); return; }
     await st().txn([['fleets', uid]], ([f]) => { if (!f) throw new Error('flotte'); return [['fleets', uid, { vehicles: vehApply(f.vehicles, op, v) }, true]]; });
   }
+  let uidOff = null;
   function start(id) {
-    uid = id;
+    uid = id; const me0 = st().uid, gen0 = opsGen; if (uidOff) uidOff(); uidOff = st().watchUid ? st().watchUid(u => { if (u !== me0) lock(); }) : null; // autre compte connecté (autre onglet) : données effacées
     if (limited()) { opsLoad(true); clearInterval(opsT); opsT = setInterval(() => opsLoad(), 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) opsLoad(); }); }
-    else { let a = null, x = null; const mix = () => { F = join(a, x); ctx.rerender(); }, off = e => { if (/permission/i.test(String((e && e.code) || e))) { a = x = null; mix(); } }; st().watchDoc('fleets', uid, d => { a = d; mix(); }, off); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => { x = null; mix(); }); } // finances : document privé
+    else { let a = null, x = null; const mix = () => { if (gen0 !== opsGen) return; F = join(a, x); ctx.rerender(); }, off = e => { if (/permission/i.test(String((e && e.code) || e))) { a = x = null; mix(); } }; st().watchDoc('fleets', uid, d => { a = d; mix(); }, off); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => { x = null; mix(); }); } // finances : document privé
     if (own()) { st().watch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); st().watch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
-    let raw = [], POS = {}, HRS = {}; const mix = () => { drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
+    let raw = [], POS = {}, HRS = {}; const mix = () => { if (gen0 !== opsGen) return; drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     st().watch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
     if (P('drivers') || P('accounts')) st().watch('proswk', [['fleet', '==', uid]], d => { HRS = Object.fromEntries((d || []).map(x => [x.id, x.wk || {}])); mix(); }, undefined, () => {}); // heures de travail
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
