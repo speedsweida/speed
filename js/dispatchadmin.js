@@ -58,7 +58,7 @@ export function initDispatchAdmin(ctx) {
     const since = per === 'all' ? 0 : Date.now() - (+per) * 864e5, O = ctx.orders().filter(o => o.status === 3 && (o.doneAt || o.createdAt || 0) >= since), food = o => o.service === 'food';
     const grp = O.filter(o => o.stack || o.grp || (o.disp && o.disp.stack)), single = O.length - grp.length;
     // formule unique de l'argent (js/money.js)
-    const from = +(ctx.cfg && ctx.cfg().grpFrom) || 0, cAt = o => rateAt(o, ctx.comm(), ctx.cfg && ctx.cfg().commH), fee = o => split(o, 0).base, margin = o => speedPart(o, cAt(o), from) + (food(o) && o.src !== 'store' ? (+o.sub || 0) * ctx.rcomm() / 100 : 0);
+    const K = (ctx.cfg && ctx.cfg()) || {}, from = { from: +K.grpFrom || 0, sw: K.grpSw || [] }, cAt = o => rateAt(o, ctx.comm(), ctx.cfg && ctx.cfg().commH), fee = o => split(o, 0).base, margin = o => speedPart(o, cAt(o), from) + (food(o) && o.src !== 'store' ? (+o.sub || 0) * ctx.rcommOf(o) / 100 : 0);
     // heures réelles : arrivée du chauffeur au restaurant (ts.arr) → récupération (ts.pk)
     const waits = O.filter(o => o.ts && o.ts.pk && o.ts.arr).map(o => (o.ts.pk - o.ts.arr) / 60e3).filter(x => x >= 0 && x < 120);
     // à l'heure : livrée avant l'heure promise (préparation annoncée + trajet à 25 km/h + 10 min de marge)

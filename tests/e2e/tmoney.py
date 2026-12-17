@@ -44,6 +44,13 @@ with sync_playwright() as p:
     A = admin(); a1 = cell(A); d1 = driver(); print('Après une nouvelle commande groupée : attendu', round(want, 2), '| Admin', round(a1 / R, 2), '| Driver', round(d1, 2), '| formule (Fleet, relevé)', round(calc, 2))
     assert abs(a1 / R - want) < .02 and abs(d1 - wantD) < .02 and abs(calc - want) < .001
     A.screenshot(path='/tmp/money_admin.png'); w = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); assert not w.get('cashset') and not w.get('wallets') and all(w['orders'][k] == {**OLD[k]} for k in OLD), 'données modifiées'
+    # écarts historiques : liste à part, pour vérification (groupée et code promo), jamais la nouvelle commande
+    g = A.locator('#cgap'); assert '(2)' in g.locator('summary').inner_text(), g.inner_text(); g.locator('summary').click(); A.locator('#cgrp').screenshot(path='/tmp/money_gap.png')
+    # suspension par le propriétaire : soldes inchangés ; une commande créée ensuite revient à l'ancien calcul, les autres gardent leur montant
+    A.click('[data-aa="c-grpsw"]'); A.wait_for_timeout(700); db = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); c = db['config']['cash']; assert c['grpFrom'] == fr and len(c['grpSw']) == 1 and A.locator('#cgrpoff').is_visible(), c
+    assert abs(cell(A) - a1) < 1, 'la suspension a changé un solde'; A.close()
+    s = ctx.new_page(); route(s); s.goto('http://localhost:8766/legal.html'); sw = c['grpSw'][0]; db['orders']['apres'] = od(10, **F, sub=50, fee=30, total=80, stack=True, stackPct=20, doneAt=sw + 900, createdAt=sw + 500); s.evaluate("d=>localStorage.setItem('osgo-demo-db',d)", json.dumps(db)); s.close()
+    A = admin(); a2 = cell(A); d2 = driver(); print('Suspendu, puis une commande : Admin', round(a2 / R, 2), '| Driver', round(d2, 2)); assert abs(a2 / R - want - 4.5) < .02 and abs(d2 - wantD - .9) < .02
     A.set_viewport_size({'width': 360, 'height': 740}); A.evaluate("localStorage.setItem('osgo-lang','ar')"); A.close()
     print('errs', errs); b.close(); assert not errs
 print('Argent unifié OK')

@@ -105,7 +105,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 // mots d'une course de taxi quand ils existent
 const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 // proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
-// P : jetons du chauffeur, déjà lus par l'attribution (elle a aussi inscrit l'envoi dans pushlog, avec l'offre)
+// P : jetons du chauffeur, déjà lus par l'attribution (une offre ne s’écrit qu’une fois : une seule notification)
 export const offerNotify = (env, deps) => async (pid, o, until, P) => { if (!P) return; const db = rest(env, deps.fetch || fetch); await sendTo(env, deps, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
 
 // ---------- événements (vérifiés dans la base) ----------
@@ -132,7 +132,8 @@ export async function pushEvent(env, deps, tok, b) {
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
+    // (offre du serveur, « srv » : déjà notifiée au moment où elle a été écrite)
+    if (o.status === 0 && o.disp && o.disp.pid && !o.disp.srv && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
@@ -143,6 +144,10 @@ export async function pushEvent(env, deps, tok, b) {
     // course finie ou annulée : le chauffeur est libre, la commande qui attend depuis le plus longtemps est cherchée tout de suite
     if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
     return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto }];
+  } else if (type === 'free') {
+    // un chauffeur passe en ligne : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
+    if (id !== me) return [403, 'non autorisé']; let r = {}; try { r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
+    return [200, { sent: 0, offers: r.offers || 0 }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];

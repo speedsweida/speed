@@ -1,7 +1,7 @@
 // Argent : formule unique (js/money.js) comparée au relevé hebdomadaire, au portefeuille (paiements réels) et à l'ancien calcul. Données fictives.
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { split, cashDue, speedPart, oldGap, rateAt, rateLog } from '../js/money.js';
+import { split, cashDue, speedPart, oldGaps, rateAt, rateLog, restoRate, paused } from '../js/money.js';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x)?.slice(0, 400)); };
 globalThis.window = globalThis.window || {}; globalThis.document = globalThis.document || { addEventListener() {}, querySelector: () => null };
 // les modules de l'appli portent « ?v=__V__ » : Node les charge tels quels
@@ -24,7 +24,19 @@ t('Speed Driver : après l’activation, même montant que Speed Admin', eq(cash
   let K = rateLog([{ at: 0, v: 15 }], 15, 1, J); K = rateLog(K, 1, 18, J + 900); t('saisie chiffre par chiffre (1 puis 18) : une seule ligne', K.length === 2 && K[1].v === 18 && K[0].v === 15, K);
   t('retour au taux d’origine pendant la saisie : aucune ligne', rateLog(K, 18, 15, J + 2000).length === 1); const L = rateLog(K, 18, 12, 3 * J); t('deux changements : trois périodes', [J / 2, 2 * J, 4 * J].map(x => rateAt({ createdAt: x }, 12, L)).join() === '15,18,12', L); }
 t('commande déjà en cours à l’activation de la formule : ancien calcul jusqu’au bout', eq(cashDue(food({ stack: true, stackPct: 20, createdAt: 50, doneAt: 200 }), 15, 100), .3) && eq(cashDue(food({ stack: true, stackPct: 20, createdAt: 150, doneAt: 200 }), 15, 100), 1.66), cashDue(food({ stack: true, stackPct: 20, createdAt: 150, doneAt: 200 }), 15, 100));
-t('écart ancien affiché pour information', eq(oldGap([food({ stack: true, stackPct: 20 }), food(), food({ stack: true, stackPct: 20, paid: 'wallet' })], 15, 0), 1.36), oldGap([food({ stack: true, stackPct: 20 })], 15, 0));
+{ const G = oldGaps([food({ stack: true, stackPct: 20 }), food(), food({ stack: true, stackPct: 20, paid: 'wallet' }), taxi({ total: 2, cdisc: 1 })], () => 15, 0); t('écarts historiques : seulement les commandes concernées, trois montants côte à côte', G.length === 2 && eq(G[0].adm, .3) && eq(G[0].drv, .06) && eq(G[0].one, 1.66) && eq(G[1].adm, .3) && eq(G[1].drv, .45) && eq(G[1].one, .45), G);
+  t('écarts historiques : une commande de la nouvelle formule n’y figure jamais', oldGaps([food({ stack: true, stackPct: 20, createdAt: 9 })], () => 15, { from: 5 }).length === 0); }
+{ // commission d'un restaurant modifiée : les anciennes commandes gardent leur taux (propre au restaurant, des restaurants, ou général)
+  const J = 864e5, a = food({ createdAt: 5 * J, doneAt: 5 * J }), b = food({ createdAt: 11 * J, doneAt: 11 * J }), R0 = { comm: 12 }, R1 = { comm: 8, commH: rateLog(undefined, 12, 8, 10 * J) };
+  t('restaurant 12 → 8 % : ancienne commande à 12 %, nouvelle à 8 %', restoRate(a, R1, { rcomm: 10 }, 15) === 12 && restoRate(b, R1, { rcomm: 10 }, 15) === 8 && restoRate(a, R0, { rcomm: 10 }, 15) === 12);
+  const R2 = { comm: null, commH: rateLog(undefined, 12, null, 10 * J) }, R3 = { comm: 9, commH: rateLog(undefined, null, 9, 10 * J) }; t('taux propre supprimé ou ajouté : l’ancienne commande ne bouge pas', restoRate(a, R2, { rcomm: 10 }, 15) === 12 && restoRate(b, R2, { rcomm: 10 }, 15) === 10 && restoRate(a, R3, { rcomm: 10 }, 15) === 10 && restoRate(b, R3, { rcomm: 10 }, 15) === 9);
+  const C = { rcomm: 14, rcommH: rateLog(undefined, null, 14, 10 * J), commH: rateLog(undefined, 15, 20, 8 * J) }; t('commission des restaurants puis générale modifiées : chaque commande à son taux', restoRate(a, {}, C, 20) === 15 && restoRate({ createdAt: 9 * J }, {}, C, 20) === 20 && restoRate(b, {}, C, 20) === 14);
+  t('sans historique : taux actuel, comme en ligne aujourd’hui', restoRate(a, { comm: '' }, {}, 15) === 15 && restoRate(a, null, { rcomm: 0 }, 15) === 0);
+  const { rateFn } = await import('../js/invcalc.js'); const log = [{ k: 'resto', rid: 'r', from: 12, v: 8, at: 10 * J }], f = rateFn('r', { comm: 8 }, { rcomm: 10, comm: 15 }, log); t('même taux que la facture hebdomadaire, avant et après', f(a) === restoRate(a, R1, { rcomm: 10 }, 15) && f(b) === restoRate(b, R1, { rcomm: 10 }, 15)); }
+{ // suspendre puis reprendre la formule unique
+  const g = x => food({ stack: true, stackPct: 20, createdAt: x, doneAt: x + 50 }), P = { from: 100, sw: [200, 300] }, v = x => cashDue(g(x), 15, P); t('suspension : seulement les commandes créées pendant la suspension reviennent à l’ancien calcul', eq(v(50), .3) && eq(v(150), 1.66) && eq(v(250), .3) && eq(v(350), 1.66), [50, 150, 250, 350].map(v));
+  t('créée avant la suspension, terminée après : montant inchangé', eq(cashDue(g(180), 15, { from: 100, sw: [200] }), cashDue(g(180), 15, { from: 100, sw: [] })));
+  t('ajouter une suspension ne change aucune commande existante', [10, 120, 199].every(x => cashDue(g(x), 15, { from: 100, sw: [] }) === cashDue(g(x), 15, { from: 100, sw: [200] })) && paused({ from: 1, sw: [2] }) && !paused({ from: 1, sw: [2, 3] }) && !paused({ from: 0, sw: [2] })); }
 t('annulée, refusée, en cours ou payée par solde : rien à reverser en espèces', [{ status: -1 }, { status: 0 }, { status: 1 }, { status: 2 }, { paid: 'wallet' }].every(x => cashDue(food({ stack: true, stackPct: 20, ...x }), 15, 1) === 0));
 t('remboursement du client par Speed : la part du chauffeur et ce qu’il reverse ne changent pas', eq(cashDue(food({ refund: { amt: 7 } }), 15, 1), cashDue(food(), 15, 1)));
 t('pourboire : entièrement au chauffeur', eq(split(taxi({ total: 4, tip: 1 }), 15).driver, 3.55) && eq(split(taxi({ total: 4, tip: 1 }), 15).speed, .45));
