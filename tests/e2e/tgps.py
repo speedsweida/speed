@@ -58,9 +58,9 @@ with sync_playwright() as p:
         ok(f'statut {stt} : identique dans Go, Admin et Support', o['status']==stt and go in g and ad in a and su.lower() in s.lower() and (stt != 1 or '99 530 SYP' in s.replace('\u202f',' ').replace('\xa0',' ')), [o['status'],g[:160],s[:200]])
         if stt<3: ok(f'statut {stt} : Fleet voit la course en cours', 'ourse' in f, f[:200])
     ok('montant identique du début à la fin', z.evaluate(DB+".orders.tx.total")==7.4); D.bring_to_front(); D.wait_for_timeout(6000); ok('course finie : le client ne peut plus voir le chauffeur', z.evaluate(DB+".pos.drvX.vis")==[], z.evaluate(DB+".pos.drvX")); ctx.close()
-    # 8) repas : proposé sans l'équipe
+    # 8) repas : chauffeur cherché 10 min avant, pas dès l'acceptation
     ctx,z=world({'food':0,'rst':'accepted','online':1}); z.evaluate("(()=>{const d="+DB+";Object.assign(d.orders.fd,{prep:25,prepAt:Date.now(),createdAt:Date.now()-60000});localStorage.setItem('osgo-demo-db',JSON.stringify(d))})()"); D=page(ctx,'drvX','?app=driver'); G=page(ctx,'cliX','?app=go'); G.wait_for_timeout(5000)
-    ok('repas accepté par le restaurant : proposé automatiquement', (z.evaluate(DB+".orders.fd.disp") or {}).get('pid')=='drvX'); ctx.close()
+    ok('repas prêt dans 25 min : pas encore proposé', not z.evaluate(DB+".orders.fd.disp")); z.evaluate("(()=>{const d="+DB+";d.orders.fd.prepAt=Date.now()-15.2*60000;localStorage.setItem('osgo-demo-db',JSON.stringify(d))})()"); G.wait_for_timeout(5000); dd=z.evaluate(DB+".orders.fd.disp"); ok('10 min avant : proposé automatiquement', dd and dd['pid']=='drvX', dd); ctx.close()
     b.close()
 if errs or bad: print('errs [',errs[:5],bad,']'); sys.exit(1)
 print('OK tgps')
