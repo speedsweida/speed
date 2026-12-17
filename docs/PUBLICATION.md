@@ -7,7 +7,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 ## Ordre exact
 | # | Étape | Qui | Durée | Pourquoi dans cet ordre |
 |---|---|---|---|---|
-| 1 | **Sauvegarde** : GitHub › Actions › « Sauvegarde ». Noter la version en ligne (`126e47c`) | propriétaire ou Claude | 5 min | point de retour |
+| 1 | **Sauvegarde** : GitHub › Actions › « Sauvegarde ». Noter la version en ligne (`bb3e379`, soit #67, au 17/12/2026) | propriétaire ou Claude | 5 min | point de retour |
 | 2 | **Garder une copie des règles Firebase en ligne** : console Firebase › Firestore › Règles, copier tout le texte dans un fichier. `speedsweida.com/rules.html` indique la version. Plus récente que v29 : s'arrêter | propriétaire | 2 min | point de retour |
 | 3 | **Fusionner #71**, heure creuse (matin, hors repas) | après accord écrit | 1 min | une seule fusion, rien d'autre |
 | 4 | Le **service** `speed-security` s'installe seul | automatique | 1 à 2 min | il comprend les anciennes applis encore ouvertes |
@@ -28,8 +28,8 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 | Partie | Comment | Durée |
 |---|---|---|
 | Attribution seule | Speed Admin › Smart Dispatch, décocher la case : les téléphones reprennent | 1 min |
-| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro `126e47c0` | 5 min |
-| Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre une seule tâche `*/2 * * * *` | 3 min |
+| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro `bb3e379f` | 5 min |
+| Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
 | Règles Firebase | Console › Règles, recoller la copie de l'étape 2, Publier | 2 min |
 | Tout | dans l'ordre : règles, site, serveur | 10 min |
 
