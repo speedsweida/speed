@@ -437,7 +437,7 @@ function lockBox(role) {
     : `<button data-chopen="1" data-role="${role}">✏️ ${esc(t('chAsk'))}</button>`);
 }
 document.addEventListener('click', async e => {
-  const df = e.target.closest('[data-dfl]'); if (df) { df.disabled = true; try { const r = await driverFleetAction(df.dataset.dfl, store, UID, me, lang); if (r) { Object.assign(me, r); ls.set('osgo-pro', JSON.stringify(me)); render(); } } catch (x) { console.warn(x); const er = document.getElementById('dflerr'); if (er) er.textContent = t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } df.disabled = false; return; }
+  const df = e.target.closest('[data-dfl]'); if (df) { df.disabled = true; try { const r = await driverFleetAction(df.dataset.dfl, store, UID, me, lang, SEC_URL); if (r) { Object.assign(me, r); ls.set('osgo-pro', JSON.stringify(me)); render(); } } catch (x) { console.warn(x); const er = document.getElementById('dflerr'); if (er) er.textContent = t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } df.disabled = false; return; }
   const o = e.target.closest('[data-chopen]'); if (o) { const el = o.closest('.idlock'); el.dataset.open = o.dataset.chopen; lockBox(el.id.slice(7)); return; }
   const b = e.target.closest('[data-chsend]'); if (!b) return; const role = b.dataset.chsend, ta = $('#chmsg-' + role), msg = ta.value.trim().slice(0, 400);
   if (!msg) { ta.focus(); return; } b.disabled = true;

@@ -24,8 +24,10 @@ jobs:
           SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
         run: python3 scripts/backup_data.py
       - name: Vérifier qu'aucun fichier en clair n'est conservé
+        if: always()
         run: find backup -type f ! -name '*.enc' -delete 2>/dev/null || true
       - uses: actions/upload-artifact@v4
+        if: always()  # incomplète : conservée quand même, mais l'exécution est signalée en échec
         with:
           name: sauvegarde-chiffree
           path: backup/*.enc

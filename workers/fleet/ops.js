@@ -5,11 +5,14 @@
 // Les règles Firebase v30 refusent à ces employés la lecture directe des documents d'origine.
 import { idt, gtoken, PROJECT } from '../security/core.js';
 import { dec } from '../push/push.js';
+import { PLD } from '../../js/places.js';
 
-const V = ['id', 'plate', 'model', 'type', 'ins', 'reg'], O = ['fleet', 'pid', 'status', 'service', 'from', 'to', 'km', 'createdAt', 'doneAt'];
-const pick = (o, K) => Object.fromEntries(K.filter(k => ['string', 'number', 'boolean'].includes(typeof o[k])).map(k => [k, o[k]]));
-export const opsFleet = (id, f) => ({ id, name: String(f.name || ''), status: f.status || '', vehicles: (Array.isArray(f.vehicles) ? f.vehicles : []).map(v => pick(v || {}, V)) });
-export const opsOrder = o => ({ ...pick(o, ['id', 'fleet', 'pid', 'status', 'service', 'createdAt', 'doneAt']), km: typeof o.km === 'number' ? o.km : 0, ...([1, 2].includes(o.status) ? pick(o, ['from', 'to']) : {}) }); // trajet : seulement pendant la course, et au village près
+const PL = new Set(PLD.map(x => x[0])), str = (v, n = 60) => typeof v === 'string' ? v.slice(0, n) : '', num = v => typeof v === 'number' && Number.isFinite(v) ? v : 0, date = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '', word = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : '';
+// chaque champ est contrôlé (type et contenu), pas seulement son nom : un texte libre ou un objet inattendu n'est jamais renvoyé
+const veh = v => ({ id: word(v.id), plate: str(v.plate, 20), model: str(v.model, 40), type: num(v.type), ...(date(v.ins) ? { ins: v.ins } : {}), ...(date(v.reg) ? { reg: v.reg } : {}) });
+const O = ['fleet', 'pid', 'status', 'service', 'from', 'to', 'km', 'createdAt', 'doneAt'];
+export const opsFleet = (id, f) => ({ id, name: str(f.name, 80), status: word(f.status), vehicles: (Array.isArray(f.vehicles) ? f.vehicles : []).map(v => veh(v || {})).filter(v => v.id) });
+export const opsOrder = o => ({ id: word(o.id), fleet: word(o.fleet), pid: word(o.pid), status: num(o.status), service: word(o.service), createdAt: num(o.createdAt), doneAt: num(o.doneAt), km: num(o.km), ...([1, 2].includes(o.status) ? { from: PL.has(o.from) ? o.from : '', to: PL.has(o.to) ? o.to : '' } : {}) }); // trajet : seulement pendant la course, et au village près (villages du catalogue)
 
 /** POST /f/ops { full, ids } : full = toutes les courses de la flotte ; sinon les courses en cours et celles demandées (ids, 30 au plus). */
 export async function fleetOps(env, deps, tok, b = {}) {
@@ -21,8 +24,8 @@ export async function fleetOps(env, deps, tok, b = {}) {
   const me = u.localId, s = (await many(['fstaff/' + me]))['fstaff/' + me], fl = s && typeof s.fleet === 'string' ? s.fleet : '', perms = s && Array.isArray(s.perms) ? s.perms : [];
   if (!fl || !perms.some(p => ['drivers', 'map', 'vehicles', 'accounts'].includes(p))) return [403, 'non autorisé'];
   const M = await many(['fleets/' + fl, 'deleted/' + fl]), F = M['fleets/' + fl]; if (!F || M['deleted/' + fl]) return [403, 'non autorisé'];
-  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return [200, { ...out, orders: [] }];
-  if (b.full) return [200, { ...out, full: true, orders: (await query([['fleet', 'EQUAL', eq]], 1500)).map(opsOrder) }];
+  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return [200, { fleet: { ...out.fleet, vehicles: [] }, perms, at: out.at, full: true, off: true, orders: [] }]; // flotte suspendue : réponse complète et vide, l'appli efface tout ce qu'elle gardait
+  if (b.full) { const L = (await query([['fleet', 'EQUAL', eq]], 1500)).map(opsOrder); return [200, { ...out, full: true, cut: L.length === 1500, orders: L }]; }
   const L = await query([['fleet', 'EQUAL', eq], ['status', 'IN', { arrayValue: { values: [{ integerValue: '1' }, { integerValue: '2' }] } }]], 300), have = new Set(L.map(o => o.id));
   const ids = [...new Set(Array.isArray(b.ids) ? b.ids : [])].filter(i => /^[A-Za-z0-9_-]{1,64}$/.test(String(i)) && !have.has(i)).slice(0, 30);
   if (ids.length) Object.values(await many(ids.map(i => 'orders/' + i), O)).forEach(o => { if (o.fleet === fl) L.push(o); }); // une commande d'une autre flotte n'est jamais renvoyée

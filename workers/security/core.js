@@ -9,6 +9,7 @@
 //  - mot de passe SMTP (SMTP_PASS) et compte de service Firebase (GCP_SA) : secrets Cloudflare, jamais dans GitHub ;
 //  - les données de sécurité (seccode, secacct, seclog, secip) ne sont écrites que par ce service ; les applis ne peuvent pas les modifier.
 import { fleetOps } from '../fleet/ops.js';
+import { fleetManage } from '../fleet/manage.js';
 import { sendMail } from '../topup/smtp.js';
 import { mime } from '../topup/mail.js';
 import { verifyHtml, resetHtml, changedHtml } from './mail.js';
@@ -217,7 +218,7 @@ export async function handle(req, env, deps = {}) {
     const p = url.pathname;
     const [s, x] = p === '/v/send' ? await vSend(env, deps, tok, ip) : p === '/v/check' ? await vCheck(env, deps, tok, b.code, ip)
       : p === '/r/start' ? await rStart(env, deps, b.email, ip) : p === '/r/finish' ? await rFinish(env, deps, b.email, b.code, b.pw, ip)
-      : p === '/f/ops' ? await fleetOps(env, deps, tok, b) : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b)
+      : p === '/f/ops' ? await fleetOps(env, deps, tok, b) : p.startsWith('/f/') ? await fleetManage(env, deps, tok, p, b) : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b)
       : p.startsWith('/k/') ? await contractsEvent(env, deps, tok, p.slice(3), b, { ip, ua: req.headers.get('User-Agent') || '' }) : [404, 'inconnu'];
     return out(s, x);
   } catch (e) { return out(e.status || 500, e.status ? e.message : 'erreur du service'); }

@@ -81,12 +81,8 @@ async function firebaseStore() {
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
-    // déplace des champs vers un autre document, dans une seule opération (tout ou rien)
-    async move(c, id, L) { const same = (a, b) => JSON.stringify(a, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v) === JSON.stringify(b, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
-      // transaction : la fiche et sa destination sont relues au moment d'écrire ; si une valeur a changé entre-temps, rien n'est déplacé ni effacé
-      await F.runTransaction(db, async tx => { const src = await tx.get(F.doc(db, c, id)), D = []; for (const m of L) D.push(await tx.get(F.doc(db, m.dst, id))); if (!src.exists()) throw new Error('move: fiche absente'); const o = src.data(), x = {};
-        L.forEach((m, n) => { const to = D[n].exists() ? D[n].data() : {}; Object.entries(m.data).forEach(([k, v]) => { if (k in to || (k in o && !same(o[k], v))) throw new Error('move: valeur modifiée entre-temps'); }); if (m.need) m.need.forEach(k => { if (!(k in to) && !(k in m.data)) throw new Error('move: copie absente'); }); if (Object.keys(m.data).length) tx.set(F.doc(db, m.dst, id), m.data, { merge: true }); m.keys.forEach(k => { x[k] = F.deleteField(); }); });
-        tx.update(F.doc(db, c, id), x); }); },
+    // lecture, calcul et écriture d'une fiche sans perdre la modification d'un autre : P[0] est écrite, les autres sont seulement relues ; une clé absente du résultat garde sa valeur
+    async mutate(P, fn) { await F.runTransaction(db, async tx => { const R = P.map(([c, id]) => F.doc(db, c, id)), L = []; for (const r of R) L.push(await tx.get(r)); const d = fn(L.map(x => x.exists() ? x.data() : null)); if (d) L[0].exists() ? tx.update(R[0], d) : tx.set(R[0], d); }); },
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
     async get(c, id) { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
@@ -192,7 +188,7 @@ function demoStore() {
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
-    async move(c, id, L) { fresh(); L.forEach(m => { M.w++; if (Object.keys(m.data).length) { data[m.dst] = data[m.dst] || {}; data[m.dst][id] = { ...(data[m.dst][id] || {}), ...m.data }; } m.keys.forEach(k => { delete data[c][id][k]; }); }); M.w++; save(); },
+    async mutate(P, fn) { fresh(); const [c, id] = P[0], d = fn(P.map(([c, id]) => (data[c] && data[c][id]) || null)); M.w++; if (d) { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; save(); } },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },

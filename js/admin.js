@@ -1,7 +1,7 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
-import { join, putPriv, tidy, left } from './priv.js?v=__V__';
+import { join, putPriv, tidy, left, srv } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
 import { cashDue, speedPart, oldGaps, paused, split, rateAt, rateLog } from './money.js?v=__V__';
@@ -111,13 +111,16 @@ export function initAdmin(ctx) {
   const searchBox = k => `<input class="asearch" data-aq="${k}" value="${esc(S.q[k] || '')}" placeholder="${esc(t('search'))}">`;
   // Suppression complète d'un compte (propriétaire) : profil, pièces d'identité, fiche chauffeur / restaurant / flotte ;
   // le compte est marqué « supprimé » (deleted/{uid}) : il ne peut plus se réinscrire ni commander. Les commandes passées restent pour la comptabilité.
+  // Une flotte est d'abord retirée par le serveur (workers/fleet/manage.js) : comptes archivés, employés sans accès, en une seule opération.
+  // Si cette étape échoue, rien n'est supprimé. Ses finances (fleetx, archive) ne sont jamais effacées.
   async function delAccount(uid) {
-    const st = store(), x = S.allPros.find(y => y.id === uid) || {};
-    await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('fleetx', uid), st.del('ids', uid),
+    const st = store(), x = S.allPros.find(y => y.id === uid) || {}, fl = (S.fleets || []).some(y => y.id === uid);
+    try { if (fl && st.mode === 'firebase') await srv(st, SEC_URL, '/f/retire', { id: uid }); else { await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }); if (fl) await st.del('fleets', uid); } } catch (e) { console.warn(e); alert((DELNO[lang()] || DELNO.fr) + ' (' + (e.message || e) + ')'); return; }
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('ids', uid),
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
+  const DELNO = { ar: 'لم يُحذف شيء. أعد المحاولة', fr: 'Rien n’a été supprimé. Réessayez', en: 'Nothing was deleted. Try again' };
   const DELO = { ar: 'حذف الطلب', fr: 'Supprimer la commande', en: 'Delete order' };
   const del2 = (kind, id) => S.confirm === kind + id ? `<button class="danger" data-aa="${kind}-del" data-id="${esc(id)}">${esc(t('a_confirmAcc'))}</button>` : `<button class="danger" data-aa="ask" data-k="${kind}" data-id="${esc(id)}">🗑 ${esc(kind === 'o' ? DELO[lang()] || DELO.fr : t('a_delAcc'))}</button>`;
 
@@ -534,6 +537,16 @@ export function initAdmin(ctx) {
     try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + 0.35); } catch (e) {}
     try { if (window.Notification && Notification.permission === 'granted') fresh.forEach(x => new Notification(t('tp_new'), { body: `${x.name || ''} · ${x.em || ''} · ${usd(x.amt)} · ${t('b_ref')} ${x.ref}` })); } catch (e) {}
   }
+  // Versement hebdomadaire aux chauffeurs : Speed paie (Sham Cash…), puis l'enregistre ici. Une seule fois par chauffeur et par semaine (lundi → dimanche) :
+  // l'identifiant pv_{chauffeur}_{semaine} et les règles v30 refusent le second. Aucun argent n'est envoyé automatiquement.
+  const PVT = { ar: ['الدفعات الأسبوعية للسائقين', 'ادفع للسائق أولاً، ثم سجّل الدفعة هنا. تُسجَّل مرة واحدة فقط لكل سائق في الأسبوع، ولا يُرسل أي مال تلقائياً.', 'سُجّل الدفع', (n, v) => `هل دفعت ${v} إلى ${n}؟ سيُخصم المبلغ من رصيده مرة واحدة.`, 'دُفعت هذا الأسبوع', 'إلغاء التسجيل', 'سبب الإلغاء؟', 'لم تُسجَّل الدفعة: تغيّر الرصيد أو سُجّلت من قبل.', 'لا يوجد رصيد مستحق.'], fr: ['Versements hebdomadaires aux chauffeurs', 'Payez d’abord le chauffeur, puis enregistrez le versement ici. Une seule fois par chauffeur et par semaine ; aucun argent n’est envoyé automatiquement.', 'Payé', (n, v) => `Avez-vous payé ${v} à ${n} ? Ce montant sort de son solde, une seule fois.`, 'Versés cette semaine', 'Annuler l’enregistrement', 'Motif de l’annulation ?', 'Versement non enregistré : le solde a changé ou il était déjà enregistré.', 'Aucun solde à verser.'], en: ['Weekly driver payouts', 'Pay the driver first, then record it here. Only once per driver per week; no money is sent automatically.', 'Paid', (n, v) => `Did you pay ${v} to ${n}? This amount leaves their balance, once.`, 'Paid this week', 'Cancel record', 'Reason?', 'Payout not recorded: the balance changed or it was already recorded.', 'No balance to pay.'] };
+  const pvWeek = now => Math.floor((now + 3 * 36e5 - 4 * 864e5) / (7 * 864e5)), pvId = uid => 'pv_' + uid + '_' + pvWeek(Date.now()), pvx = () => PVT[lang()] || PVT.fr;
+  function payouts() {
+    if (!S.pxOk || !can('finance')) return ''; const x = pvx(), w = pvWeek(Date.now()), P = new Map(S.allPros.map(p => [p.id, p])), RS = new Set(ctx.restos().map(r => r.id));
+    const done = S.wds.filter(d => d.wk === w), paid = new Set(done.map(d => d.uid)), L = S.wals.filter(v => +v.bal > 0 && P.has(v.id) && !RS.has(v.id) && !paid.has(v.id)).sort((a, b) => b.bal - a.bal), to = u => (S.wds.find(d => d.uid === u && d.to) || {}).to || '';
+    return `<details id="pvs" ${L.length ? 'open' : ''}><summary>${esc(x[0])} (${L.length})</summary><p class="note">${esc(x[1])}</p>${L.length ? L.map(v => `<div class="card rq"><div><b>${esc(P.get(v.id).name || who(v.id))}</b> · ${usd(v.bal)}${to(v.id) ? `<div class="note">Sham Cash : <b>${esc(to(v.id))}</b></div>` : ''}</div><div class="acts"><button class="pri" data-aa="pv-ok" data-id="${esc(v.id)}">${esc(x[2])}</button></div></div>`).join('') : `<p class="note">${esc(x[8])}</p>`}
+      ${done.length ? `<b>${esc(x[4])}</b>${done.map(d => `<div class="card rq"><div>${d.status === 'done' ? '✅' : '↩︎'} ${esc(d.name || who(d.uid))} · ${usd(d.amt)}<div class="note">${esc(fdt(d.at))}${d.why ? ' · ' + esc(d.why) : ''}</div></div>${d.status === 'done' && isOwner() ? `<div class="acts"><button data-aa="pv-no" data-id="${esc(d.id)}">${esc(x[5])}</button></div>` : ''}</div>`).join('')}` : ''}</details>`;
+  }
   function walletAdmin() {
     const sold = S.vch.filter(v => v.used).reduce((a, v) => a + v.amt, 0), out = S.wals.reduce((a, x) => a + (+x.bal || 0), 0), pend = S.wds.filter(x => x.status === 'pending');
     const c = S.card, bp = S.buys.filter(x => x.status === 'pending');
@@ -545,13 +558,14 @@ export function initAdmin(ctx) {
       ${c ? `<div class="vcode"><span class="note">${esc(t('w_made', usd(c.amt)))}</span><b>${esc(c.code)}</b><div class="acts"><button data-aa="v-copy">${esc(t('w_copy'))}</button><a class="btn" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(t('w_msg', usd(c.amt), c.code))}">💬 WhatsApp</a></div></div>` : ''}
       <div class="kpis4"><div class="card kpi"><span class="note">${esc(t('w_sold'))}</span><strong>${usd(sold)}</strong></div><div class="card kpi"><span class="note">${esc(t('w_out'))}</span><strong>${usd(out)}</strong></div><div class="card kpi gold"><span class="note">${esc(t('w_pend'))}</span><strong>${pend.length}</strong></div></div>
       ${pend.length ? `<h3>${esc(t('w_wds'))}</h3>${pend.map(x => `<div class="card rq"><div><b>${esc(x.name || who(x.uid))}</b> · ${usd(x.amt)}<div class="note">Sham Cash : <b>${esc(x.to)}</b> · ${esc(fdt(x.at))}</div></div><div class="acts"><button class="pri" data-aa="wd-done" data-id="${esc(x.id)}">${esc(t('w_paid'))}</button><button data-aa="wd-rej" data-id="${esc(x.id)}">${esc(t('w_rej'))}</button></div></div>`).join('')}` : ''}
+      ${payouts()}
       <details><summary>${esc(t('w_list'))} (${S.vch.length})</summary>${S.vch.length ? `<div class="scroll"><table class="stack"><tbody>${S.vch.slice().sort((a, b) => b.at - a.at).slice(0, 80).map(v => `<tr><td>${esc(v.code || '')}</td><td class="n">${usd(v.amt)}</td><td>${esc(fdt(v.at))}</td><td>${v.used ? esc(t('w_used', who(v.usedBy), fdt(v.usedAt))) : esc(t('w_free')) + ` <button data-aa="v-del" data-id="${esc(v.id)}">✕</button>`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('none'))}</div>`}</details></div>`;
   }
   // Propriétaire, règles v30 en ligne : données privées encore dans les anciennes fiches (js/priv.js). Déplacées seulement quand il le demande ;
   // valeurs copiées telles quelles, aucun montant recalculé. Sans ce rangement, tout fonctionne : les deux emplacements sont lus.
-  const TDY = { ar: ['بيانات خاصة في بطاقات قديمة', n => `${n} بطاقة ما زالت تحتوي على بيانات خاصة (حسابات الأسطول، وثائق وحد النقد للسائق). نقلها يخفيها عن الحسابات الأخرى دون تغيير أي قيمة.`, 'نقلها إلى المكان الخاص', 'نقل البيانات الخاصة الآن؟ لا تتغيّر أي قيمة.'], fr: ['Données privées dans d’anciennes fiches', n => `${n} fiche(s) contiennent encore des données privées (comptes de flotte, documents et limite d’espèces des chauffeurs). Les déplacer les cache aux autres comptes, sans changer une valeur.`, 'Les déplacer à l’abri', 'Déplacer les données privées maintenant ? Aucune valeur ne change.'], en: ['Private data in old records', n => `${n} record(s) still hold private data (fleet accounts, driver documents and cash limit). Moving it hides it from other accounts without changing any value.`, 'Move it to the private place', 'Move the private data now? No value changes.'] };
-  const oldRec = () => isOwner() && S.pxOk && store().move ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
-  const tidyBox = () => { const [A, B] = oldRec(), n = A.length + B.length, x = TDY[lang()] || TDY.fr; return n ? `<section class="apanel" id="atidy"><h3>🔒 ${esc(x[0])}</h3><p class="note">${esc(x[1](n))}</p><button data-aa="tidy">${esc(x[2])}</button></section>` : ''; };
+  const TDY = { ar: ['بيانات خاصة في بطاقات قديمة', n => `${n} بطاقة ما زالت تحتوي على بيانات خاصة (حسابات الأسطول، وثائق وحد النقد للسائق). نقلها يخفيها عن الحسابات الأخرى دون تغيير أي قيمة.`, 'نقلها إلى المكان الخاص', 'تأكد أولاً من وجود نسخة احتياطية كاملة حديثة. نقل البيانات الخاصة الآن؟ لا تتغيّر أي قيمة.', n => `${n} بطاقة فيها قيمة قديمة تختلف عن الجديدة: لم تُلمس.`, 'اعتماد القيمة الجديدة وحفظ القديمة في الأرشيف', 'القيمة الأحدث (المستخدمة حالياً) تبقى، والقديمة تُحفظ في الأرشيف ولا تضيع. متابعة؟'], fr: ['Données privées dans d’anciennes fiches', n => `${n} fiche(s) contiennent encore des données privées (comptes de flotte, documents et limite d’espèces des chauffeurs). Les déplacer les cache aux autres comptes, sans changer une valeur.`, 'Les déplacer à l’abri', 'Vérifiez d’abord qu’une sauvegarde complète récente existe. Déplacer les données privées maintenant ? Aucune valeur ne change.', n => `${n} fiche(s) ont une ancienne valeur différente de la nouvelle : elles n’ont pas été touchées.`, 'Garder la nouvelle valeur et archiver l’ancienne', 'La valeur la plus récente (celle utilisée) reste ; l’ancienne est archivée, rien n’est perdu. Continuer ?'], en: ['Private data in old records', n => `${n} record(s) still hold private data (fleet accounts, driver documents and cash limit). Moving it hides it from other accounts without changing any value.`, 'Move it to the private place', 'First check that a recent full backup exists. Move the private data now? No value changes.', n => `${n} record(s) hold an old value that differs from the new one: they were not touched.`, 'Keep the new value and archive the old one', 'The most recent value (the one in use) stays; the old one is archived, nothing is lost. Continue?'] };
+  const oldRec = () => isOwner() && S.pxOk && store().mode === 'firebase' ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
+  const tidyBox = () => { const [A, B] = oldRec(), n = A.length + B.length, x = TDY[lang()] || TDY.fr; return n ? `<section class="apanel" id="atidy"><h3>🔒 ${esc(x[0])}</h3><p class="note">${esc(x[1](n))}</p>${S.tdiff && S.tdiff.length ? `<p class="note" id="atdiff">⚠️ ${esc(x[4](S.tdiff.length))}</p><button data-aa="tidyf">${esc(x[5])}</button>` : `<button data-aa="tidy">${esc(x[2])}</button>`}</section>` : ''; };
   // ---------- espèces : encaissé par chaque chauffeur, dû à Speed, versements (ajout seulement), limite ----------
   function cashData() {
     const C = ctx.comm(), lim0 = +((ctx.cfg().cashMax) || 0), cs = S.cash || [], done = ctx.orders().filter(x => x.status === 3 && x.paid !== 'wallet');
@@ -802,7 +816,9 @@ export function initAdmin(ctx) {
       await ctx.put('cashset', 'rv_' + id, { orig: id, who: x.who, kind: x.kind, name: x.name || '', amt: -x.amt, why: w, st: 'reversal', by: ctx.uid(), byName: (adm() || {}).name || '', at: Date.now() }, 'set'); render(); return; }
     if (a === 'c-open') { S.cp = S.cp && S.cp.who === id ? null : { who: id }; render(); return; }
     if (a === 'c-grp') { const g = GB[lang()] || GB.fr; if (!isOwner() || grpFrom() || !confirm(g.q)) return; const at = Date.now(); await ctx.put('config', 'cash', { grpFrom: at, at }, 'set'); render(); return; }
-    if (a === 'tidy') { if (!isOwner() || !confirm((TDY[lang()] || TDY.fr)[3])) return; b.disabled = true; const [A, B] = oldRec(); try { await tidy(store(), 'pros', A); await tidy(store(), 'fleets', B); } catch (x) { alert(x.message || x); } render(); return; }
+    if (a === 'tidy' || a === 'tidyf') { const f = a === 'tidyf'; if (!isOwner() || !confirm((TDY[lang()] || TDY.fr)[f ? 6 : 3])) return; b.disabled = true; const [A, B] = oldRec(), L = k => f ? S.tdiff.filter(x => x.kind === k) : null;
+      try { const go = async (k, list) => (await tidy(store(), SEC_URL, k, f ? list.filter(d => L(k).some(x => x.id === d.id)) : list, f)).diff.map(x => ({ ...x, kind: k }));
+        const D = [...await go('pros', A), ...await go('fleets', B)]; S.tdiff = D; if (!f) await srv(store(), SEC_URL, '/f/tidy', { kind: 'links' }); } catch (x) { alert(x.message || x); } render(); return; }
     if (a === 'c-grpsw') { const g = GB[lang()] || GB.fr, P = grpP(); if (!isOwner() || !P.from || !confirm(paused(P) ? g.reQ : g.paQ)) return; const at = Date.now(); await ctx.put('config', 'cash', { grpSw: [...P.sw, at], at }, 'set'); render(); return; }
     if (a === 'c-glim') { const v = Math.max(0, Math.round(+$('#cglim').value || 0)); await ctx.put('config', 'cash', { cashMax: v, at: Date.now() }, 'set'); S.cmsg = '✓'; render(); return; }
     if (a === 'c-save') { const amt = Math.round(+String($('#camt').value).replace(',', '.') * 100) / 100, ref = ($('#cref').value || '').trim().slice(0, 80), exp = +b.dataset.e || 0; if (!(amt > 0)) return;
@@ -859,6 +875,15 @@ export function initAdmin(ctx) {
     if (a === 'b-re') { await topupCall('/topup/resend', id); return; }
     if (a === 'tp-test') { S.tpOk = ''; await topupCall('/topup/test', 'test'); if (!S.tpErr.test) S.tpOk = t('tp_testok'); ctx.rerender(); return; }
     if (a === 'v-del') await st.del('vouchers', id).catch(() => {});
+    if (a === 'pv-ok' || a === 'pv-no') {
+      if (!S.pxOk || !can('finance')) return; const x = pvx(), now = Date.now(); b.disabled = true;
+      try {
+        if (a === 'pv-ok') { const wl = await st.get('wallets', id), amt = wl ? +wl.bal : 0, p = S.allPros.find(y => y.id === id) || {}, k = pvId(id); if (!(amt > 0) || await st.get('wd', k)) throw new Error('déjà enregistré'); if (!confirm(x[3](p.name || id, usd(amt)))) { b.disabled = false; return; }
+          await st.batch([['wd', k, { uid: id, amt, to: (S.wds.find(d => d.uid === id && d.to) || {}).to || '', name: p.name || '', role: 'pro', status: 'done', at: now, doneAt: now, wk: pvWeek(now), by: ctx.uid() }], ['wallets', id, { bal: 0, op: 'pv', ref: k, at: now }]]); }
+        else { const d = await st.get('wd', id), why = isOwner() && d && d.status === 'done' ? String(prompt(x[6]) || '').trim().slice(0, 200) : ''; if (why.length < 3) { b.disabled = false; return; } const wl = await st.get('wallets', d.uid);
+          await st.batch([['wd', id, { status: 'rejected', doneAt: now, why, by: ctx.uid() }], ['wallets', d.uid, { bal: ((wl && +wl.bal) || 0) + d.amt, op: 'adm', ref: id, at: now }]]); }
+      } catch (e) { console.warn(e); alert(x[7]); } b.disabled = false; return;
+    }
     if (a === 'wd-done') await ctx.put('wd', id, { status: 'done', doneAt: Date.now() }, true);
     if (a === 'wd-rej') {
       const x = S.wds.find(y => y.id === id); if (!x || x.status !== 'pending') return;
