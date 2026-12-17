@@ -4,7 +4,7 @@ Les tests automatiques simulent les téléphones dans un navigateur. **Aucun poi
 Elle se fait dans une version d'essai : mêmes applis, autre base, aucune vraie commande, aucun vrai solde.
 
 ## 1. Mettre la version d'essai en ligne (gratuit)
-Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`speed-essai.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
+Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`final.speed-essai.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
 
 **Code d'accès.** Toute page demande le code de l'équipe d'essai. Il n'est écrit nulle part sur GitHub ; le propriétaire le donne à son équipe. Pour le changer : nouvelle empreinte dans `essai/empreinte.txt`.
 
@@ -21,13 +21,13 @@ Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que s
 
 | Appli | Lien (actif après la mise en ligne) |
 |---|---|
-| Speed Go | `https://speed-essai.pages.dev/?app=go` |
-| Speed Driver | `https://speed-essai.pages.dev/?app=driver` |
-| Speed Store | `https://speed-essai.pages.dev/?app=store` |
-| Speed Fleet | `https://speed-essai.pages.dev/?app=fleet` |
-| Speed Pro | `https://speed-essai.pages.dev/?app=pro` |
-| Speed Support | `https://speed-essai.pages.dev/support.html` |
-| Speed Admin | `https://speed-essai.pages.dev/#gestion-be34863c` |
+| Speed Go | `https://final.speed-essai.pages.dev/?app=go` |
+| Speed Driver | `https://final.speed-essai.pages.dev/?app=driver` |
+| Speed Store | `https://final.speed-essai.pages.dev/?app=store` |
+| Speed Fleet | `https://final.speed-essai.pages.dev/?app=fleet` |
+| Speed Pro | `https://final.speed-essai.pages.dev/?app=pro` |
+| Speed Support | `https://final.speed-essai.pages.dev/support.html` |
+| Speed Admin | `https://final.speed-essai.pages.dev/#gestion-be34863c` |
 
 **Bandeau rouge « ESSAI » en bas de chaque écran : s'il n'y est pas, arrêter.** Ouvrir dans Chrome (Android, Huawei) ou Safari (iPhone), puis « Ajouter à l'écran d'accueil » et accepter position et notifications.
 

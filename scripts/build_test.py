@@ -24,7 +24,7 @@ for f in ('index.html', 'support.html'):
     q = os.path.join(src, f); h = open(q, encoding='utf-8').read().replace('</body>', BAN + '</body>', 1).replace('<head>', '<head>\n<meta name="robots" content="noindex,nofollow">', 1); open(q, 'w', encoding='utf-8').write(h)
 subprocess.run([sys.executable, os.path.join(src, 'scripts/build_site.py'), out, 'essai' + str(int(time.time()))], check=True)
 # 1) adresses du site de production : remplacées par celles de l'essai ; 2) code d'accès ; 3) barrière : le navigateur refuse toute autre adresse réseau
-HOST = C.get('origin') or 'https://speed-essai.pages.dev'
+HOST = C.get('origin') or 'https://final.speed-essai.pages.dev'
 for d, _, L in os.walk(out):
     for f in L:
         if '/vendor' in d or not f.endswith(('.js', '.html', '.webmanifest')): continue
