@@ -120,12 +120,12 @@ export async function pushEvent(env, deps, tok, b) {
   if (type === 'order') {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
     // (un chauffeur qui vient de refuser l'offre est dans « tried » : il peut signaler le refus, le suivant est cherché tout de suite)
-    const parties = [o.cid, o.pid, o.rid, ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
+    const parties = [o.cid, o.pid, o.rid, o.status === 0 && o.disp ? o.disp.pid : '', ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
     free = o.status === 0 && !o.pid && ['taxi', 'food'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    if (o.status === 0 && o.disp && o.disp.pid && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && o.disp.srv !== 3 && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
@@ -159,6 +159,6 @@ export async function pushEvent(env, deps, tok, b) {
     const k = q.status === 'coded' ? 'pay' : q.status === 'done' ? 'paid' : ''; if (k && await db.once(`${id}_pay_${q.status}`, { at: now })) out.push(await sendTo(env, deps, db, q.uid, k, '', { id, url: '/?app=go' }));
   } else return [400, 'événement inconnu'];
   // commande libre sans offre en cours : le serveur cherche un chauffeur (voir workers/dispatch/auto.js)
-  let auto; if (free && deps.auto) { try { auto = await deps.auto(env, deps, { id, fast: true }); } catch (e) { console.log('auto', e.message); } }
-  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), ...(auto && auto.offers ? { offers: auto.offers } : {}) }];
+  let auto; if (free && deps.auto) { try { auto = await deps.auto(env, deps, { id, fast: true }); if (auto.lost) auto = await deps.auto(env, deps, { id, fast: true }); } catch (e) { console.log('auto', e.message); } }
+  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), ...(auto ? { auto: auto.skipped === 'off' ? 'off' : 'on', offers: auto.offers || 0 } : {}) }];
 }

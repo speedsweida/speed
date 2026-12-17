@@ -12,6 +12,7 @@ import { tracker } from './track.js?v=__V__';
 import { initGuide, liteMode } from './guide.js?v=__V__';
 import { initLiveChat } from './livechat.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
+import { foodDue, LEAD } from './demand.js?v=__V__';
 import { initPush } from './push.js?v=__V__';
 import { isV2, seqTasks, groupOf, initOffer2 } from './offer2.js?v=__V__';
 // téléphone ancien / Internet faible : animations et carte allégées
@@ -603,7 +604,7 @@ function quote() {
 const fresh = p => Date.now() - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) < 10 * 60e3; // signe de vie toutes les 2 min (la date la plus récente compte)
 // commande immédiate restée sans chauffeur depuis plus de 3 h : ancienne commande oubliée, elle ne compte plus comme une demande réelle (l'équipe la voit toujours)
 const oldReq = o => o.status === 0 && Date.now() - Math.max(+o.createdAt || 0, +o.sched || 0, +o.prepAt || 0) > 3 * 3600e3;
-const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
+const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && foodDue(o, Date.now(), leadMin());
 const nearFrom = (L, at, skills) => L.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 const nearPros = (at, skills) => pros.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 // « vers la maison » : le chauffeur ne reçoit que les courses qui le rapprochent de chez lui
@@ -2014,7 +2015,8 @@ let syncState = 'connecting', syncOn = false;
 const sync = (on, k) => { syncOn = on; syncState = k; syncTxt(); };
 function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncOn)); $$('.stx').forEach(s => s.textContent = t(syncState)); }
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
-function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).catch(() => {}); } catch (e) {} }
+let srvAt = 0, srvNo = false; // dernière réponse de l'envoi automatique du serveur : actif (srvAt) ou arrêté / injoignable (srvNo)
+function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j) return; if (j.auto === 'on') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off') srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
 // ---------- numéros de commande ----------
 // Repas : compteur propre à chaque restaurant (0001, 0002…) ; taxi : compteur propre aux courses de taxi. Attribués dans la même
 // transaction que la commande (règles Firebase : « ancien + 1 », lié à cette commande) → jamais de doublon, jamais réutilisé
@@ -2803,12 +2805,13 @@ route_();
 // ---------- envoi automatique au chauffeur libre le plus proche (taxi, repas) ----------
 // Sans serveur : l'appli du client, et celle du chauffeur le plus proche, font avancer la proposition.
 // Le chauffeur a OFFER_MS pour accepter ; s'il refuse ou ne répond pas, la course passe au suivant.
-const OFFER_MS = 45000, lastW = {}, noAns = new Set(); let lastBeat = 0, noAnsAt = 0;
+const OFFER_MS = 45000, lastW = {}, noAns = new Set(), expSent = new Set(); let lastBeat = 0, noAnsAt = 0;
 // Commandes groupées : un livreur qui a déjà UNE commande repas se voit proposer une commande repas proche de son trajet
 // (récupération à moins de 1,5 km de sa récupération ou de sa position, livraison à moins de 2,5 km de sa livraison)
 let lastStack = 0;
 // commande en plus sur le trajet : même point de retrait (même village / restaurant) et livraison sur le chemin de la 1re.
 // Payée selon la distance entre la 1re livraison et la 2e (tarif normal appliqué à ce trajet), pas un forfait.
+const leadMin = () => DISPC && DISPC.lead != null && +DISPC.lead >= 0 ? +DISPC.lead : LEAD; // repas : minutes avant que ce soit prêt
 function stackTick(now) {
   if (!me.online || proSt !== 'approved' || me.chkDue || now - lastStack < 5000 || (DISPC && DISPC.mode === 'live' && DISPC.liveOn === true)) return;
   const mine = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2));
@@ -2819,7 +2822,7 @@ function stackTick(now) {
   const P = here; if (!P || !Ds.length) return; const D1 = Ds.reduce((a, b) => haversine(P, b) > haversine(P, a) ? b : a);
   let best = null;
   orders.forEach(o => {
-    if (!(o.status === 0 && !oldReq(o) && o.service === 'food' && o.cid !== UID && ['accepted', 'ready'].includes(o.rstatus) && !(o.disp && o.disp.until > now) && !myRefused(o.id))) return;
+    if (!(o.status === 0 && !oldReq(o) && o.service === 'food' && o.cid !== UID && ['accepted', 'ready'].includes(o.rstatus) && foodDue(o, now, leadMin()) && !(o.disp && o.disp.until > now) && !myRefused(o.id))) return;
     const A = pt(o, 'from'), D2 = pt(o, o.to !== o.from || o.toPos ? 'to' : 'from'); if (!A || !D2) return;
     // retrait : au même endroit que la 1re commande (ou là où il est, s'il l'a déjà récupérée)
     if (Math.min(haversine(A, here), c.status === 1 && cA ? haversine(A, cA) : 99) > 2) return;
@@ -2891,12 +2894,16 @@ function dispatchTick() {
   if (!store || !UID) return;
   const now = Date.now();
   stackTick(now);
+  // Envoi automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements (dont une offre restée sans réponse) et n'envoient
+  // eux-mêmes qu'en secours : service arrêté, injoignable, ou aucune offre depuis plus d'une minute. Jamais deux envois en parallèle.
+  const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !(DISPC && DISPC.auto === false) && !srvNo;
+  if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
-    if (noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
+    if (!auto && noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
       const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && !oldReq(o) && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
-        && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
+        && foodDue(o, now, leadMin()) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
     } }
@@ -2906,10 +2913,11 @@ function dispatchTick() {
     if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food') || oldReq(o)) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
-    if (o.service === 'food' && o.rstatus && !['accepted', 'ready'].includes(o.rstatus)) continue;
+    if (!foodDue(o, now, leadMin())) continue; // repas : environ 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
     const amC = o.cid === UID || (view() === 'resto' && o.service === 'food' && !!o.rid && o.rid === rid0());
-    const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0);
-    if (!amC && !(amPro && idle > 45e3)) continue;
+    const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0, o.sched ? o.sched - 15 * 60e3 : 0, o.service === 'food' ? Math.max(+o.prepAt || 0, o.rstatus !== 'ready' && o.prepAt && o.prep ? o.prepAt + (o.prep - leadMin()) * 60e3 : 0, (o.ts && +o.ts.rdy) || 0) : 0);
+    if (auto && idle < (srvAt ? 75e3 : 12e3)) continue; // le serveur s'en occupe
+    const wait0 = auto ? 80e3 : 45e3; if (!amC && !(amPro && idle > wait0)) continue;
     // l'appli du client relance en premier ; le restaurant (commande d'un client) et le chauffeur attendent 6 s,
     // sinon deux téléphones écrivent en même temps et les règles refusent le second (offre déjà en cours)
     if (d && d.until + (o.cid === UID ? 0 : 6000) > now) continue;
@@ -2922,7 +2930,7 @@ function dispatchTick() {
     const rank = near.filter(p => !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k); let c = rank.find(x => !tried.includes(x.p.id));
     // secours : le plus proche d'abord ; s'il ne réagit pas (téléphone en veille, réseau coupé), le suivant peut se proposer 15 s plus tard, etc.
     // (avant, tout s'arrêtait si le téléphone du chauffeur le plus proche dormait : la commande attendait l'équipe)
-    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < 45e3 + k * 15e3) continue; c = mine; } }
+    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < wait0 + k * 15e3) continue; c = mine; } }
     if (!c && !d) continue;
     const sibs = !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
     lastW[o.id] = now;
@@ -2944,7 +2952,7 @@ function batchSib(o, now, have = []) {
   let best = null;
   orders.forEach(x => {
     if (have.some(h => h.o.id === x.id)) return;
-    if (x.id === o.id || x.status !== 0 || x.service !== 'food' || !x.rid || x.cid === UID || !['accepted', 'ready'].includes(x.rstatus) || (x.disp && x.disp.until > now) || myRefused(x.id)) return;
+    if (x.id === o.id || x.status !== 0 || x.service !== 'food' || !x.rid || x.cid === UID || !['accepted', 'ready'].includes(x.rstatus) || !foodDue(x, now, leadMin()) || (x.disp && x.disp.until > now) || myRefused(x.id)) return;
     const A2 = pt(x, 'from'), D2 = pt(x, x.to !== x.from || x.toPos ? 'to' : 'from'); if (!D2 || !A2) return;
     if (x.rid !== o.rid && haversine(A, A2) > 1.5) return; // un autre restaurant tout près (sur le chemin)
     const via = Math.min(haversine(A, D1) + haversine(D1, D2), haversine(A, D2) + haversine(D2, D1)), far = Math.max(haversine(A, D1), haversine(A, D2));

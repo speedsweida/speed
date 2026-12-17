@@ -199,7 +199,7 @@ export function rateOk(ip, now = Date.now()) {
   return e.n <= RATE.max;
 }
 export async function handle(req, env, deps = {}) {
-  deps = { fetch: deps.fetch || fetch, connect: deps.connect, sent: deps.sent };
+  deps = { fetch: deps.fetch || fetch, connect: deps.connect, sent: deps.sent, auto: deps.auto };
   const o = req.headers.get('Origin') || '', okO = ORIGINS.test(o) || (env.EXTRA_ORIGIN && o === env.EXTRA_ORIGIN);
   const H = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': okO ? o : 'https://speedsweida.com', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin', 'Cache-Control': 'no-store' };
   const out = (s, x) => new Response(JSON.stringify(s === 200 ? { ok: true, ...x } : { ok: false, ...(typeof x === 'string' ? { err: x } : x) }), { status: s, headers: H });
