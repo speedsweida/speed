@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v30-2026-12-17 — 30e version (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v31-2026-12-17 — 31e version (règlement hebdomadaire des chauffeurs : approbation et paiement par droits séparés, jamais deux fois) ; précédente : v30 — (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -26,6 +26,9 @@ service cloud.firestore {
     function fsm(fl) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl
       && exists(/databases/$(db)/documents/fleets/$(fl)) && !exists(/databases/$(db)/documents/deleted/$(fl)); }
     function fstf(fl, p) { return fsm(fl) && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
+    // règlements des chauffeurs : « setok » vérifie et approuve, « setpay » confirme le virement fait à la main ; droits donnés un par un par le propriétaire
+    function setR() { return canR('finance') || can('setok') || can('setpay'); }
+    function dsetOn() { return exists(/databases/$(db)/documents/config/dset) && get(/databases/$(db)/documents/config/dset).data.get('on', false) == true; }
     // flotte suspendue : plus aucun accès de travail (carte, chauffeurs, véhicules) ; les comptes et archives restent lisibles par qui en a le droit
     function fleetOn(fl) { return fl != '' && get(/databases/$(db)/documents/fleets/$(fl)).data.get('status', '') == 'approved' && !exists(/databases/$(db)/documents/deleted/$(fl)); }
     function fop(fl, p) { return fstf(fl, p) && fleetOn(fl); }
@@ -561,7 +564,7 @@ service cloud.firestore {
       // le chauffeur ne peut changer ni son statut ni son nom (verrouillé ; l'admin le modifie sur demande)
       // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
-                                   || get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet; }
+                                   || (get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet && fleetOn(d.fleet)); } // jamais vers une flotte supprimée ou suspendue
       function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
       // quitter ou changer de flotte : la position GPS et les heures lui sont retirées dans la même opération, sinon tout est refusé
       function freed(c) { return !existsAfter(/databases/$(db)/documents/$(c)/$(uid)) || getAfter(/databases/$(db)/documents/$(c)/$(uid)).data.get('fleet', '') != resource.data.fleet; }
@@ -717,8 +720,13 @@ service cloud.firestore {
     }
     // Versements d'espèces (chauffeurs, restaurants) : ajout seulement, par l'équipe « finance » ; la personne voit les siens
     match /cashset/{id} {
-      allow read: if authed() && (resource.data.who == me() || canR('finance'));
-      allow create: if can('finance') && request.resource.data.by == me() && request.resource.data.who is string && request.resource.data.kind in ['d', 'r'] && request.resource.data.amt is number && ((
+      allow read: if authed() && (resource.data.who == me() || setR());
+      // dette compensée par un règlement chauffeur : montant exact, une seule fois, dans la même opération que le paiement
+      allow create: if can('setpay') && request.resource.data.keys().hasOnly(['who', 'kind', 'name', 'amt', 'ref', 'st', 'set', 'by', 'byName', 'at']) && request.resource.data.by == me() && request.resource.data.kind == 'd'
+                    && id == 'dst_' + request.resource.data.set && get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'validated'
+                    && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'paid' && get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.uid == request.resource.data.who
+                    && request.resource.data.amt == get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.offC / 100.0;
+      allow create: if !id.matches('dst_.*') && !(request.resource.data.get('orig', '').matches('dst_.*')) && can('finance') && request.resource.data.by == me() && request.resource.data.who is string && request.resource.data.kind in ['d', 'r'] && request.resource.data.amt is number && ((
                       request.resource.data.amt > 0 && request.resource.data.amt < 100000 && !('orig' in request.resource.data))
                     // contre-écriture d'un versement : l'exact opposé, une seule fois, avec un motif
                     || (id == 'rv_' + request.resource.data.orig && exists(/databases/$(db)/documents/cashset/$(request.resource.data.orig))
@@ -880,11 +888,15 @@ service cloud.firestore {
       function iq() { return /databases/$(db)/documents/inv/$(nd().ref); }
       function admInv() { return nd().op == 'inv' && exists(iq()) && get(iq()).data.status == 'due' && getAfter(iq()).data.status == 'paid'
                              && get(iq()).data.rid == uid && nd().bal == ob() - get(iq()).data.walC - get(iq()).data.get('prevC', 0) - get(iq()).data.get('wdbackC', 0); }
+      // règlement d'un chauffeur : sa part sort du solde une seule fois, quand le règlement passe « approuvé » → « payé »
+      function dsp() { return /databases/$(db)/documents/dset/$(nd().ref); }
+      function admDset() { return nd().op == 'dset' && get(dsp()).data.status == 'validated' && getAfter(dsp()).data.status == 'paid' && get(dsp()).data.uid == uid && nd().bal == ob() - get(dsp()).data.shareC; }
       function admLedger() { return nd().op in ['refund', 'rev'] && !exists(lq()) && existsAfter(lq()) && getAfter(lq()).data.uid == uid && nd().bal == ob() + getAfter(lq()).data.amtc; }
-      allow read: if authed() && (uid == me() || canR('finance'));
+      allow read: if authed() && (uid == me() || setR());
       allow create, update: if (authed() && uid == me() && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0
                                 && (redeemOk() || payOk() || claimOk() || wdOk()))
-                            || (can('finance') && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0 && (admBuy() || admWd() || admLedger() || admInv()));
+                            || (can('finance') && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0 && (admBuy() || admWd() || admLedger() || admInv()))
+                            || (can('setpay') && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0 && admDset());
       allow delete: if false;
     }
     // Paiement d'une commande avec le solde : montant = prix de la commande ; parts vérifiées (restaurant = plats, commission respectée)
@@ -965,10 +977,15 @@ service cloud.firestore {
     }
     // Retraits vers Sham Cash : demandés par le titulaire (le solde baisse aussitôt), versés ou refusés par l'équipe « finance »
     match /wd/{id} {
-      allow read: if authed() && (resource.data.uid == me() || canR('finance'));
+      allow read: if authed() && (resource.data.uid == me() || setR());
+      // ancienne demande reprise dans un règlement chauffeur (« set », posé par le serveur) : versée seulement avec ce règlement, jamais à part ni refusée
+      allow update: if can('setpay') && resource.data.get('set', '') != '' && resource.data.status == 'pending' && request.resource.data.status == 'done' && request.resource.data.by == me()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'by'])
+                    && getAfter(/databases/$(db)/documents/dset/$(resource.data.set)).data.status == 'paid' && get(/databases/$(db)/documents/dset/$(resource.data.set)).data.status == 'validated';
       // les restaurants ne demandent plus de retrait : leur solde est réglé par la facture hebdomadaire validée par Speed ;
       // les soldes restent séparés : un compte = un rôle = un solde (wallets/{uid})
-      allow create: if authed() && request.resource.data.uid == me() && request.resource.data.status == 'pending'
+      // règlement hebdomadaire allumé : plus aucune nouvelle demande, le solde entier est réglé chaque semaine
+      allow create: if !dsetOn() && !('set' in request.resource.data) && authed() && request.resource.data.uid == me() && request.resource.data.status == 'pending'
                     && request.resource.data.amt is int && request.resource.data.amt > 0
                     // seul un compte chauffeur / prestataire retire ses revenus ; un compte restaurant (ou son employé) jamais
                     && exists(/databases/$(db)/documents/private/$(me())) && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'pro'
@@ -977,7 +994,7 @@ service cloud.firestore {
                     && getAfter(/databases/$(db)/documents/wallets/$(me())).data.op == 'wd';
       // traitement par l'équipe « finance » : une seule fois (versé ou refusé) ; un retrait refusé d'un restaurant est ensuite
       // imputé une seule fois sur sa facture hebdomadaire (champ « inv » : vide → numéro de facture)
-      allow update: if can('finance') && ((resource.data.status == 'pending' && request.resource.data.status in ['done', 'rejected']
+      allow update: if can('finance') && resource.data.get('set', '') == '' && ((resource.data.status == 'pending' && request.resource.data.status in ['done', 'rejected']
                         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'inv', 'by']) && request.resource.data.get('inv', '') == '')
                     || (resource.data.status == 'rejected' && resource.data.get('inv', null) == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inv'])
                         && request.resource.data.inv is string && request.resource.data.inv.size() > 0));
@@ -1043,7 +1060,7 @@ service cloud.firestore {
     match /refresp/{id} {
       function R() { return request.resource.data; }
       function O() { return get(/databases/$(db)/documents/orders/$(R().oid)).data; }
-      allow read: if authed() && (resource.data.who == me() || canR('finance'));
+      allow read: if authed() && (resource.data.who == me() || setR());
       allow create: if can('finance') && id == 'rp_' + R().oid && R().by == me() && R().amtC is int && R().amtC > 0 && R().amtC <= O().get('total', 0) * 100 + 1
                     && R().why is string && R().why.size() >= 3 && R().why.size() <= 200 && R().inv == ''
                     && ((R().bearer == 'speed' && R().who == '') || (R().bearer == 'resto' && R().who == O().get('rid', '-')) || (R().bearer == 'driver' && R().who == O().get('pid', '-')));
@@ -1053,6 +1070,86 @@ service cloud.firestore {
                     && getAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rid == resource.data.who
                     && getAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rev == get(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rev + 1;
       allow delete: if false;
+    }
+    // ---------- Règlement hebdomadaire des chauffeurs (v31) ----------
+    // dset/{d_semaine_chauffeur} : créé par le serveur seulement (un par chauffeur et par semaine). pending → validated (setok) → paid (setpay).
+    // Montants figés dès l'approbation ; un règlement payé ne change plus ; chaque changement est inscrit dans « dsetlog » avec un numéro de révision
+    // unique : deux personnes, un double appui ou un envoi répété après une coupure ne peuvent pas réussir deux fois. Aucun virement n'est fait ici.
+    match /dset/{id} {
+      function nv() { return request.resource.data; }
+      function ov() { return resource.data; }
+      function lgp() { return /databases/$(db)/documents/dsetlog/$(id + '_' + string(nv().rev)); }
+      function walp() { return /databases/$(db)/documents/wallets/$(ov().uid); }
+      function accp() { return /databases/$(db)/documents/payacc/$(ov().uid); }
+      function logOk() { let l = getAfter(lgp()).data; return l.by == me() && l.set == id && l.rev == nv().rev && l.from == ov().status && l.to == nv().status && l.payC == nv().payC; }
+      function moved(K) { return nv().diff(ov()).affectedKeys().hasOnly(K); }
+      function wdDone(i) { return ov().wds.size() <= i || getAfter(/databases/$(db)/documents/wd/$(ov().wds[i])).data.status == 'done'; }
+      // le chauffeur voit son règlement dès sa création, payé ou non : un retard ne le fait jamais disparaître
+      allow read: if authed() && (resource.data.uid == me() || setR());
+      allow create, delete: if false;
+      // avant l'approbation : compensation revue (le chauffeur a versé des espèces) et prime ou retenue avec motif ; la part du solde ne change pas
+      allow update: if can('setok') && ov().status == 'pending' && nv().status == 'pending' && nv().rev == ov().rev + 1 && logOk() && moved(['adj', 'adjC', 'offC', 'payC', 'rev', 'upd'])
+                    && nv().offC is int && nv().offC >= 0 && nv().offC <= ov().shareC && nv().adjC is int && nv().adj is list && nv().adj.size() <= 20
+                    && nv().payC is int && nv().payC >= 0 && nv().payC == ov().shareC - nv().offC + ov().wdC + nv().adjC;
+      // approbation : le compte Sham Cash du chauffeur, tel qu'il l'a enregistré, est figé dans le règlement
+      allow update: if can('setok') && nv().rev == ov().rev + 1 && logOk() && (
+            (ov().status == 'pending' && nv().status == 'validated' && moved(['status', 'payTo', 'okBy', 'okByName', 'okAt', 'rev', 'upd']) && nv().okBy == me() && ov().payC >= 0
+              && (nv().payTo == null || (nv().payTo.acc == get(accp()).data.acc && nv().payTo.name == get(accp()).data.name)))
+         || (ov().status in ['validated', 'dispute'] && nv().status == 'pending' && moved(['status', 'payTo', 'okBy', 'okByName', 'okAt', 'rev', 'upd', 'why']))
+         || (ov().status in ['pending', 'validated'] && nv().status == 'dispute' && moved(['status', 'why', 'rev', 'upd']) && nv().why is string && nv().why.size() >= 3 && nv().why.size() <= 200));
+      // paiement confirmé : solde, dette compensée, anciennes demandes, résumé de la flotte et n° de virement, tout ensemble ou rien
+      allow update: if can('setpay') && ov().status == 'validated' && nv().status == 'paid' && nv().rev == ov().rev + 1 && logOk()
+                    && moved(['status', 'ouid', 'paidC', 'payAt', 'payRec', 'payMode', 'payRef', 'payBy', 'payByName', 'fp', 'fx', 'ntf', 'rev', 'upd']) && nv().get('fx', 0) is number && nv().ouid == '' && nv().ntf == 1
+                    && nv().paidC == ov().payC && nv().payAt is int && nv().payBy == me() && nv().fp is string && nv().fp.size() == 64
+                    && ((ov().payC == 0 && nv().payMode == 'none') || (ov().payC > 0 && nv().payMode == 'cash' && nv().payRef is string && nv().payRef.size() >= 3)
+                        || (ov().payC > 0 && nv().payMode == 'sham' && ov().payTo != null && nv().payRef is string && nv().payRef.size() >= 4 && nv().payRef.size() <= 60
+                            && getAfter(/databases/$(db)/documents/dsref/$(getAfter(lgp()).data.rk)).data.set == id))
+                    && (ov().shareC == 0 || (getAfter(walp()).data.op == 'dset' && getAfter(walp()).data.ref == id))
+                    && (ov().offC == 0 || existsAfter(/databases/$(db)/documents/cashset/$('dst_' + id)))   // ces fiches ne peuvent être que créées, dans cette même opération
+                    && wdDone(0) && wdDone(1) && wdDone(2);
+    }
+    // journal des règlements : ajout seulement, jamais modifié ni effacé
+    match /dsetlog/{id} {
+      allow read: if setR();
+      allow create: if (can('setok') || can('setpay')) && request.resource.data.by == me() && request.resource.data.set is string && request.resource.data.rev is int
+                    && id == request.resource.data.set + '_' + string(request.resource.data.rev) && request.resource.data.at is int && request.resource.data.at >= request.time.toMillis() - 86400000 && request.resource.data.at <= request.time.toMillis() + 120000
+                    && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.rev == request.resource.data.rev;
+      allow update, delete: if false;
+    }
+    // n° de virement déjà utilisé : un même virement ne peut pas servir à deux règlements
+    match /dsref/{k} {
+      allow read: if setR();
+      allow create: if can('setpay') && request.resource.data.keys().hasOnly(['set', 'ref', 'by', 'at']) && request.resource.data.by == me() && k.matches('[a-z0-9]{4,60}')
+                    && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'paid' && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.payRef == request.resource.data.ref;
+      allow update, delete: if false;
+    }
+    // résumé pour la flotte (ses propres courses, sans compte bancaire) : information seulement, Speed paie le chauffeur
+    match /dsfl/{id} {
+      allow read: if authed() && (resource.data.fleet == me() || fstf(resource.data.fleet, 'accounts') || setR());
+      allow create, delete: if false;
+      allow update: if can('setpay') && resource.data.st != 'paid' && request.resource.data.st == 'paid' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st', 'payAt'])
+                    && getAfter(/databases/$(db)/documents/dset/$(resource.data.set)).data.status == 'paid';
+    }
+    // état du calcul hebdomadaire et cumul de dette par chauffeur : serveur seulement
+    match /dacct/{uid} { allow read: if setR(); allow write: if false; }
+    match /dsdraft/{id} { allow read: if setR(); allow write: if false; }
+    match /dsgen/{id} { allow read: if setR(); allow write: if false; }
+    // compte Sham Cash du chauffeur : écrit par lui seul (même l'équipe ne peut pas le changer) ; chaque changement reste dans « payacclog »
+    match /payacc/{uid} {
+      function na() { return request.resource.data; }
+      function alp() { return /databases/$(db)/documents/payacclog/$(uid + '_' + string(na().n)); }
+      allow read: if authed() && (uid == me() || setR());
+      allow create, update: if authed() && uid == me() && exists(/databases/$(db)/documents/pros/$(me())) && na().keys().hasOnly(['acc', 'name', 'n', 'at'])
+                    && na().acc is string && na().acc.matches('[A-Za-z0-9]{6,64}') && na().name is string && na().name.size() >= 3 && na().name.size() <= 60
+                    && na().at is int && na().at >= request.time.toMillis() - 120000 && na().at <= request.time.toMillis() + 120000
+                    && na().n == (resource == null ? 1 : resource.data.n + 1) && !exists(alp()) && getAfter(alp()).data.acc == na().acc && getAfter(alp()).data.name == na().name;
+      allow delete: if false;
+    }
+    match /payacclog/{id} {
+      allow read: if setR();
+      allow create: if authed() && request.resource.data.keys().hasOnly(['uid', 'n', 'acc', 'name', 'at']) && request.resource.data.uid == me() && id == me() + '_' + string(request.resource.data.n)
+                    && getAfter(/databases/$(db)/documents/payacc/$(me())).data.n == request.resource.data.n && getAfter(/databases/$(db)/documents/payacc/$(me())).data.acc == request.resource.data.acc;
+      allow update, delete: if false;
     }
     // historique des commissions (un changement en cours de semaine ne s'applique qu'aux commandes suivantes) : ajout seulement
     match /commlog/{id} {
@@ -1183,7 +1280,7 @@ service cloud.firestore {
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
     match /rulesv/{v} {
-      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-17'];
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-17', 'v31-2026-12-17'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {
@@ -1208,7 +1305,7 @@ service cloud.firestore {
       // propriétaire seulement ; les employés autorisés les consultent. Le mode réel V2 (liveOn) ne s'allume que
       // par le serveur, qui vérifie le compte, scelle le réglage (workers/dispatch/guard.js) et reste verrouillé.
       // support : compte de paiement (Sham Cash) et contacts officiels, affichés à tous les clients
-      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch']; }
+      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch', 'dset']; }
       // espèces : date de départ de la nouvelle formule (grpFrom) fixée une seule fois, jamais dans le passé ; pauses et reprises (grpSw) : une date à
       // la fois, au moment même, ajoutée à la suite. Rien ne peut donc changer le calcul d'une commande déjà terminée.
       function nowish(t) { return t is int && t >= request.time.toMillis() - 120000 && t <= request.time.toMillis() + 120000; }

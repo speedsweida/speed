@@ -174,5 +174,5 @@ export function initWallet(ctx) {
   const key = p => p + bal() + panel + pick + buys.map(x => x.status).join('') + (ctx.SUP() || {}).sc + ((ctx.SUP() || {}).qr || '').length + flash;
   // paiement automatique d'une commande « payée par solde » dès qu'un chauffeur l'accepte
   const payNow = o => pay(o, { disabled: false, textContent: '' });
-  return { key, refresh: () => ctx.rerender(), wds: () => wds, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow };
+  return { key, refresh: () => ctx.rerender(), wds: () => wds, wdSt: k => w('wSt')[k] || k, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow };
 }

@@ -30,7 +30,7 @@ export function restIO(env, f) {
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   const pathOf = n => n.slice(n.indexOf('/documents/') + 11);
   const docOf = d => ({ id: d.name.split('/').pop(), _path: pathOf(d.name), _ut: d.updateTime, ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, v]) => [k, dec(v)])) });
-  const OPS = { '==': 'EQUAL', '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL', '<': 'LESS_THAN', 'array-contains': 'ARRAY_CONTAINS' };
+  const OPS = { '==': 'EQUAL', in: 'IN', '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL', '<': 'LESS_THAN', 'array-contains': 'ARRAY_CONTAINS' };
   return {
     async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); return docOf(await r.json()); },
     async getAll(paths) {
@@ -43,7 +43,7 @@ export function restIO(env, f) {
     // q : { coll, where: [[champ, op, valeur]], order: [champ…, '__name__'], after: [valeurs…], limit }
     async query(q) {
       const W = (q.where || []).map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } }));
-      const sq = { from: [{ collectionId: q.coll }], limit: q.limit || 100,
+      const sq = { from: [{ collectionId: q.coll }], limit: q.limit || 100, ...(q.fields ? { select: { fields: q.fields.map(fieldPath => ({ fieldPath })) } } : {}),
         ...(W.length ? { where: W.length === 1 ? W[0] : { compositeFilter: { op: 'AND', filters: W } } } : {}),
         ...(q.order ? { orderBy: q.order.map(fp => ({ field: { fieldPath: fp }, direction: 'ASCENDING' })) } : {}),
         ...(q.after ? { startAt: { values: q.after.map((v, i) => q.order[i] === '__name__' ? { referenceValue: `${root}/${q.coll}/${v}` } : enc(v)), before: false } } : {}) };

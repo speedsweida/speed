@@ -32,6 +32,8 @@ CORE = ['private', 'pros', 'restos', 'fleets', 'staff', 'fstaff', 'fleetperm', '
         'ctpl', 'contracts', 'ctrsig', 'onb', 'ctrlog', 'ctrend', 'stmts', 'topuplog', 'cpnuse', 'treso', 'tresoproof']
 # créées par les règles v30 : refusées tant qu'elles ne sont pas publiées (elles n'existent pas encore)
 V30 = ['fleetx', 'prosx', 'proswk', 'migr', 'privstate', 'fleetarch']
+# créées par les règles v31 : règlements des chauffeurs (relevés, historique, comptes de paiement, n° de virement, cumul de dette, état du service)
+V31 = ['dset', 'dsetlog', 'dsfl', 'dsref', 'dacct', 'dsgen', 'payacc', 'payacclog']
 # le reste de la base (BACKUP_ALL) : aide, messages, pièces, avis, réglages d'affichage, journaux techniques
 REST = ['contacts', 'dphone', 'tickets', 'dsim', 'dstat', 'sup', 'agents', 'assist', 'secacct', 'seclog', 'banners', 'announce', 'sos', 'perf', 'hcodes', 'dcodes', 'chats',
         'offers', 'alerts', 'chreq', 'rush', 'demand', 'errlog', 'bugs', 'vcard', 'vcallstats', 'connectusage']
@@ -55,7 +57,7 @@ def since(c, field, days):
 def add(c, L):
     if L is not None: out[c] = L
 
-for c in CORE + V30: add(c, all_docs(c))
+for c in CORE + V30 + V31: add(c, all_docs(c))
 core2 = ['orders', 'ledger', 'tx']
 if ALL:
     for c in core2 + REST: add(c, all_docs(c))
@@ -85,8 +87,9 @@ n = sum(len(v) for v in out.values()); tot = {}
 for c, L in out.items(): k = c.split('/')[0] + ('/…' if '/' in c else ''); tot[k] = tot.get(k, 0) + len(L)
 print(f'Sauvegarde chiffrée : {name}.enc — {n} documents (≈ {n} lectures Firebase) :', tot)
 print('Non lisibles par le Robot (exprès) :', ', '.join(NOT))
-miss = [c for c in set(refused) if c in CORE + core2]; v30 = [c for c in V30 if c in refused]; other = sorted(set(refused) - set(miss) - set(v30))
+miss = [c for c in set(refused) if c in CORE + core2]; v30 = [c for c in V30 if c in refused]; v31 = [c for c in V31 if c in refused]; other = sorted(set(refused) - set(miss) - set(v30) - set(v31))
 if v30: print('::notice::Règles v30 pas encore en ligne, collections sans données : ' + ', '.join(v30)) if len(v30) == len(V30) else miss.extend(v30)
+if v31: print('::notice::Règles v31 pas encore en ligne : règlements chauffeurs sans données') if len(v31) == len(V31) else miss.extend(v31)
 if other: print('::warning::Lecture refusée (sans montant) : ' + ', '.join(c.split('/')[0] for c in other))
 if miss: print('::error::SAUVEGARDE INCOMPLÈTE : ' + ', '.join(sorted(miss))); sys.exit(1)
 print('SAUVEGARDE COMPLÈTE')

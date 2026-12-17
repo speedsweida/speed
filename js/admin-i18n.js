@@ -50,8 +50,8 @@ export const ADM = {
   }
 };
 // Sections et droits (l'équipe est réservée au propriétaire)
-export const SECTIONS = ['dash', 'support', 'connect', 'map', 'orders', 'contracts', 'drivers', 'fleets', 'restos', 'clients', 'finance', 'billing', 'treso', 'cash', 'growth', 'cities', 'company', 'settings', 'dispatch', 'profit', 'secu', 'help', 'team', 'tech'];
-export const PERMS = ['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts'];
+export const SECTIONS = ['dash', 'support', 'connect', 'map', 'orders', 'contracts', 'drivers', 'fleets', 'restos', 'clients', 'finance', 'billing', 'drvpay', 'treso', 'cash', 'growth', 'cities', 'company', 'settings', 'dispatch', 'profit', 'secu', 'help', 'team', 'tech'];
+export const PERMS = ['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts', 'setok', 'setpay'];
 // rôles prêts à l'emploi (les droits restent modifiables un par un) ; « audit » = lecture seule partout
 export const ROLES = { region: ['orders', 'drivers', 'restos', 'clients'], finance: ['finance'], dispatch: ['orders'], sales: ['restos', 'drivers'], support: ['support', 'clients', 'orders'], marketing: ['marketing'], audit: ['audit'] };
 
@@ -325,3 +325,8 @@ Object.assign(ADM.en, { s_contracts: 'Contracts and documents', sd_contracts: 'N
 Object.assign(ADM.fr, { rushN: (n, m) => `${n} commande${n > 1 ? 's' : ''} en attente d’un chauffeur en ce moment. L’alerte est possible à partir de ${m} commandes réellement en attente.` });
 Object.assign(ADM.ar, { rushN: (n, m) => `عدد الطلبات بانتظار سائق الآن: ${n}. يمكن إرسال التنبيه عند وجود ${m} طلبات فعلية بالانتظار على الأقل.` });
 Object.assign(ADM.en, { rushN: (n, m) => `${n} order${n === 1 ? '' : 's'} waiting for a driver right now. The alert is available from ${m} orders really waiting.` });
+
+// règlement hebdomadaire des chauffeurs (js/drvset.js) ; « setok » et « setpay » : droits séparés, donnés un par un par le propriétaire
+Object.assign(ADM.ar, { s_drvpay: 'تسويات السائقين', sd_drvpay: 'كشف أسبوعي لكل سائق: مراجعة، اعتماد، ثم تسجيل الحوالة التي أرسلتها بنفسك.', s_setok: 'اعتماد تسويات السائقين', s_setpay: 'تسجيل دفعات السائقين', w_inset: n => `ضمن تسوية السائق ${n}` });
+Object.assign(ADM.fr, { s_drvpay: 'Règlements chauffeurs', sd_drvpay: 'Un relevé par chauffeur et par semaine : vérifier, approuver, puis enregistrer le virement que vous avez fait.', s_setok: 'Approuver les règlements chauffeurs', s_setpay: 'Enregistrer les paiements chauffeurs', w_inset: n => `dans le règlement ${n}` });
+Object.assign(ADM.en, { s_drvpay: 'Driver settlements', sd_drvpay: 'One statement per driver per week: check, approve, then record the transfer you made.', s_setok: 'Approve driver settlements', s_setpay: 'Record driver payments', w_inset: n => `in settlement ${n}` });

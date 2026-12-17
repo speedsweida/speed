@@ -24,7 +24,7 @@ for f in ('index.html', 'support.html'):
     q = os.path.join(src, f); h = open(q, encoding='utf-8').read().replace('</body>', BAN + '</body>', 1).replace('<head>', '<head>\n<meta name="robots" content="noindex,nofollow">', 1); open(q, 'w', encoding='utf-8').write(h)
 subprocess.run([sys.executable, os.path.join(src, 'scripts/build_site.py'), out, 'essai' + str(int(time.time()))], check=True)
 # 1) adresses du site de production : remplacées par celles de l'essai ; 2) code d'accès ; 3) barrière : le navigateur refuse toute autre adresse réseau
-HOST = C.get('origin') or 'https://speed-essai-unique.pages.dev'
+HOST = C.get('origin') or 'https://final.speed-essai.pages.dev'
 for d, _, L in os.walk(out):
     for f in L:
         if '/vendor' in d or not f.endswith(('.js', '.html', '.webmanifest')): continue
@@ -52,8 +52,8 @@ if len(sys.argv) > 3 and not DEMO:
     for d, _, L in os.walk(os.path.join(w, 'workers')):
         for f in L:
             q = os.path.join(d, f); t = open(q, encoding='utf-8', errors='ignore').read(); t2 = t.replace('osgo-soueida', F['projectId']); open(q, 'w', encoding='utf-8').write(t2) if t2 != t else None
-    q = os.path.join(w, 'workers/security/wrangler.toml'); t = open(q, encoding='utf-8').read(); t = t.replace('name = "speed-security"', 'name = "speed-essai"'); t = re.sub(r'SMTP_(HOST|USER) = "[^"]*"', r'SMTP_\1 = "essai.invalid"', t); t = re.sub(r'API_KEY = "[^"]*"', 'API_KEY = ' + json.dumps(F['apiKey']) + '\nPROJECT = ' + json.dumps(F['projectId']) + '\nEXTRA_ORIGIN = ' + json.dumps(C.get('origin', '')), t)
-    if 'name = "speed-essai"' not in t or 'speed-security"' in t.split('[vars]')[0].split('compatibility_date')[0]: sys.exit('REFUSÉ : service d’essai mal nommé.')
+    q = os.path.join(w, 'workers/security/wrangler.toml'); t = open(q, encoding='utf-8').read(); t = t.replace('name = "speed-security"', 'name = "speed-essai-final"'); t, k = re.subn(r'(?m)^crons = .*$', 'crons = ["* * * * *"]', t); assert k == 1; t = t.replace('[vars]', '[vars]\nUN_MINUTEUR = "1"', 1); t = re.sub(r'SMTP_(HOST|USER) = "[^"]*"', r'SMTP_\1 = "essai.invalid"', t); t = re.sub(r'API_KEY = "[^"]*"', 'API_KEY = ' + json.dumps(F['apiKey']) + '\nPROJECT = ' + json.dumps(F['projectId']) + '\nEXTRA_ORIGIN = ' + json.dumps(C.get('origin', '')), t)
+    if 'name = "speed-essai-final"' not in t or 'speed-security"' in t.split('[vars]')[0].split('compatibility_date')[0]: sys.exit('REFUSÉ : service d’essai mal nommé.')
     open(q, 'w', encoding='utf-8').write(t)
 shutil.rmtree(tmp, ignore_errors=True)
 if bad: shutil.rmtree(out, ignore_errors=True); sys.exit('REFUSÉ, adresse de production trouvée : ' + ', '.join(sorted(set(bad))[:8]))
