@@ -11,9 +11,19 @@ with sync_playwright() as p:
                 a2:{service:'food',cid:'c2',cname:'Rami',rid:'resY',rname:'Grill Nour',rstatus:'accepted',prep:15,prepAt:%d,from:'soueida-centre',fromPos:{lat:32.712,lon:36.572},to:'imtan',total:10,sub:4,fee:6,status:0,createdAt:%d,no:'021'}};
       localStorage.setItem(K,JSON.stringify(d));localStorage.setItem('osgo-lang','ar');localStorage.setItem('osgo-pro',JSON.stringify({name:'Kamal K',phone:'',skills:['food'],at:'soueida-centre',rad:40,veh:1,online:true}));}""" % (now,now,now,now))
     D.goto('http://localhost:8766/?app=driver'); D.wait_for_timeout(7000)
-    # Speed Driver : barre du bas qui mène aux mêmes pages que le menu, menu complet toujours accessible
-    assert len(D.query_selector_all('#pbn [data-pbn]'))==5, 'barre du bas chauffeur'
-    D.click('#pbn [data-pbn="p-earn"]'); D.wait_for_timeout(900); assert D.is_visible('#p-earn'), 'onglet Gains'
-    D.click('#pbn [data-pbn="p-map"]'); D.wait_for_timeout(900); assert D.is_visible('.drive'), 'retour carte'
-    D.click('#pbn [data-pbn="more"]'); D.wait_for_timeout(600); assert D.is_visible('#pdrawer'), 'menu complet'
+    # Speed Driver (nouveau design) : la barre du bas est remplacée par le menu ☰, qui mène à toutes les pages
+    assert D.evaluate("document.documentElement.classList.contains('drvui')"), 'nouveau design actif'
+    assert not D.is_visible('#pbn') and not D.is_visible('#pdem') and not D.is_visible('#gfab'), 'boutons déplacés dans le menu'
+    for id in ['p-earn','p-jobs','p-stats','p-me','p-set','p-help','p-prof']:
+        D.click('#phmb'); D.wait_for_timeout(400); assert D.is_visible('#pdrawer'), 'menu'
+        D.click('#pdrawer [data-pd="%s"]'%id); D.wait_for_timeout(500); assert D.is_visible('#'+id), id
+        D.click('#'+id+' [data-pback]') if D.query_selector('#'+id+' [data-pback]') else D.evaluate("document.querySelector('#v-pro .tabs [data-t=p-map]').click()"); D.wait_for_timeout(400); assert D.is_visible('.drive'), 'retour carte '+id
+    # outils du menu : chacun actionne le bouton d'origine
+    tool=lambda k:(D.click('#phmb'),D.wait_for_timeout(400),D.click('#pdrawer [data-dtool="%s"]'%k),D.wait_for_timeout(700))
+    s0=D.evaluate("document.querySelector('#pmap').dataset.sty"); tool('sat'); assert D.evaluate("document.querySelector('#pmap').dataset.sty")!=s0, 'satellite / plan'
+    tool('dem'); assert D.evaluate("document.documentElement.classList.contains('showdem')"), 'demande'
+    tool('diag'); assert D.is_visible('#dgp') if D.query_selector('#dgp') else D.evaluate("!!document.querySelector('.dgbox,.dgp,[data-dgx]')"), 'diagnostic'
+    assert len(D.query_selector_all('#pdrawer .pdtools'))==1, 'outils en un seul exemplaire'
+    # les autres applis gardent leur affichage
+    D.goto('http://localhost:8766/?app=go'); D.wait_for_timeout(2500); assert not D.evaluate("document.documentElement.classList.contains('drvui')"), 'Speed Go non touché'
     print('erreurs', errs); assert not errs, errs; b.close()

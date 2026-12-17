@@ -1030,6 +1030,7 @@ Object.assign(T.fr, { wsT: 'Préférences de travail', wsS: 'Choisissez les miss
 Object.assign(T.ar, { wsT: 'تفضيلات العمل', wsS: 'اختر الطلبات اللي بدك تستقبلها.', wsTaxi: 'تكسي', wsFood: 'توصيل الطعام', wsOn: 'مفعّل: بتوصلك هالطلبات', wsOff: 'متوقف', wsWhySk: 'غير مفعّل لحسابك بعد: تواصل مع Speed', wsWhyAd: 'Speed ما سمحت فيه لأسطولك', wsWhyFl: 'صاحب الأسطول ما سمح فيه', wsNone: 'كل الخدمات متوقفة: ما رح توصلك طلبات جديدة.', wsCur: 'المهمة الحالية بتكمل عادي.', wsX: 'إغلاق' });
 Object.assign(T.en, { wsT: 'Work preferences', wsS: 'Choose which trips you want to receive.', wsTaxi: 'Taxi — تكسي', wsFood: 'Food delivery — توصيل الطعام', wsOn: 'On: you receive these trips', wsOff: 'Off', wsWhySk: 'Not yet approved for your account: contact Speed', wsWhyAd: 'Not allowed for your fleet by Speed', wsWhyFl: 'Not allowed by your fleet owner', wsNone: 'Everything is off: you will not receive new trips.', wsCur: 'Your current trip continues normally.', wsX: 'Close' });
 let offHk = '', offOk = '';
+let pmZone = null;
 function renderPro() {
   jobSync();
   if (isReg('pro')) walBox('#pfleet', driverFleetHtml(lang, esc, me), 'f' + lang + (me.fleet || '') + (me.fleetName || ''));
@@ -1116,8 +1117,8 @@ function renderPro() {
     if (navOn && (navOn.oid !== o.id || navOn.st !== navKey(o))) { navOn = null; renderNav(); }
     if (navOn && navOn.r) { const mp = getMap('pmap'); draw(mp, { me: meAt, meVeh: +me.veh || 0, meHd: myHd, to: navOn.tgt, route: navOn.r.line }, 'nav' + navOn.at); mp.m.setView([here.lat, here.lon], 17, { animate: true }); }
     else if (cur.length > 1 || inc) { const all = buildTasks([...cur.map(x => ({ o: x, picked: x.status === 2 })), ...(inc ? incGrp.map(x => ({ o: x, picked: false })) : [])], here), st = stopsOf(all), lg = legsLine(here, st, renderPro);
-      draw(getMap('pmap'), { me: meAt, meVeh: +me.veh || 0, meHd: myHd, stops: st, route: lg.line, fitPad: [132, 30, sheetH() + (inc ? 50 : 20), 30], still: !!inc }, 'multi' + all.map(x => x.o.id + x.k).join('') + lg.real + (inc ? offH() : '')); }
-    else draw(getMap('pmap'), { me: meAt, meVeh: +me.veh || 0, meHd: myHd, from: A && o.service === 'food' && o.rname && o.status === 1 ? { ...A, label: '🍴 ' + o.rname + ' · ' + (o.rstatus === 'ready' ? t('ofReady') : t('ofColl', readyLeft(o) || 0)) } : A, to: SP || B, route: rt.line, dots: cur.filter(x => x.id !== o.id).flatMap(x => [x.status === 1 ? pt(x, 'from') : null, pt(x, 'to')]).concat(SP ? [B] : [], (o.stops || []).slice(ns + 1).map(x => ({ lat: x.lat, lon: x.lon }))).filter(Boolean), fitPad: [132, 30, sheetH() + 20, 30] }, 'cur' + o.id + o.status + rt.real + cur.length);
+      draw(getMap('pmap'), { me: meAt, meVeh: +me.veh || 0, meHd: myHd, stops: st, route: lg.line, fitPad: [132, 30, sheetH() + (inc ? 50 : innerHeight > 700 ? 80 : 20), 30], still: !!inc }, 'multi' + (meAt ? 'g' : '') + all.map(x => x.o.id + x.k).join('') + lg.real + (inc ? offH() : '')); }
+    else draw(getMap('pmap'), { me: meAt, meVeh: +me.veh || 0, meHd: myHd, from: A && o.service === 'food' && o.rname && o.status === 1 ? { ...A, label: '🍴 ' + o.rname + ' · ' + (o.rstatus === 'ready' ? t('ofReady') : t('ofColl', readyLeft(o) || 0)) } : A, to: SP || B, route: rt.line, dots: cur.filter(x => x.id !== o.id).flatMap(x => [x.status === 1 ? pt(x, 'from') : null, pt(x, 'to')]).concat(SP ? [B] : [], (o.stops || []).slice(ns + 1).map(x => ({ lat: x.lat, lon: x.lon }))).filter(Boolean), fitPad: [innerHeight > 700 ? 132 : 100, 44, sheetH() + (innerHeight > 700 ? 80 : 20), 44] }, 'cur' + (meAt ? 'g' : '') + o.id + o.status + rt.real + cur.length);
   } else {
     if (WEBPRO) h += !okP ? stBanner(proSt) + (proSt === 'pending' ? `<div class="webapp"><p>${esc(t('webPend'))}</p>${webDlBtn()}</div>` : '') : `<div class="webapp ok"><b>${esc(t('webOk'))}</b><p>${esc(t('webOkS'))}</p>${webDlBtn()}</div>`;
     else if (!okP) h += stBanner(proSt);
@@ -1133,11 +1134,13 @@ function renderPro() {
     const A = A0 && so.service === 'food' && so.rid ? { ...A0, label: so.rstatus === 'ready' ? t('ofReady') : t('ofColl', readyLeft(so) || 0) } : A0;
     const ost = inc ? stopsOf(buildTasks(incGrp.map(x => ({ o: x, picked: false })), here)) : [];
     const rt = inc ? legsLine(here, ost, renderPro) : null;
+    // sans position GPS : la carte montre la zone du chauffeur (une seule fois par zone, il peut ensuite la déplacer)
+    if (!meAt && here && pmZone !== me.at) { pmZone = me.at; getMap('pmap').m.setView([here.lat, here.lon], 14); }
     draw(getMap('pmap'), {
       me: meAt, meVeh: +me.veh || 0, meHd: myHd, stops: ost, route: rt && rt.line, still: !!inc,
       pins: me.online ? av.filter(x => x.o.id !== sel).map(({ o }) => ({ id: o.id, ...pt(o, 'from'), label: o.total ? eur(o.total) : t('quote') })) : [],
-      heat: inc ? [] : restoHeat(), fitHeat: !inc, onPin: () => $('#v-pro .tabs [data-t="p-jobs"]').click(), fitPad: [132, 90, sheetH() + 110, 40], zoom: 12
-    }, 'sel' + (inc ? 'i' + inc.id : sel || '') + (me.online ? 1 : 0) + (rt && rt.real) + ost.length + (inc ? offH() : '') + 'h' + restos.length + ($('#psheet').classList.contains('mini') ? 'm' : ''));
+      heat: inc ? [] : restoHeat(), fitHeat: !inc, onPin: () => $('#v-pro .tabs [data-t="p-jobs"]').click(), fitPad: [132, 90, sheetH() + 110, 40], zoom: 16
+    }, 'sel' + (meAt ? 'g' : '') + (inc ? 'i' + inc.id : sel || '') + (me.online ? 1 : 0) + (rt && rt.real) + ost.length + (inc ? offH() : '') + 'h' + restos.length + ($('#psheet').classList.contains('mini') ? 'm' : ''));
   }
   $('.drive').style.setProperty('--sheet', sheetH() + 'px');
   // panneau qui vient de changer de taille : un dernier cadrage, une fois l'animation de la carte terminée
