@@ -76,4 +76,8 @@ t('échéance : 25 min → dans 15 min ; 8 min → tout de suite ; plat prêt �
 // domicile rangé dans la fiche privée (prosx) : la règle « vers la maison » reste respectée par le serveur
 { const H = { 'orders/t1': taxi(), 'pros/d1': drv(1, { homeOn: true }), 'pros/d2': drv(3) }; let d = fake({ ...H, 'prosx/d1': { home: 'soueida-centre' } }), x = await go(d); t('vers la maison : course qui l’en éloigne, proposée au suivant (domicile privé)', d.get('orders/t1').disp.pid === 'd2', [x, d.get('orders/t1')]);
   d = fake({ ...H, 'prosx/d1': { home: 'shahba' } }); await go(d); t('vers la maison : course dans sa direction, proposée', d.get('orders/t1').disp.pid === 'd1', d.get('orders/t1')); }
+// rafale : 200 commandes et 250 chauffeurs au même instant, sans équipe
+{ const S = {}; for (let i = 0; i < 200; i++) S['orders/t' + i] = taxi({ cid: 'c' + i, no: String(i) }); for (let i = 0; i < 250; i++) S['pros/d' + i] = drv((i % 40) / 10);
+  const d = fake(S); await Promise.all(Array.from({ length: 200 }, (_, i) => go(d, { id: 't' + i, fast: true, max: 1 }))); for (let k = 1; k <= 3; k++) await go(d, { max: 8 }, now + k * 5e3);
+  const O = Array.from({ length: 200 }, (_, i) => d.get('orders/t' + i)).filter(o => o.disp), P2 = new Set(O.map(o => o.disp.pid)); t('rafale de 200 commandes : toutes proposées, jamais deux au même chauffeur', O.length === 200 && P2.size === 200, [O.length, P2.size]); t('rafale : la liste des chauffeurs n’est pas relue pour chaque commande (' + d.c.r + ' lectures)', d.c.r < 6000, d.c.r); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

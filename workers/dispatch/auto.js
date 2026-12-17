@@ -43,7 +43,8 @@ export function rankDrivers(o, pros, now, busy = new Set()) {
 /** Personne n'est libre depuis longtemps : contrôles espacés (chaque passage 10 min, puis toutes les 2 min, puis toutes les 6 min). Un événement passe toujours. */
 const turn = (o, now, lead) => { const a = now - dueAt(o, lead), m = Math.floor(now / 60e3); return a < 10 * 60e3 || (o.disp && o.disp.pid) || (a < 3600e3 ? m % 2 === 0 : m % 6 === 0); };
 // liste des chauffeurs gardée 1 min en mémoire du service (plusieurs commandes au même moment ne relisent pas tout ; le chauffeur choisi est TOUJOURS revérifié en direct)
-const MEM = { base: '', pros: null, prAt: 0, cf: null, cfAt: 0 }; export const resetMem = () => { MEM.pros = MEM.cf = null; };
+// hold : chauffeurs en cours de vérification pour une autre commande arrivée au même instant (quelques secondes) : chaque commande essaie un chauffeur différent
+const MEM = { base: '', pros: null, prAt: 0, cf: null, cfAt: 0, hold: new Map(), load: 0, n: 0 }; export const resetMem = () => { MEM.pros = MEM.cf = null; MEM.load = 0; MEM.hold.clear(); };
 
 export async function autoDispatch(env, deps = {}, opt = {}) {
   const f = deps.fetch || fetch, now = deps.now || Date.now(), db = rest(env, f);
@@ -55,7 +56,10 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   const many = async paths => { const M = {}; if (paths.length) { const r = await f(base + ':batchGet', { method: 'POST', headers: await H(), body: JSON.stringify({ documents: [...new Set(paths)].map(p => `${root}/${p}`) }) }); if (!r.ok) throw new Error('lecture groupée impossible'); (await r.json()).forEach(x => { if (x.found) M[x.found.name.slice(root.length + 1)] = obj(x.found); }); } return M; };
   // « vers la maison » : le village du domicile peut être dans la fiche privée du chauffeur (prosx) ; lu seulement pour ceux qui rentrent chez eux
   const homes = async L => { const Z = L.filter(p => p && p.homeOn); if (Z.length) { const X = await many(Z.map(p => 'prosx/' + p.id)); Z.forEach(p => { const x = X['prosx/' + p.id]; if (x && x.home) p.home = x.home; }); } return L; };
-  const online = async () => homes(await query('pros', [['online', 'EQUAL', true]], 300));
+  // plusieurs commandes au même instant : une seule lit la liste, les autres attendent son résultat (0,6 s au plus, puis lecture normale). Aucune requête
+  // n'est partagée entre deux exécutions (interdit par Cloudflare) : seul le résultat, déjà en mémoire, l'est.
+  const online = async () => { const t = () => Date.now(); if (MEM.load && t() - MEM.load < 1500) { const v = MEM.n; for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 50)); if (MEM.n !== v) return MEM.pros; } }
+    MEM.load = t(); try { const L = await homes(await query('pros', [['online', 'EQUAL', true]], 300)); MEM.pros = L; MEM.n++; return L; } finally { MEM.load = 0; } };
   const commit = async writes => (await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) })).ok;
   const up = (path, o, pre) => ({ update: { name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, enc(x)])) }, updateMask: { fieldPaths: Object.keys(o) }, currentDocument: pre });
   if (MEM.base !== base) { resetMem(); MEM.base = base; }
@@ -78,11 +82,12 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   // verrou d'un chauffeur : valable tant que SA commande lui est encore proposée ; après un refus ou une annulation il est libre tout de suite (verrou posé il y a moins de 10 s : toujours respecté)
   const locked = async (L, pid, oid) => { if (!L || (L.until || 0) <= now || L.oid === oid) return false; if (L.until - OFFER_S * 1000 > now - 10e3) return true; const o = open.find(x => x.id === L.oid) || (opt.id ? (await many(['orders/' + L.oid]))['orders/' + L.oid] : null); return !!(o && o.status === 0 && o.disp && o.disp.pid === pid && (o.disp.until || 0) > now); };
   // à chaque tour, un chauffeur différent par commande (le plus proche d'abord), vérifié en direct dans la base : libre, en ligne, service autorisé, sans autre offre
+  const mine = new Set(); if (MEM.hold.size > 500) for (const [k, u] of MEM.hold) if (u <= now) MEM.hold.delete(k);
   for (let round = 0; round < 5; round++) {
     const ask = [], taken = new Set();
     for (const w of W) { if (w.best || w.end) continue; const all = rankDrivers(w.o, MEM.pros, now, held).filter(x => !w.out.has(x.p.id));
       if (all.length && all.every(x => w.tried.includes(x.p.id))) w.tried = []; // tous ont laissé passer : on recommence le tour, la commande n'est jamais bloquée
-      const c = all.find(x => !w.tried.includes(x.p.id) && !taken.has(x.p.id)); if (!c) { if (!all.some(x => taken.has(x.p.id))) w.end = true; continue; } w.c = c.p.id; taken.add(w.c); ask.push(w); }
+      const c = all.find(x => !w.tried.includes(x.p.id) && !taken.has(x.p.id) && !((MEM.hold.get(x.p.id) || 0) > now)); if (!c) { if (!all.some(x => taken.has(x.p.id))) w.end = true; continue; } w.c = c.p.id; taken.add(w.c); MEM.hold.set(w.c, now + 4e3); mine.add(w.c); ask.push(w); }
     if (!ask.length) { if (cached && W.some(w => !w.best)) { MEM.pros = await online(); MEM.prAt = now; cached = false; W.forEach(w => { w.end = false; }); continue; } break; }
     const ids = ask.map(w => w.c), G = await many(ids.flatMap(i => ['pros/' + i, 'dlock/' + i, 'push/' + i])), fl = ids.filter(i => (G['pros/' + i] || {}).fleet), K = await many(fl.flatMap(i => ['fleetperm/' + G['pros/' + i].fleet, 'fdsvc/' + i]));
     const run = new Set((await query('orders', ids.length === 1 ? [['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', ids], ['status', 'IN', [1, 2]]], ids.length * 6, ['pid'])).map(o => o.pid));
@@ -95,6 +100,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   const wr = w => [up('orders/' + w.o.id, { disp: { pid: w.best, until, srv: 3, at: now }, tried: w.tried }, { updateTime: w.o._ut }), up('dlock/' + w.best, { oid: w.o.id, until }, w.lock ? { updateTime: w.lock._ut } : { exists: false })];
   const win = W.filter(w => w.best); out.none = W.length - win.length; let sure = [];
   if (win.length) { if (await commit(win.flatMap(wr))) sure = win; else if (win.length > 1) for (const w of win) { if (await commit(wr(w))) sure.push(w); } }
+  mine.forEach(i => MEM.hold.delete(i)); sure.forEach(w => MEM.hold.set(w.best, now + 10e3)); // offre écrite : réservé 10 s comme son verrou ; sinon il redevient libre tout de suite
   out.lost = win.length - sure.length; out.offers = sure.length;
   // notification envoyée ici, une seule fois (srv: 3 → push.js ne la renvoie pas) : le chauffeur est prévenu même si Speed Driver est en arrière-plan
   await Promise.all(sure.map(w => sendTo(env, deps, { get: async () => w.push, dropTokens: (...a) => db.dropTokens(...a) }, w.best, wordOf('offer', w.o), w.o.no || '', { id: w.o.id, url: '/?app=driver' }).catch(() => {})));
