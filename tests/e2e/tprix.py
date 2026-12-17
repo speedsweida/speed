@@ -21,7 +21,7 @@ with sync_playwright() as p:
         go('cash'); assert (A.query_selector('[data-aa="c-glim"]') is not None) == own and (A.query_selector('[data-clim]') is not None) == own and (A.query_selector('[data-aa="c-grp"]') is not None) == own, uid
         go('restos'); A.click('[data-af="restos"][data-v="approved"]'); A.wait_for_timeout(400); x = A.query_selector('[data-rcm="r1"]'); assert x and x.is_disabled() == (not own) and x.input_value() == '9', uid
         if own: A.fill('[data-rcm="r1"]', '8'); A.press('[data-rcm="r1"]', 'Tab'); A.wait_for_timeout(400); assert db(A)['restos']['r1']['comm'] == 8
-        go('dispatch'); m = A.query_selector('#as-dispatch [data-dpf="mode"]'); assert m and m.is_disabled() == (not own), 'Smart Dispatch'
+        go('dispatch'); m = A.query_selector('#as-dispatch [data-dpf="mode"]'); assert m and m.is_disabled() == (not own), 'Smart Dispatch'; assert A.is_checked('[data-dpf="auto"]') and A.is_disabled('[data-dpf="auto"]') == (not own), 'attribution automatique cochée sans réglage enregistré'
         if not own: assert cfg()['tarifs'] == seed['config']['tarifs'] and cfg()['cash'] == seed['config']['cash']
         c.close()
     b.close()
