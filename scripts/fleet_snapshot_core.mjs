@@ -852,16 +852,21 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   // Content equality alone must not certify a snapshot with missing versions
   // or documents whose server version is later than the pinned read time.
   const snapshotVersions=snapshot=>{
-    const observed=stamp(snapshot.readTime);
-    return new Map(snapshot.documents.map(d=>{
-      const version=stamp(d.updateTime);
-      if(version>observed)throw Error('document version exceeds pinned snapshot');
-      return [d.name,version];
-    }));
+    return new Map(snapshot.documents.map(d=>[d.name,hierarchyVersion(d,snapshot.readTime)[1]]));
   };
   const originalVersions=snapshotVersions(original);
   const observed=stamp(current.readTime);
   const beforeVersions=snapshotVersions(current);
+  const originalCreated=new Map(original.documents.map(d=>[d.name,stamp(d.createTime)]));
+  const assertCreationHistory=(snapshot,newNames)=>{
+    for(const d of snapshot.documents){
+      const created=stamp(d.createTime);
+      if(originalCreated.has(d.name)){
+        if(created!==originalCreated.get(d.name))throw Error('document creation identity changed');
+      }else if(!newNames.has(d.name)||created!==stamp(d.updateTime))
+        throw Error('unexpected new document creation identity');
+    }
+  };
   // A resumed invocation must still detect same-content writes made between
   // steps. Only a completed public split and a newly created private record
   // may have changed versions. Existing private records are verify-only.
@@ -871,6 +876,7 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
     .filter(w=>w.update?.name===p.fleet).map(w=>w.update.name)));
   const newPrivateNames=new Set(completedPlans.flatMap(p=>p.writes
     .filter(w=>w.update && !originalVersions.has(w.update.name)).map(w=>w.update.name)));
+  assertCreationHistory(current,newPrivateNames);
   const backupAt=stamp(original.readTime);
   for(const [name,version] of originalVersions){
     if(completedNames.has(name)){
@@ -917,6 +923,9 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   // The exact committed versions must still be visible in the pinned snapshot.
   // Even an intervening write restoring identical field values violates the
   // writer freeze and must stop this demo migration rather than certify it.
+  snapshotVersions(after);
+  const allNewNames=new Set([...newPrivateNames,...[...versions.keys()].filter(name=>!originalVersions.has(name))]);
+  assertCreationHistory(after,allNewNames);
   const afterByName=new Map(after.documents.map(d=>[d.name,d]));
   for(const [name,version] of versions)
     if(stamp(afterByName.get(name)?.updateTime)!==version)
@@ -935,14 +944,14 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
 }
 async function demoMigrationStepSelfTest(){
   const root='projects/demo-fleet/databases/(default)/documents', at='2026-12-14T00:00:00.000001Z', later='2026-12-14T00:00:00.000002Z';
-  const d=(p,fields)=>({name:root+'/'+p,fields,updateTime:at});
+  const d=(p,fields)=>({name:root+'/'+p,fields,createTime:at,updateTime:at});
   const share={integerValue:'0'},exp={arrayValue:{values:[]}},total={integerValue:'9223372036854775807'};
   const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','orders','fleetPrivacy'],documents:[
     d('fleets/a',{share}),d('fleets/b',{exp}),d('orders/o',{total})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
   const move=(s,id,key)=>{const b=clone(s),p=b.documents.find(x=>x.name===root+'/fleets/'+id);
     if(!b.documents.some(x=>x.name===root+'/fleetaccounts/'+id))
-      b.documents.push({...d('fleetaccounts/'+id,{[key]:p.fields[key]}),updateTime:later});
+      b.documents.push({...d('fleetaccounts/'+id,{[key]:p.fields[key]}),createTime:later,updateTime:later});
     delete p.fields[key];p.updateTime=later;b.readTime=later;return b;};
   const mid=move(a,'a','share'),done=move(mid,'b','exp');
   const receipt={writeResults:[{updateTime:later},{updateTime:later}],commitTime:later};
@@ -967,6 +976,14 @@ async function demoMigrationStepSelfTest(){
   const badBackup=clone(a);delete badBackup.documents.find(x=>x.name===root+'/orders/o').updateTime;
   await rejects(()=>run({original:badBackup,current:done}));
   await rejects(()=>run({original:badBackup,current:a}));
+  const missingCreation=clone(a);delete missingCreation.documents[0].createTime;
+  await rejects(()=>run({original:missingCreation,current:a}));
+  const futureCreation=clone(a);futureCreation.documents[0].createTime=later;
+  await rejects(()=>run({current:futureCreation}));
+  const recreated=clone(mid);recreated.documents.find(x=>x.name===root+'/fleets/a').createTime=later;
+  await rejects(()=>run({current:recreated}));
+  const inconsistentNew=clone(mid);inconsistentNew.documents.find(x=>x.name===root+'/fleetaccounts/a').createTime=at;
+  await rejects(()=>run({current:inconsistentNew}));
   assert(calls===oldCalls&&reads===oldReads);
   // Same-value writes between invocations must not certify a frozen inventory.
   const changedBetween=clone(mid);changedBetween.documents.find(x=>x.name===root+'/orders/o').updateTime=later;
@@ -1019,6 +1036,12 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({captureCurrent:async()=>wrongVersion}));
   const missingVersion=clone(mid);delete missingVersion.documents.find(x=>x.name===root+'/fleetaccounts/a').updateTime;
   await rejects(()=>run({captureCurrent:async()=>missingVersion}));
+  const missingAfterCreation=clone(mid);delete missingAfterCreation.documents[0].createTime;
+  await rejects(()=>run({captureCurrent:async()=>missingAfterCreation}));
+  const recreatedAfter=clone(mid);recreatedAfter.documents.find(x=>x.name===root+'/fleets/a').createTime=later;
+  await rejects(()=>run({captureCurrent:async()=>recreatedAfter}));
+  const wrongNewCreation=clone(mid);wrongNewCreation.documents.find(x=>x.name===root+'/fleetaccounts/a').createTime=at;
+  await rejects(()=>run({captureCurrent:async()=>wrongNewCreation}));
   const concurrent=clone(mid);concurrent.readTime='2026-12-14T00:00:00.000003Z';
   concurrent.documents.find(x=>x.name===root+'/fleets/a').updateTime=concurrent.readTime;
   await rejects(()=>run({captureCurrent:async()=>concurrent}));
@@ -1117,7 +1140,7 @@ async function snapshotEnvelopeSelfTest() {
 async function emptyLegacyAccountSelfTest(){
   const root='projects/demo-empty-fleet/databases/(default)/documents';
   const at='2026-12-14T00:00:00.000001Z', later='2026-12-14T00:00:00.000002Z';
-  const d=(p,fields,t=at)=>({name:root+'/'+p,fields,updateTime:t});
+  const d=(p,fields,t=at)=>({name:root+'/'+p,fields,createTime:t,updateTime:t});
   const a={version:1,root,readTime:at,scope:['fleets','fleetaccounts','fleetPrivacy'],
     documents:[d('fleets/a',{status:{stringValue:'approved'}})],missingParents:[]};
   const clone=x=>JSON.parse(canonical(x));
