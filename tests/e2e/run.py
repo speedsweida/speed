@@ -8,7 +8,7 @@ ALL = ['ttxui','tvcard','tupd','tupdride','tseq','tgohome','tgocover','tgotaxi',
 ALL.extend(['trlock','tadmwho','trrace','tbugapp','toffer2','tdisp2adm','tlistfood','tsaisie','tgps','taudit','ttaxiauto','tarabic','tmessage','tpanne','taffich'])
 names = sys.argv[1:] or ALL
 # Include the focused regressions in the corresponding CI matrix groups.
-for anchor, regression in [('tstore','trlock'),('tadmx','tadmwho'),('tdispatch','trrace'),('tadm4','tbugapp'),('tfst','tentree')]:
+for anchor, regression in [('tcpn','tflotte'),('ttip','tprix'),('tstf','tprive'),('tstore','trlock'),('tadmx','tadmwho'),('tdispatch','trrace'),('tadm4','tbugapp'),('tfst','tentree')]:
     if anchor in names and regression not in names: names.append(regression)
 for f in os.listdir(HERE):
     if f.endswith('.py'): shutil.copy(os.path.join(HERE, f), '/tmp/' + f)   # les scénarios s'appellent entre eux par /tmp

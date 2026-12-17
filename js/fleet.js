@@ -1,6 +1,7 @@
 // Speed Fleet : les propriétaires de flotte gèrent leurs chauffeurs et véhicules (comme Uber Fleet).
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { fleetSvc } from './fleetsvc.js?v=__V__';
+import { join, putFin, joinFleet, leaveFleet } from './priv.js?v=__V__';
 // - inscription (compte « fleet »), validation par l'admin
 // - code d'invitation : le chauffeur le tape dans Speed Driver pour rejoindre la flotte
 // - tableau de bord : chauffeurs (en ligne, position, course en cours), gains, véhicules, relevés hebdomadaires PDF
@@ -58,7 +59,7 @@ Object.assign(TX.en, { cta: 'Register my fleet', how: 'How it works', steps: [['
   regS: 'Step 2 of 3: your fleet details.', authS: 'Step 1 of 3: create your account or sign in.', pSteps: ['Request sent', 'Checked by Speed', 'Dashboard access'], sum: 'Your request', share: 'Share on WhatsApp', shareMsg: (n, c) => `Join my fleet ${n} on Speed: open Speed Driver › Profile › Fleet and type the code ${c}`,
   topT: 'Driver activity today', noTrip: 'No completed trip today.', trips: n => `${n} trip${n > 1 ? 's' : ''}`, kVeh: 'Vehicles', vList: 'Your vehicles', vNew: 'New vehicle', menu: 'Menu' });
 const PXT = {
-  fr: { staffNo: 'Le code d’invitation des chauffeurs est géré par le propriétaire de la flotte.', jT: 'Employé d’une flotte ?', jS: 'Le propriétaire vous a donné un code à 8 caractères : tapez-le ici (au lieu d’inscrire une flotte).', jB: 'Rejoindre', jBad: 'Code inconnu, expiré ou déjà utilisé.',
+  fr: { opsW: 'Chargement de la flotte…', opsNo: 'Impossible de charger la flotte pour le moment. Vérifiez la connexion, ou vos droits avec le propriétaire.', opsR: 'Réessayer', staffNo: 'Le code d’invitation des chauffeurs est géré par le propriétaire de la flotte.', jT: 'Employé d’une flotte ?', jS: 'Le propriétaire vous a donné un code à 8 caractères : tapez-le ici (au lieu d’inscrire une flotte).', jB: 'Rejoindre', jBad: 'Code inconnu, expiré ou déjà utilisé.',
     cT: 'Contrat', cTs: ['Commission (%)', 'Location du véhicule', 'Salaire'], cV: ['Part propriétaire (%)', 'Loyer par semaine', 'Salaire par mois'], cS: 'Début',
     per: ['Cette semaine', 'Ce mois', '30 jours', 'Tout'], cashL: 'Espèces encaissées', dueL: 'Commission Speed (espèces)', kTrips: 'Courses terminées', kCanc: 'Annulées',
     rT: 'Rapport de la flotte', pT: 'Performances des chauffeurs', pdf: 'Rapport PDF', xls: 'Rapport Excel', dueN: 'Commission Speed (espèces) : ce que les chauffeurs doivent reverser à Speed sur les courses payées en espèces (les courses payées avec le solde sont réglées automatiquement).',
@@ -68,7 +69,7 @@ const PXT = {
     ev: { 'drv-rm': 'Chauffeur retiré', 'veh-add': 'Véhicule ajouté', 'veh-del': 'Véhicule supprimé', 'veh-set': 'Véhicule attribué', hmax: 'Limite d’heures', share: 'Part par défaut', 'exp-add': 'Dépense ajoutée', 'exp-del': 'Dépense supprimée', contract: 'Contrat', inv: 'Invitation employé', 'inv-del': 'Invitation annulée', 'staff-rm': 'Employé retiré', 'staff-perm': 'Droits changés', code: 'Code chauffeurs' },
     tT: 'Employés de la flotte', tS: 'Invitez un employé : il crée son compte dans Speed Fleet et tape le code. Il ne voit que ce que vous cochez et ne peut jamais changer ses droits.', tName: 'Nom de l’employé', tInv: 'Créer le code d’invitation', tReq: 'Nom et au moins un droit.', tCode: c => `Code à donner : ${c} (valable 7 jours, une seule fois)`, tPend: 'Invitations en attente', tUntil: 'jusqu’au', tList: 'Employés', tNone: 'Aucun employé.', tRm: 'Retirer', sRmQ: 'Retirer cet employé ?',
     pm: { drivers: 'Chauffeurs', map: 'Carte', vehicles: 'Véhicules', accounts: 'Comptes et rapports' } },
-  ar: { staffNo: 'رمز دعوة السائقين يديره صاحب الأسطول.', jT: 'موظف في أسطول؟', jS: 'أعطاك صاحب الأسطول رمزاً من 8 أحرف: اكتبه هنا (بدلاً من تسجيل أسطول).', jB: 'انضمام', jBad: 'رمز غير معروف أو منتهٍ أو مستخدم.',
+  ar: { opsW: 'جارٍ تحميل الأسطول…', opsNo: 'تعذّر تحميل الأسطول حالياً. تحقق من الاتصال، أو من صلاحياتك مع صاحب الأسطول.', opsR: 'إعادة المحاولة', staffNo: 'رمز دعوة السائقين يديره صاحب الأسطول.', jT: 'موظف في أسطول؟', jS: 'أعطاك صاحب الأسطول رمزاً من 8 أحرف: اكتبه هنا (بدلاً من تسجيل أسطول).', jB: 'انضمام', jBad: 'رمز غير معروف أو منتهٍ أو مستخدم.',
     cT: 'العقد', cTs: ['عمولة (%)', 'تأجير المركبة', 'راتب'], cV: ['حصة المالك (%)', 'الإيجار أسبوعياً', 'الراتب شهرياً'], cS: 'البداية',
     per: ['هذا الأسبوع', 'هذا الشهر', '30 يوماً', 'الكل'], cashL: 'النقد المحصّل', dueL: 'عمولة Speed (نقداً)', kTrips: 'رحلات منجزة', kCanc: 'ملغاة',
     rT: 'تقرير الأسطول', pT: 'أداء السائقين', pdf: 'تقرير PDF', xls: 'تقرير Excel', dueN: 'عمولة Speed (نقداً): ما يجب على السائقين دفعه لـ Speed عن الرحلات المدفوعة نقداً (الرحلات المدفوعة من الرصيد تُسوّى تلقائياً).',
@@ -78,7 +79,7 @@ const PXT = {
     ev: { 'drv-rm': 'إزالة سائق', 'veh-add': 'إضافة مركبة', 'veh-del': 'حذف مركبة', 'veh-set': 'تخصيص مركبة', hmax: 'حد الساعات', share: 'الحصة الافتراضية', 'exp-add': 'إضافة مصروف', 'exp-del': 'حذف مصروف', contract: 'عقد', inv: 'دعوة موظف', 'inv-del': 'إلغاء دعوة', 'staff-rm': 'إزالة موظف', 'staff-perm': 'تغيير الصلاحيات', code: 'رمز السائقين' },
     tT: 'موظفو الأسطول', tS: 'ادعُ موظفاً: ينشئ حسابه في Speed Fleet ويكتب الرمز. لا يرى إلا ما تختاره ولا يستطيع تغيير صلاحياته أبداً.', tName: 'اسم الموظف', tInv: 'إنشاء رمز الدعوة', tReq: 'الاسم وصلاحية واحدة على الأقل.', tCode: c => `الرمز: ${c} (صالح 7 أيام، لمرة واحدة)`, tPend: 'دعوات معلّقة', tUntil: 'حتى', tList: 'الموظفون', tNone: 'لا يوجد موظفون.', tRm: 'إزالة', sRmQ: 'إزالة هذا الموظف؟',
     pm: { drivers: 'السائقون', map: 'الخريطة', vehicles: 'المركبات', accounts: 'الحسابات والتقارير' } },
-  en: { staffNo: 'The drivers’ invitation code is managed by the fleet owner.', jT: 'Fleet employee?', jS: 'The owner gave you an 8-character code: type it here (instead of registering a fleet).', jB: 'Join', jBad: 'Unknown, expired or already used code.',
+  en: { opsW: 'Loading the fleet…', opsNo: 'The fleet cannot be loaded right now. Check your connection, or your rights with the owner.', opsR: 'Try again', staffNo: 'The drivers’ invitation code is managed by the fleet owner.', jT: 'Fleet employee?', jS: 'The owner gave you an 8-character code: type it here (instead of registering a fleet).', jB: 'Join', jBad: 'Unknown, expired or already used code.',
     cT: 'Contract', cTs: ['Commission (%)', 'Vehicle rental', 'Salary'], cV: ['Owner share (%)', 'Rent per week', 'Salary per month'], cS: 'Start',
     per: ['This week', 'This month', '30 days', 'All'], cashL: 'Cash collected', dueL: 'Speed commission (cash)', kTrips: 'Completed trips', kCanc: 'Cancelled',
     rT: 'Fleet report', pT: 'Driver performance', pdf: 'PDF report', xls: 'Excel report', dueN: 'Speed commission (cash): what drivers must pay Speed for trips paid in cash (trips paid with the balance are settled automatically).',
@@ -123,24 +124,37 @@ export function initFleet(ctx) {
   // journal d'activité : identifiants décroissants dans le temps (les plus récents d'abord, sans index composite)
   const lid = () => String(9e14 - Date.now()).padStart(15, '0') + '_' + Math.random().toString(36).slice(2, 6);
   const log = (a, d) => st().put('fleetlog', lid(), { fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
+  // ---- vue de travail de l'employé sans le droit « Comptes » : lue par le serveur, sans aucun montant (workers/fleet/ops.js)
+  const limited = () => !P('accounts') && st().mode === 'firebase';
+  let OPS = [], opsErr = false, opsFull = 0, opsT = null, opsBusy = false;
+  async function opsLoad(full) {
+    if (opsBusy || !limited() || (document.hidden && !full)) return; opsBusy = true; const now = Date.now(); if (now - opsFull > 30 * 60e3) full = true;
+    try { const tk = await st().token(), r = await fetch(ctx.secUrl + '/f/ops', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify(full ? { full: true } : { ids: OPS.filter(o => [1, 2].includes(o.status)).map(o => o.id).slice(0, 30) }) }), j = await r.json();
+      if (r.status === 403) { OPS = []; F = null; opsFull = 0; throw new Error('403'); } if (!r.ok || !j.ok) throw new Error(String(r.status));
+      F = j.fleet; opsErr = false; if (j.full) { OPS = j.orders; opsFull = now; } else { const m = new Map(OPS.map(o => [o.id, o])); j.orders.forEach(o => m.set(o.id, o)); OPS = [...m.values()]; }
+    } catch (e) { console.warn('ops', e); opsErr = true; } finally { opsBusy = false; } ctx.rerender();
+  }
   function start(id) {
     uid = id;
-    st().watchDoc('fleets', uid, d => { F = d; ctx.rerender(); });
+    if (limited()) { opsLoad(true); clearInterval(opsT); opsT = setInterval(() => opsLoad(), 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) opsLoad(); }); }
+    else { let a = null, x = null; const mix = () => { F = join(a, x); ctx.rerender(); }; st().watchDoc('fleets', uid, d => { a = d; mix(); }); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => {}); } // finances : document privé
     if (own()) { st().watch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); st().watch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
-    let raw = [], POS = {}; const mix = () => { drivers = raw.map(d => { const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
+    let raw = [], POS = {}, HRS = {}; const mix = () => { drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     st().watch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
+    if (P('drivers') || P('accounts')) st().watch('proswk', [['fleet', '==', uid]], d => { HRS = Object.fromEntries((d || []).map(x => [x.id, x.wk || {}])); mix(); }, undefined, () => {}); // heures de travail
     // positions GPS précises : seulement quand la carte de la flotte est affichée (chaque position = 1 lecture tant qu'on écoute)
     if (P('map')) { let ps = null; fposSync = () => { const on = tab === 2 && !document.hidden;
         if (on && !ps) ps = st().watch('pos', [['fleet', '==', uid]], d => { POS = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); });
         if (!on && ps) { ps(); ps = null; POS = {}; mix(); } };
       document.addEventListener('visibilitychange', () => fposSync()); fposSync(); }
-    st().watch('reviews', [['fleet', '==', uid]], d => { revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
+    if (P('drivers') || P('accounts')) st().watch('reviews', [['fleet', '==', uid]], d => { revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     st().watchDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
     st().watch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
   }
-  const net = o => ctx.net(o);
+  const net = o => P('accounts') ? ctx.net(o) : 0;
+  const cash = n => P('accounts') ? ctx.money(n) : '—'; // sans le droit « Comptes » : aucun montant, jamais un faux zéro
   const DAY = 864e5;
-  const myOrders = () => ctx.orders().filter(o => o.fleet === uid && (SF === 'all' || o.service === SF));
+  const myOrders = () => (limited() ? OPS : ctx.orders()).filter(o => o.fleet === uid && (SF === 'all' || o.service === SF));
 
   // ---------- pages ----------
   const pitch = () => `<section class="fhero"><span class="fkick"><img src="icons/fleet.svg" alt="" width="22" height="22"> ${esc(f('kick'))}</span><h1>${esc(f('h1'))}</h1><p class="flead">${esc(f('lead'))}</p>
@@ -165,20 +179,20 @@ export function initFleet(ctx) {
     const sum = l => l.reduce((a, o) => a + net(o), 0);
     const on = drivers.filter(d => d.online && now - (d.seen || 0) < 4 * 60e3).length;
     const tile = (l, v, cls) => `<div class="ftile ${cls || ''}"><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`;
-    const per = drivers.map(d => { const l = td.filter(o => o.pid === d.id); return { d, n: l.length, e: sum(l) }; }).filter(x => x.n).sort((a, b) => b.e - a.e);
+    const per = drivers.map(d => { const l = td.filter(o => o.pid === d.id); return { d, n: l.length, e: sum(l) }; }).filter(x => x.n).sort((a, b) => b.e - a.e || b.n - a.n);
     const msg = F.code ? f('shareMsg', F.name || '', F.code) : '';
     // haut de l'accueil (maquette Speed Fleet) : courses de la semaine, revenus, chauffeurs, véhicules, courses par jour, meilleur chauffeur
     const days = Array.from({ length: 7 }, (_, i) => { const a = +d0 - (6 - i) * DAY; return { a, n: done.filter(o => (o.doneAt || 0) >= a && (o.doneAt || 0) < a + DAY).length }; });
     const mx = Math.max(1, ...days.map(x => x.n)), W = 300, H = 60, pts = days.map((x, i) => `${(i * W / 6).toFixed(1)},${(H - 6 - x.n / mx * (H - 14)).toFixed(1)}`).join(' ');
     const best = drivers.map(d => ({ d, n: wk.filter(o => o.pid === d.id).length })).sort((a, b) => b.n - a.n)[0];
     const hd = `<section class="fhero"><div><span>${esc(f('hdTrips'))} <em class="fchip">${esc(f('hdWk'))}</em></span><strong>${wk.length}</strong></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg></section>
-      <div class="ftri">${tile(f('hdRev'), ctx.money(sum(wk)))}${tile(f('kDr'), String(drivers.length))}${tile(f('kVeh'), String((F.vehicles || []).length))}</div>
+      <div class="ftri">${P('accounts') ? tile(f('hdRev'), ctx.money(sum(wk))) : ''}${tile(f('kDr'), String(drivers.length))}${tile(f('kVeh'), String((F.vehicles || []).length))}</div>
       <section class="fpanel"><b>${esc(f('hdDaily'))}</b><div class="fbars">${days.map(x => `<span><i style="height:${Math.max(4, Math.round(x.n / mx * 100))}%" title="${x.n}"></i><small>${esc(f('hdDays')[new Date(x.a).getDay()])}</small></span>`).join('')}</div></section>
       ${best && best.n ? `<section class="fpanel fbest"><b>⭐ ${esc(f('hdBest'))}</b><div class="frow2"><span class="fav">${esc((best.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(best.d.name || '')}</span><b>${esc(f('trips', best.n))}</b></div></section>` : ''}`;
-    return hd + `<div class="ftiles">${tile(f('kOn'), on + ' / ' + drivers.length)}${tile(f('kTd'), td.length)}${tile(f('kTdE'), ctx.money(sum(td)))}${tile(f('kWk'), ctx.money(sum(wk)), 'hi')}</div>
+    return hd + `<div class="ftiles">${tile(f('kOn'), on + ' / ' + drivers.length)}${tile(f('kTd'), td.length)}${P('accounts') ? tile(f('kTdE'), ctx.money(sum(td))) + tile(f('kWk'), ctx.money(sum(wk)), 'hi') : ''}</div>
       <section class="fpanel fcodep"><div class="fph">${fi('key')}<div><b>${esc(f('code'))}</b><p class="note">${esc(f('codeS'))}</p></div></div>
       ${!own() ? `<p class="note">${esc(px('staffNo'))}</p>` : F.code ? `<div class="fcode">${esc(F.code)}</div><div class="fbtns"><button data-fl="copy">${esc(f('copy'))}</button><button data-fl="share">${esc(f('share'))}</button><button class="fghost" data-fl="code">${esc(f('codeRe'))}</button></div><p class="err" id="fcmsg"></p>` : `<button class="pri" data-fl="code">${esc(f('codeNew'))}</button>`}</section>
-      <section class="fpanel"><b>${esc(f('topT'))}</b>${per.length ? `<div class="frows">${per.map(x => `<div class="frow2"><span class="fav">${esc((x.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(x.d.name || '')}</span><span class="note">${esc(f('trips', x.n))}</span><b>${esc(ctx.money(x.e))}</b></div>`).join('')}</div>` : `<p class="note">${esc(f('noTrip'))}</p>`}</section>`;
+      <section class="fpanel"><b>${esc(f('topT'))}</b>${per.length ? `<div class="frows">${per.map(x => `<div class="frow2"><span class="fav">${esc((x.d.name || '?').trim().charAt(0).toUpperCase())}</span><span class="fnm">${esc(x.d.name || '')}</span><span class="note">${esc(f('trips', x.n))}</span>${P('accounts') ? `<b>${esc(ctx.money(x.e))}</b>` : ''}</div>`).join('')}</div>` : `<p class="note">${esc(f('noTrip'))}</p>`}</section>`;
   }
   function driverList() {
     const all = drivers; let drivers_ = all.filter(d => FS.match(FS.st(d, uid, FP, FDS[d.id]), SF));
@@ -189,7 +203,7 @@ export function initFleet(ctx) {
       const done = myOrders().filter(o => o.pid === d.id && o.status === 3), td = done.filter(o => (o.doneAt || 0) >= +d0), wk = done.filter(o => (o.doneAt || 0) >= ctx.weekStart(now));
       const stt = cur ? 'busy' : live ? 'on' : 'off';
       return `<div class="fpanel fdrv"><div class="fdh"><span class="fav">${esc((d.name || '?').trim().charAt(0).toUpperCase())}<i class="sd ${stt}"></i></span><div class="fdn"><b>${esc(d.name || '')}</b><span class="note">${esc(f(stt))} · ${esc(f('st')[d.status] || d.status || '')}</span></div></div>
-        <div class="fdst"><div><span class="note">${esc(f('today'))}</span><b>${esc(ctx.money(td.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', td.length))}</span></div><div><span class="note">${esc(f('week'))}</span><b>${esc(ctx.money(wk.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', wk.length))}</span></div></div>
+        <div class="fdst"><div><span class="note">${esc(f('today'))}</span>${P('accounts') ? `<b>${esc(ctx.money(td.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', td.length))}</span>` : `<b>${esc(f('trips', td.length))}</b>`}</div><div><span class="note">${esc(f('week'))}</span>${P('accounts') ? `<b>${esc(ctx.money(wk.reduce((a, o) => a + net(o), 0)))}</b><span class="note">${esc(f('trips', wk.length))}</span>` : `<b>${esc(f('trips', wk.length))}</b>`}</div></div>
         ${cur ? `<div class="fcur">${fi('pin', 16)} ${esc(f('cur'))} : ${esc(ctx.where(cur))}</div>` : ''}
         ${(() => { const l = revs.filter(r => r.pid === d.id); return l.length ? `<details class="revs"><summary>💬 ${esc(f('revT', l.length, (l.reduce((a, r) => a + (+r.stars || 0), 0) / l.length).toFixed(1)))}</summary>${l.slice(0, 10).map(r => `<div class="rv"><b>${'★'.repeat(r.stars)}${'☆'.repeat(5 - r.stars)}</b><p>${esc(r.txt || '')}</p></div>`).join('')}</details>` : ''; })()}
         ${perfLine(d)}
@@ -288,6 +302,7 @@ export function initFleet(ctx) {
       if (box.dataset.k !== key) { box.innerHTML = (ctx.native ? '' : pitch()) + `<section class="fpanel fauth" id="freg">${S === 'auth' ? `<p class="note fstp">${esc(f('authS'))}</p>` : ''}<div class="reg" id="reg-fleet" data-amode="${am}">${S === 'auth' ? ctx.authHtml(am) : ctx.wrongHtml()}</div></section>`; box.dataset.k = key; }
       return;
     }
+    if (!F && limited() && ctx.reg()) { key = 'ops' + ctx.lang() + opsErr; if (box.dataset.k !== key) { box.innerHTML = `<section class="fpanel fpend"><div class="fpi">${fi('clock', 30)}</div><p class="note" role="status">${esc(px(opsErr ? 'opsNo' : 'opsW'))}</p>${opsErr ? `<button class="pri" data-fl="opsre">${esc(px('opsR'))}</button>` : ''}<button class="fghost" data-acc-out>${fi('out', 18)} ${esc(f('out'))}</button></section>`; box.dataset.k = key; } return; }
     if (!F || !ctx.reg()) { key = 'form' + ctx.lang() + (F ? F.status : ''); if (box.dataset.k !== key) { box.innerHTML = F ? pend(f('pendT'), f('pendS')) : regForm(); box.dataset.k = key; } return; }
     if (F.status !== 'approved') { key = 'st' + F.status + ctx.lang(); if (box.dataset.k !== key) { box.innerHTML = F.status === 'pending' ? pend(f('pendT'), f('pendS')) : pend(f('rejT'), f('rejS'), true); box.dataset.k = key; } return; }
     // tableau de bord (redessiné sauf la carte et les champs en cours de saisie)
@@ -340,31 +355,32 @@ export function initFleet(ctx) {
     const b = e.target.closest('[data-fl]'); if (!b) return;
     const a = b.dataset.fl;
     if (a === 'sf') { SF = ['taxi', 'food'].includes(b.dataset.v) ? b.dataset.v : 'all'; render(); return; }
+    if (a === 'opsre') { opsLoad(true); return; }
     if (a === 'goreg') { e.preventDefault(); const r = document.getElementById('freg'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (a === 'reg') register(b);
     if (a === 'code') { if (!own()) return; b.disabled = true; const m = document.getElementById('fcmsg'); try { await newCode(); log('code', F.code ? 'renew' : 'new'); if (m) m.textContent = ''; } catch (x) { console.warn(x); if (m) m.textContent = ctx.t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } b.disabled = false; }
     if (a === 'copy') { b.textContent = copyTxt(F.code) ? '✓ ' + f('copied') : f('copy'); setTimeout(() => { b.textContent = f('copy'); }, 2000); }
     if (a === 'share') { const u = 'https://wa.me/?text=' + encodeURIComponent(f('shareMsg', F.name || '', F.code || '')); if (ctx.native) location.href = u; else window.open(u, '_blank', 'noopener'); }
-    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; await st().put('pros', b.dataset.id, { fleet: '', fleetName: '', fleetCode: '', fleetVeh: '' }, true).then(() => log('drv-rm', nmx)).catch(x => console.warn(x)); }
+    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; await leaveFleet(st(), b.dataset.id).then(() => log('drv-rm', nmx)).catch(x => console.warn(x)); }
     if (a === 'fjoin') { fjoin(b); return; }
     if (a === 'vadd') {
       const plate = $('#fvp').value.trim().slice(0, 20), model = $('#fvm').value.trim().slice(0, 40); if (!plate) { $('#fvp').focus(); return; }
       const v = { id: 'v' + Date.now().toString(36), plate, model, type: +$('#fvt').value };
-      await st().put('fleets', uid, { vehicles: [...(F.vehicles || []), v] }, true).then(() => log('veh-add', plate + ' ' + model)).catch(x => console.warn(x)); $('#fvp').value = ''; $('#fvm').value = ''; document.activeElement.blur && document.activeElement.blur(); render();
+      await st().put('fleets', uid, { vehicles: [...(F.vehicles || []), v] }, true).then(() => { log('veh-add', plate + ' ' + model); opsLoad(); }).catch(x => console.warn(x)); $('#fvp').value = ''; $('#fvm').value = ''; document.activeElement.blur && document.activeElement.blur(); render();
     }
-    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; await st().put('fleets', uid, { vehicles: (F.vehicles || []).filter(v => v.id !== b.dataset.id) }, true).then(() => log('veh-del', pl)).catch(x => console.warn(x)); }
+    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; await st().put('fleets', uid, { vehicles: (F.vehicles || []).filter(v => v.id !== b.dataset.id) }, true).then(() => { log('veh-del', pl); opsLoad(); }).catch(x => console.warn(x)); }
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-fac]'); if (!b || !F) return; const a = b.dataset.fac, R = ctx.rate ? ctx.rate() : 1;
     if (a === 'per') { aper = +b.dataset.v; render(); }
     if (a === 'hcsv') { hoursCsv(); return; }
-    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await st().put('fleets', uid, { hmax: v }, true).then(() => log('hmax', v)).catch(x => console.warn(x)); return; }
-    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await st().put('fleets', uid, { share: v }, true).then(() => log('share', v + ' %')).catch(x => console.warn(x)); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
+    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await putFin(st(), uid, { hmax: v }).then(() => log('hmax', v)).catch(x => console.warn(x)); return; }
+    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await putFin(st(), uid, { share: v }).then(() => log('share', v + ' %')).catch(x => console.warn(x)); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
     if (a === 'csv') accCsv();
     if (a === 'eadd') { const amt = (+$('#fea').value || 0) / R; if (!(amt > 0)) { $('#fea').focus(); return; }
       const x = { id: 'e' + Date.now().toString(36), vid: $('#fev').value, k: +$('#fek').value, amt: +amt.toFixed(4), n: $('#fen').value.trim().slice(0, 60), at: Date.now() };
-      await st().put('fleets', uid, { exp: [...(F.exp || []), x].slice(-500) }, true).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(x => console.warn(x)); }
-    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await st().put('fleets', uid, { exp: (F.exp || []).filter(x => x.id !== b.dataset.id) }, true).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
+      await putFin(st(), uid, { exp: [...(F.exp || []), x].slice(-500) }).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(x => console.warn(x)); }
+    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await putFin(st(), uid, { exp: (F.exp || []).filter(x => x.id !== b.dataset.id) }).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
     if (a === 'rpdf') { reportPdf(); return; }
     if (a === 'rcsv') { reportCsv(); return; }
     if (a === 'lmore') { const last = (LOGX.length ? LOGX : LOG).slice(-1)[0]; try { const L = await st().pageId('fleetlog', [['fleet', '==', uid]], 50, last ? last.id : null); LOGX = (LOGX.length ? LOGX : LOG.slice()).concat(L.filter(x => !LOG.some(y => y.id === x.id))); LOGM = L.length === 50; } catch (x) { console.warn(x); } render(); return; }
@@ -376,11 +392,11 @@ export function initFleet(ctx) {
   document.addEventListener('change', async e => {
     const ct = e.target.closest('[data-fct]'); if (ct && F) { const id = ct.dataset.fct, row = ct.closest('.fctr'), q = k => (row.querySelector(`[data-fct="${id}"][data-k="${k}"]`) || {}).value || '';
       const c = { t: q('t') || 'com', v: Math.max(0, +q('v') || 0), s: q('s') || '' }; if (c.t !== 'com') c.v = +(c.v / (ctx.rate ? ctx.rate() : 1)).toFixed(4); else c.v = Math.min(100, Math.round(c.v));
-      const C = { ...(F.contracts || {}), [id]: c }; await st().put('fleets', uid, { contracts: C }, true).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
+      const C = { ...(F.contracts || {}), [id]: c }; await putFin(st(), uid, { contracts: C }).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
     const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
-    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await st().put('fleets', uid, { shares: S2 }, true).catch(x => console.warn(x)); return; }
-    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await st().put('fleets', uid, { vehicles: (F.vehicles || []).map(v => v.id === vd.dataset.id ? { ...v, [vd.dataset.fvd]: vd.value } : v) }, true).catch(x => console.warn(x)); return; }
+    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await putFin(st(), uid, { shares: S2 }).catch(x => console.warn(x)); return; }
+    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await st().put('fleets', uid, { vehicles: (F.vehicles || []).map(v => v.id === vd.dataset.id ? { ...v, [vd.dataset.fvd]: vd.value } : v) }, true).then(() => opsLoad()).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', e => {
     const s = e.target.closest('[data-fv]'); if (!s) return;
@@ -415,21 +431,21 @@ export function initFleet(ctx) {
   }
   function perfLine(d) {
     const x = perfData().find(y => y.d.id === d.id); if (!x) return '';
-    return `<div class="fperf note">📊 ${esc(px('per')[aper] || '')} : ${x.n} ${esc(g('trips'))} · ${x.stars != null ? '★ ' + x.stars.toFixed(1) + ' · ' : ''}${esc(hrs(x.mins))} h · ${esc(px('cashL'))} ${esc(ctx.money(x.cashIn))}</div>`;
+    return `<div class="fperf note">📊 ${esc(px('per')[aper] || '')} : ${x.n} ${esc(g('trips'))} · ${x.stars != null ? '★ ' + x.stars.toFixed(1) + ' · ' : ''}${esc(hrs(x.mins))} h${P('accounts') ? ` · ${esc(px('cashL'))} ${esc(ctx.money(x.cashIn))}` : ''}</div>`;
   }
   const lbl = k => px('ev')[k] || k;
   function reports() {
-    const L = perfData(), m = ctx.money, T0 = L.reduce((a, x) => ({ n: a.n + x.n, canc: a.canc + x.canc, rev: a.rev + x.rev, own: a.own + x.own, cashIn: a.cashIn + x.cashIn, due: a.due + x.due, mins: a.mins + x.mins }), { n: 0, canc: 0, rev: 0, own: 0, cashIn: 0, due: 0, mins: 0 });
+    const L = perfData(), m = cash, T0 = L.reduce((a, x) => ({ n: a.n + x.n, canc: a.canc + x.canc, rev: a.rev + x.rev, own: a.own + x.own, cashIn: a.cashIn + x.cashIn, due: a.due + x.due, mins: a.mins + x.mins }), { n: 0, canc: 0, rev: 0, own: 0, cashIn: 0, due: 0, mins: 0 });
     const logs = LOGX.length ? LOGX : LOG;
     return `<section class="fpanel"><b>📊 ${esc(px('rT'))}</b><div class="fchips">${g('per').map((x, i) => `<button data-fac="per" data-v="${i}" class="${i === aper ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>
-      <div class="ftiles">${[[px('kTrips'), String(T0.n)], [px('kCanc'), String(T0.canc)], [g('rev'), m(T0.rev)], [g('own'), m(T0.own)], [px('cashL'), m(T0.cashIn)], [px('dueL'), m(T0.due)]].map(([l, v]) => `<div class="ftile"><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
-      <div class="fbtns"><button class="pri" data-fac="rpdf">🖨️ ${esc(px('pdf'))}</button><button data-fac="rcsv">⬇️ ${esc(px('xls'))}</button></div><p class="note">${esc(px('dueN'))}</p></section>
+      <div class="ftiles">${[[px('kTrips'), String(T0.n)], [px('kCanc'), String(T0.canc)], ...(P('accounts') ? [[g('rev'), m(T0.rev)], [g('own'), m(T0.own)], [px('cashL'), m(T0.cashIn)], [px('dueL'), m(T0.due)]] : [])].map(([l, v]) => `<div class="ftile"><span>${esc(l)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
+      <div class="fbtns"><button class="pri" data-fac="rpdf">🖨️ ${esc(px('pdf'))}</button><button data-fac="rcsv">⬇️ ${esc(px('xls'))}</button></div>${P('accounts') ? `<p class="note">${esc(px('dueN'))}</p>` : ''}</section>
       <section class="fpanel"><b>${esc(px('pT'))}</b>${L.length ? `<div class="ftw"><table class="ftab"><thead><tr>${px('cols').map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${L.map(x => `<tr><td><b>${esc(x.d.name || '')}</b><br><span class="note">${esc(px('cTs')[Math.max(0, CT.indexOf((x.ctr && x.ctr.t) || 'com'))])}</span></td><td>${x.n}</td><td>${x.canc}</td><td>${x.stars != null ? '★ ' + x.stars.toFixed(1) + ' (' + x.nrev + ')' : '—'}</td><td>${esc(hrs(x.mins))}</td><td>${esc(m(x.perH))}</td><td>${x.km.toFixed(0)}</td><td>${esc(m(x.rev))}</td><td><b>${esc(m(x.own))}</b></td><td>${esc(m(x.cashIn))}</td><td>${esc(m(x.due))}</td><td>${esc(f('st')[x.d.status] || x.d.status || '')}</td></tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(f('none'))}</p>`}
       <p class="note">${esc(px('docN'))}</p></section>
       ${own() ? `<section class="fpanel"><b>🗒️ ${esc(px('lT'))}</b><p class="note">${esc(px('lS'))}</p>${logs.length ? `<div class="alog">${logs.map(x => `<div class="alr"><span class="note">${esc(new Date(x.at).toLocaleString())} · ${esc(x.bn || '')}</span> <b>${esc(lbl(x.a))}</b> ${esc(x.d || '')}</div>`).join('')}</div>${LOGM !== false && logs.length >= 50 ? `<button data-fac="lmore">${esc(px('lMore'))}</button>` : ''}` : `<p class="note">${esc(px('lNone'))}</p>`}</section>` : ''}`;
   }
   function reportCsv() {
-    const L = perfData(), r2 = n => (+n || 0).toFixed(2), D = accData();
+    const L = perfData(), r2 = n => P('accounts') ? (+n || 0).toFixed(2) : '', D = accData();
     const rows = [['rapport', 'Speed Fleet', F.name || '', g('per')[aper], new Date().toISOString().slice(0, 10)], [], ['chauffeur', 'contrat', 'courses', 'annulees', 'note', 'avis', 'heures', 'gains_par_heure_usd', 'km', 'gains_nets_usd', 'part_proprietaire_usd', 'especes_encaissees_usd', 'commission_speed_due_usd', 'statut']];
     L.forEach(x => rows.push([x.d.name || '', (x.ctr && x.ctr.t) || 'com', x.n, x.canc, x.stars != null ? x.stars.toFixed(2) : '', x.nrev, (x.mins / 60).toFixed(2), r2(x.perH), x.km.toFixed(1), r2(x.rev), r2(x.own), r2(x.cashIn), r2(x.due), x.d.status || '']));
     rows.push([], ['vehicule', 'modele', 'courses', 'km', 'part_proprietaire_usd', 'depenses_usd', 'benefice_usd', 'assurance', 'carte_grise']);
@@ -441,7 +457,7 @@ export function initFleet(ctx) {
   }
   // rapport PDF : page imprimable (Imprimer › Enregistrer en PDF), en arabe de droite à gauche si besoin
   function reportPdf() {
-    const L = perfData(), D = accData(), m = ctx.money, rtl = ctx.lang() === 'ar', e2 = x => esc(String(x));
+    const L = perfData(), D = accData(), m = cash, rtl = ctx.lang() === 'ar', e2 = x => esc(String(x));
     const html = `<!doctype html><html lang="${ctx.lang()}" dir="${rtl ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>Speed Fleet</title><style>body{font-family:system-ui,Arial,sans-serif;margin:24px;color:#111}h1{font-size:20px;margin:0}h2{font-size:15px;margin:18px 0 6px}table{width:100%;border-collapse:collapse;font-size:11px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:start}th{background:#f3f3f3}.k{display:flex;gap:10px;flex-wrap:wrap}.k div{border:1px solid #ddd;border-radius:8px;padding:6px 10px}.k b{display:block;font-size:14px}.n{color:#666;font-size:11px}</style></head><body>
       <h1>Speed Fleet · ${e2(F.name || '')}</h1><p class="n">${e2(px('rT'))} · ${e2(g('per')[aper])} · ${e2(new Date().toLocaleString())}</p>
       <div class="k">${[[g('rev'), m(D.rev)], [g('own'), m(D.own)], [g('exp'), m(D.e)], [g('prof'), m(D.prof)]].map(([a, b]) => `<div>${e2(a)}<b>${e2(b)}</b></div>`).join('')}</div>
@@ -493,10 +509,10 @@ export function driverFleetHtml(lang, esc, me) {
   return `<div class="card"><b>🚖 ${esc(d.t)}</b>${me.fleet ? `<p class="note">${esc(d.in(me.fleetName || ''))}</p><button data-dfl="leave">${esc(d.leave)}</button>` : `<p class="note">${esc(d.s)}</p><div class="row"><input id="dflc" maxlength="6" autocapitalize="characters" placeholder="${esc(d.ph)}"><button class="pri" data-dfl="join">${esc(d.join)}</button></div><p class="err" id="dflerr"></p>`}</div>`;
 }
 export async function driverFleetAction(a, store, uid, me, lang) {
-  if (a === 'leave') { await store.put('pros', uid, { fleet: '', fleetName: '', fleetCode: '', fleetVeh: '' }, true); return { fleet: '', fleetName: '' }; }
+  if (a === 'leave') { await leaveFleet(store, uid, true); return { fleet: '', fleetName: '' }; }
   const c = String(document.getElementById('dflc').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const x = c.length === 6 ? await store.get('fleetcodes', c).catch(() => null) : null;
   if (!x) { document.getElementById('dflerr').textContent = (DTX[lang] || DTX.fr).bad; return null; }
-  await store.put('pros', uid, { fleet: x.fleet, fleetName: x.name || '', fleetCode: c }, true);
+  await joinFleet(store, uid, x.fleet, x.name || '', c);
   return { fleet: x.fleet, fleetName: x.name || '' };
 }
