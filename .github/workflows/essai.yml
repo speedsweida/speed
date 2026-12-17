@@ -43,3 +43,8 @@ jobs:
         run: |
           npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
           npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=main --commit-dirty=true
+      - name: Contrôle après mise en ligne (code exigé, aucune adresse de production)
+        run: |
+          U=https://speed-essai.pages.dev; sleep 15
+          for p in / /support /index.html /driver/ '/?app=go'; do S=$(curl -sL -o /tmp/p.html -w '%{http_code}' "$U$p"); echo "$p $S"; [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $p"; exit 1; }; grep -q 'data-app\|js/app.js' /tmp/p.html && exit 1 || true; done
+          ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
