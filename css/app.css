@@ -1094,14 +1094,8 @@ html.native .fcode,html.native .vcode b{-webkit-user-select:all;user-select:all}
 #v-pro .sheet.mini .doff.on{display:none}
 #v-pro .sheet .grab,#v-pro .sheet.mini{user-select:none;-webkit-user-select:none}#v-pro .sheet.mini{touch-action:none}
 
-/* ligne « recherche » : alterne avec le niveau de demande, jamais tout ensemble */
-.seekr{position:relative;flex:1;min-height:40px}
-.seekr>span{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;animation:skA 8s infinite}
-.seekr>.sk2{animation-name:skB;opacity:0}
-.seekr .dlv{vertical-align:middle}
-@keyframes skA{0%,42%{opacity:1;transform:none}50%,92%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}
-@keyframes skB{0%,42%{opacity:0;transform:translateY(6px)}50%,92%{opacity:1;transform:none}100%{opacity:0;transform:translateY(6px)}}
-@media (prefers-reduced-motion:reduce){.seekr>span{animation:none}.seekr>.sk2{display:none}}
+/* ligne « recherche » : zone et rayon (avant : deux textes l'un sur l'autre en fondu, illisibles sur beaucoup de téléphones) */
+.seekr{flex:1;min-width:0}.seekr>*{display:block}
 /* arrêter le travail : glisser (rouge), tout en bas, caché quand le panneau est réduit */
 .gooffw{position:sticky;bottom:0;z-index:2;padding-top:10px;background:var(--bg)}
 .slide.offslide{background:#3a1420;color:#ff8a8a;height:58px}
@@ -1587,3 +1581,97 @@ html.cxopen,html.cxopen body{overflow:hidden}
 .of2s{display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding:2px 0 8px}.of2s small{color:var(--mut);margin-inline-end:6px;font-size:13px}
 .of2s i{font-style:normal;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:900;font-size:14px;background:#1e88ff}.of2s i.c{background:#22c55e}.of2s em{width:10px;height:2px;background:var(--line)}
 .of2k{margin:0}
+
+/* ==================== Stabilisation avant lancement (déc. 2026) : lisibilité et recouvrements, identité inchangée ==================== */
+/* pastille d'état d'une commande : même nom que les tuiles de service (.st) → texte cassé en deux lignes */
+span.st{display:inline-flex;flex:none;flex-direction:row;padding:4px 10px;font-size:13px;line-height:1.3}
+/* texte foncé sur le cyan Speed (contraste 2,1 → 8) : même couleur, même texte foncé que les boutons principaux */
+.gbig.pri,.grow .pri,.tag,.msg.me,.lcm.me,.chatf .pri,.lcsend,.wbuy,.stlist .fchips button.on,.otabs button.on,.slide.tmain .slt,.hsupb,.sheetoff .ofm .tag{color:#04222b!important}
+.msg.me small,.lcm.me small,.lcm.me .lcrd,.msg.me .chrd{color:rgba(4,34,43,.72)!important}
+.msg .chtx{display:block}
+/* barre du bas de Speed Go : cinq colonnes égales (une autre règle « .gnav », celle du guide, la déréglait) */
+nav.gnav{display:grid;gap:0}
+#v-client .gnav button{min-width:0;padding-inline:2px}
+.ocard .stepl span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25}
+/* taxi : cartes posées sur la carte, lisibles en clair comme en sombre (avant : texte clair sur fond blanc) */
+#cform.taxi .trip,#ctrackw.tx .oh{background:var(--card);color:var(--ink);-webkit-backdrop-filter:none;backdrop-filter:none;border:1px solid var(--line)}
+#ctrackw.tx{width:calc(100% + 32px);max-width:none}
+#ctrackw.tx .leaflet-bottom{bottom:128px}
+#ctrackinfo{line-height:1.5;padding-bottom:6px}
+#ctrackw.tx #ctrackinfo{color:var(--ink);font-size:12.5px;padding-bottom:0;-webkit-line-clamp:3}
+/* petits écrans : carte plus basse et sans dessin, pour que le prix reste visible au-dessus du bouton « Commander » (avant : caché dessous) */
+@media (max-height:740px){#cform.taxi .map,#cform.taxi .map .lmap{height:176px;min-height:176px}#cform.taxi .txveh{display:none}#cform.taxi .price{padding:6px 12px 10px}#cform.taxi #ptot{font-size:26px}}
+#v-client .body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+
+/* Speed Driver */
+#v-pro .dsvc{display:flex;flex-wrap:wrap;gap:8px}
+#v-pro .dsvc>span{display:flex;align-items:center;gap:8px;flex:1 1 130px;min-width:0;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px;font-weight:700}
+#v-pro .dsvc i{font-style:normal}.dsvc b{margin-inline-start:auto;font-size:18px}.dsvc>span.has{border-color:var(--gold)!important}
+#v-pro .dfc{display:flex;flex-direction:column;gap:4px}#v-pro .dfc>b{font-size:13px}
+#v-pro .gpsw{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:#4a3200;color:#ffe2a8;font-size:13.5px;font-weight:700;line-height:1.45}
+#v-pro .gpsw span{flex:1;min-width:0}#v-pro .gpsw button{flex:none;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid #ffe2a8;background:transparent;color:#ffe2a8;font-size:13px;font-weight:800}
+/* offre : « Accepter » et « Refuser » toujours visibles, au-dessus de la barre du bas, quelle que soit la hauteur de l'écran */
+#v-pro.hasoffer .sheet{max-height:78%;padding-bottom:0}
+#v-pro .ofrow,#v-pro .sheetoff .refwarn .ofbtns{position:sticky;bottom:0;z-index:4;background:var(--bg);padding:10px 0 12px;margin-top:0;box-shadow:0 -12px 14px -4px var(--bg)}
+/* course en cours : l'action principale occupe sa propre ligne en bas, elle ne cache plus l'adresse ni les boutons */
+#v-pro:not(.hasoffer) .sheet{max-height:56%}
+#v-pro .sheet .task{padding-bottom:4px}
+#v-pro .sheet .slide.tmain{box-shadow:0 0 0 10px var(--bg)}
+/* bandeau du haut : « En ligne » lisible en entier, le montant se réduit si besoin */
+#v-pro .drive>.pill .pst{flex:none}#v-pro .drive>.pill .pst b{overflow:visible;text-overflow:clip;font-size:15px}
+#v-pro .drive>.pill .earnchip{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:14px;padding:6px 10px}
+#v-pro .drive>.pill{inset-inline:68px;gap:6px}
+/* colonne de droite de la carte : recentrer, puis aide ; le diagnostic ne flotte plus sur les autres pages */
+#v-pro .recenter{top:calc(72px + env(safe-area-inset-top))}
+#v-pro:has(.pane.on:not(#p-map)) .dgbtn,#v-pro.hasoffer .dgbtn,#v-pro.needreg .dgbtn{display:none}
+#v-pro .dgbtn{top:calc(72px + env(safe-area-inset-top));background:var(--card);color:var(--ink);border:1px solid var(--line)}
+/* toujours à gauche : à droite se trouve le bouton Taxi / Repas, dans toutes les langues */
+.gfab.mini{inset-inline:auto;left:12px;right:auto;top:calc(122px + env(safe-area-inset-top))}
+/* Speed Store, Fleet, Pro : l'aide passe en bas, elle ne cache plus l'interrupteur « ouvert / fermé » ni la déconnexion */
+.gfab.mini.low{top:auto;bottom:calc(78px + env(safe-area-inset-bottom))}
+.gfab.mini.low.nobar{bottom:calc(16px + env(safe-area-inset-bottom))}
+button.gfab.inbar{position:relative;inset:auto;flex:none;order:-1;width:38px;min-width:38px;height:38px;min-height:38px;padding:0!important;font-size:17px;box-shadow:none;border-width:1.5px;z-index:auto}
+.phd{position:relative}.phd>button.gfab.inbar{position:absolute;top:2px;inset-inline-end:0}
+.drow{flex-wrap:wrap;gap:4px 12px}.drow>span{min-width:0}
+@media (max-height:480px){#v-pro .recenter,#v-pro .dgbtn{display:none}}
+html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
+/* champ vide : texte d'aide dans le sens de la langue ; dès la première lettre, le sens suit ce qui est écrit (arabe → droite, français / anglais → gauche) */
+:root[dir=rtl] :is(.chatf input,#lcin,#dkin,#dknote):placeholder-shown,[dir=rtl] :is(#lcin,#dkin,#dknote):placeholder-shown{direction:rtl}
+/* messageries : hauteur réelle quand le clavier est ouvert (--vvh, js/app.js) */
+.lchat{height:var(--vvh,100dvh)}
+.chatm{height:var(--vvh,100%);bottom:auto}
+.chatin{max-height:calc(var(--vvh,100dvh) - 8px)}
+.chatl{overscroll-behavior:contain}.chatf .pri{flex:none}
+/* « Ma position » et le bouton satellite se superposaient en arabe */
+.map .mypos{inset-inline:auto;right:10px;left:auto;bottom:10px}#cform.taxi .map .mypos{bottom:auto;top:10px}
+.stlist .fchips{flex-wrap:wrap!important;overflow:visible!important}.stlist{min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr)}
+/* écrans étroits (320 px) */
+@media (max-width:374px){
+  .top{gap:4px;padding-inline:10px}.top .tl{gap:5px}.top .logo{font-size:17px!important}.top .lgi{width:22px;height:22px}
+  .top .lang,.top .gtb{min-width:36px;padding-inline:7px;font-size:12px}
+  .pbn button{font-size:10.5px}
+  #v-pro .ofeta b{font-size:14px}#v-pro .ofamt{font-size:30px}
+  #v-pro .drive>.pill{inset-inline:66px}#v-pro .drive>.pill .earnchip{font-size:12px;line-height:1.15;padding:4px 8px;white-space:normal;text-align:center;overflow:visible}#v-pro .drive>.pill .pst{padding:5px 8px}#v-pro .drive>.pill .pst b{font-size:13.5px}
+  .seg button{font-size:12.5px;padding-inline:4px}
+}
+/* Speed Go : barres translucides au bon ton (avant : texte blanc sur fond blanc, adresses du taxi et nom du chauffeur illisibles) */
+#v-client{--bar:rgba(10,17,40,.88)}:root[data-theme=light] #v-client{--bar:rgba(255,255,255,.92)}
+:root[data-theme=light] #v-client .logo .appn{color:#0077a8}
+/* carte de suivi du taxi : bord à bord des deux côtés */
+#ctrackw.tx{width:calc(100% + 32px);max-width:calc(100% + 32px)}
+/* ---- affichage arabe et petits écrans (décembre 2026) ---- */
+.bname{display:inline-flex;align-items:baseline;gap:.28em;white-space:nowrap}
+.slk bdi{display:block;line-height:1}
+/* étiquettes des cartes : longues adresses coupées proprement */
+.mk.pl b,.mk.rst b{max-width:min(46vw,190px);overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext}
+/* onglets des commandes : tous visibles, jamais coupés au bord */
+.otabs{flex-wrap:wrap;overflow:visible}
+@media (max-width:420px){.otabs .ot{min-height:38px;padding:0 10px;font-size:13px;gap:5px}}
+#v-resto .rtabs button{position:relative}
+@media (max-width:899px){#v-resto .rtabs #rbadge:not(:empty){position:absolute;top:4px;inset-inline-end:8px}}
+
+/* modes clair et sombre : aucun texte de la couleur de son fond (mesuré par tests/e2e/taudit.py, contraste 2,6 au moins) */
+.ofvil{color:var(--ink)}
+#v-pro:not(.dk) .ofeta .tot b,#v-pro:not(.dk) .ofline b,#v-pro:not(.dk) .pbn button.on,#v-pro:not(.dk) .osvc button.on,#v-pro:not(.dk) .sq.on span,#v-pro:not(.dk) .ofgrid b.hi,#v-pro:not(.dk) .of2.add .ofamt,:root[data-theme=light] .ritems li b{color:#006a94}
+:root[data-theme=light] #v-client :is(.tadd,.osvc button.on,.stepl .on,.gstp li.on i){color:#006a94}
+.cx .stlist .fchips button.on{color:var(--ink)!important}

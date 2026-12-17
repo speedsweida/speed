@@ -316,9 +316,12 @@ Object.assign(ADM.fr, { ff_login: 'Compte (connexion)' });
 Object.assign(ADM.ar, { ff_login: 'حساب الدخول' });
 Object.assign(ADM.en, { ff_login: 'Sign-in account' });
 Object.assign(ADM.fr, { ws_fleet: 'Services autorisés par Speed', ws_both: 'Taxi et livraison de repas', ws_taxi: 'Taxi uniquement', ws_food: 'Livraison de repas uniquement', ws_unset: '— à choisir —', ws_unsetN: 'Pas encore choisi : la flotte garde ses droits actuels (rien de nouveau n’est accordé).', ws_noSvc: 'service désactivé', ws_drv: 'Services', ws_offAll: 'aucun service actif' });
-Object.assign(ADM.ar, { ws_fleet: 'الخدمات المسموحة من Speed', ws_both: 'تاكسي وتوصيل طعام', ws_taxi: 'تاكسي فقط', ws_food: 'توصيل طعام فقط', ws_unset: '— اختر —', ws_unsetN: 'لم يُحدّد بعد: الأسطول يبقى على صلاحياته الحالية (بدون أي صلاحية جديدة).', ws_noSvc: 'الخدمة متوقفة', ws_drv: 'الخدمات', ws_offAll: 'ولا خدمة مفعّلة' });
+Object.assign(ADM.ar, { ws_fleet: 'الخدمات المسموحة من Speed', ws_both: 'تكسي وتوصيل طعام', ws_taxi: 'تكسي فقط', ws_food: 'توصيل طعام فقط', ws_unset: '— اختر —', ws_unsetN: 'لم يُحدّد بعد: الأسطول يبقى على صلاحياته الحالية (بدون أي صلاحية جديدة).', ws_noSvc: 'الخدمة متوقفة', ws_drv: 'الخدمات', ws_offAll: 'ولا خدمة مفعّلة' });
 Object.assign(ADM.en, { ws_fleet: 'Services allowed by Speed', ws_both: 'Taxi and food delivery', ws_taxi: 'Taxi only', ws_food: 'Food delivery only', ws_unset: '— choose —', ws_unsetN: 'Not chosen yet: the fleet keeps its current rights (nothing new is granted).', ws_noSvc: 'service off', ws_drv: 'Services', ws_offAll: 'no service on' });
 // Contrats électroniques et documents des partenaires (js/contractsadmin.js)
 Object.assign(ADM.fr, { s_contracts: 'Contrats et documents', sd_contracts: 'Documents des nouveaux partenaires, contrats à signer, modèles et archive.' });
 Object.assign(ADM.ar, { s_contracts: 'العقود والوثائق', sd_contracts: 'وثائق الشركاء الجدد، العقود المطلوب توقيعها، النماذج والأرشيف.' });
 Object.assign(ADM.en, { s_contracts: 'Contracts and documents', sd_contracts: 'New partners’ documents, contracts to sign, templates and archive.' });
+Object.assign(ADM.fr, { rushN: (n, m) => `${n} commande${n > 1 ? 's' : ''} en attente d’un chauffeur en ce moment. L’alerte est possible à partir de ${m} commandes réellement en attente.` });
+Object.assign(ADM.ar, { rushN: (n, m) => `عدد الطلبات بانتظار سائق الآن: ${n}. يمكن إرسال التنبيه عند وجود ${m} طلبات فعلية بالانتظار على الأقل.` });
+Object.assign(ADM.en, { rushN: (n, m) => `${n} order${n === 1 ? '' : 's'} waiting for a driver right now. The alert is available from ${m} orders really waiting.` });

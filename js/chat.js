@@ -1,3 +1,4 @@
+import { noW } from './num.js?v=__V__';
 // Speed — messagerie interne par commande (Speed Connect) : client ↔ prestataire / chauffeur, restaurant ↔ livreur, client ↔ restaurant.
 // Messages instantanés, photos, messages vocaux, partage de position, « lu », « écrit… », notifications, historique par commande.
 // Les numéros de téléphone et e-mails sont masqués tant que la demande n'est pas acceptée par ce prestataire (offres Speed Pro).
@@ -68,8 +69,9 @@ export function initChat(ctx) {
     box.querySelector('.chatf').hidden = !open;
     const ty = box.querySelector('.chatty'); ty.hidden = !(tOther && Date.now() - tOther < 6000);
     const l = box.querySelector('.chatl'), keep = l.scrollTop + l.clientHeight >= l.scrollHeight - 30;
-    l.innerHTML = msgs.length ? msgs.map(m => `<div class="msg ${m.from === u ? 'me' : ''}">${attHtml(m)}${m.loc ? `<a class="chloc" href="https://www.openstreetmap.org/?mlat=${+m.loc.lat}&mlon=${+m.loc.lon}#map=17/${+m.loc.lat}/${+m.loc.lon}" target="_blank" rel="noopener">📍 ${esc(t('chLoc'))}</a>` : ''}${m.txt ? esc(ok ? m.txt : maskContacts(m.txt)) : ''}<small>${fmt(m.at)}${m.from === u ? ` <span class="chrd ${rOther >= m.at ? 'on' : ''}">${rOther >= m.at ? '✓✓' : '✓'}</span>` : ''}</small></div>`).join('')
+    const h = msgs.length ? msgs.map(m => `<div class="msg ${m.from === u ? 'me' : ''}">${attHtml(m)}${m.loc ? `<a class="chloc" href="https://www.openstreetmap.org/?mlat=${+m.loc.lat}&mlon=${+m.loc.lon}#map=17/${+m.loc.lat}/${+m.loc.lon}" target="_blank" rel="noopener">📍 ${esc(t('chLoc'))}</a>` : ''}${m.txt ? `<span class="chtx" dir="auto">${esc(ok ? m.txt : maskContacts(m.txt))}</span>` : ''}<small>${fmt(m.at)}${m.from === u ? ` <span class="chrd ${rOther >= m.at ? 'on' : ''}">${rOther >= m.at ? '✓✓' : '✓'}</span>` : ''}</small></div>`).join('')
       : `<div class="empty">${esc(t('chatEmpty'))}</div>`;
+    if (l.__h === h) return; l.__h = h; l.innerHTML = h; // rien n'a changé (« écrit… », « lu ») : la liste ne clignote pas
     // anciens messages vocaux : le même lecteur est remis à sa place (le recréer à chaque mise à jour empêchait la lecture)
     l.querySelectorAll('[data-aud]').forEach(x => { const id = x.dataset.aud; let au = auds[id]; if (!au) { au = auds[id] = document.createElement('audio'); au.controls = true; au.preload = 'metadata'; au.src = files[id]; } x.replaceWith(au); });
     if (keep) l.scrollTop = l.scrollHeight;
@@ -77,15 +79,16 @@ export function initChat(ctx) {
   async function post(m) {
     const o = ctx.order(cur.o.id) || cur.o; if (!activeO(o)) return false;
     const st = ctx.store(), now = Date.now(), u = ctx.uid();
-    await st.put('chats/' + cur.k + '/msgs', 'm' + now.toString(36) + Math.random().toString(36).slice(2, 6), { from: u, at: now, txt: '', ...m });
-    await st.put('chats', cur.k, { at: now, last: (m.txt || (m.att ? (m.att.kind === 'img' ? '📷' : '🎤') : m.loc ? '📍' : '')).slice(0, 80), by: u, [u === cur.cid ? 'rc' : 'rp']: now, [u === cur.cid ? 'tc' : 'tp']: 0 }, true);
-    return true;
+    // les deux écritures partent ensemble : en connexion lente, la conversation est signalée « non lue » sans attendre la première réponse
+    const k = cur.k, cid = cur.cid, a1 = st.put('chats/' + k + '/msgs', 'm' + now.toString(36) + Math.random().toString(36).slice(2, 6), { from: u, at: now, txt: '', ...m });
+    const a2 = st.put('chats', k, { at: now, last: (m.txt || (m.att ? (m.att.kind === 'img' ? '📷' : '🎤') : m.loc ? '📍' : '')).slice(0, 80), by: u, [u === cid ? 'rc' : 'rp']: now, [u === cid ? 'tc' : 'tp']: 0 }, true);
+    a2.catch(e => console.warn('chat', e)); await a1; return true;
   }
   async function send() {
     const inp = box.querySelector('.chatf input:not([type=file])'); let txt = inp.value.trim().slice(0, 500); if (!txt) return;
     const o = ctx.order(cur.o.id) || cur.o; if (!accepted(o, cur.pid, cur.r)) txt = maskContacts(txt);
     inp.value = '';
-    try { await post({ txt }); } catch (e) { console.warn(e); inp.value = txt; }
+    try { await post({ txt }); } catch (e) { console.warn(e); inp.value = inp.value ? txt + ' ' + inp.value : txt; ctx.toast && ctx.toast(ctx.t('chFail')); } // rien n'est perdu, même si la personne a continué d'écrire
   }
   async function attach(file, kind) {
     try {
@@ -110,15 +113,18 @@ export function initChat(ctx) {
     const st = ctx.store(), { t, esc } = ctx, k = key(o.id, pid, r), cid = r === 'c' ? o.cid : r ? o.rid : o.cid;
     cur = { o, pid, k, r: r || 0, cid, w };
     box = document.createElement('div'); box.className = 'chatm'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
-    box.innerHTML = `<div class="chatin"><div class="chath">${ctx.avImg(av, name)}<div class="chatwho"><b>${esc(name || '')}</b>${o.no ? `<small class="note">n° ${esc(o.no)}</small>` : ''}</div>${ctx.call && w && (!ctx.canCall || ctx.canCall()) ? `<button type="button" class="chcall" data-ch="call" aria-label="${esc(t('cxCall'))}">📞</button>` : ''}<button type="button" class="chatx" aria-label="${esc(t('closeCam'))}">✕</button></div>
+    box.innerHTML = `<div class="chatin"><div class="chath">${ctx.avImg(av, name)}<div class="chatwho"><b>${esc(name || '')}</b>${o.no ? `<small class="note">${noW()} ${esc(o.no)}</small>` : ''}</div>${ctx.call && w && (!ctx.canCall || ctx.canCall()) ? `<button type="button" class="chcall" data-ch="call" aria-label="${esc(t('cxCall'))}">📞</button>` : ''}<button type="button" class="chatx" aria-label="${esc(t('closeCam'))}">✕</button></div>
       <div class="note chatnote">${esc(t('chatNote'))}</div><div class="chatl" aria-live="polite"></div><div class="chatty note" hidden>${esc(t('chTyping'))}</div><div class="note chatclosed" hidden>🔒 ${esc(t('chClosed'))}</div>
-      <form class="chatf"><label class="chb" aria-label="${esc(t('chPhoto'))}">📷<input type="file" accept="image/*" data-chf="img" hidden></label><button type="button" class="chb" data-ch="loc" aria-label="${esc(t('chLoc'))}">📍</button><input maxlength="500" placeholder="${esc(t('chatPh'))}" aria-label="${esc(t('chatPh'))}" autocomplete="off"><button class="pri">${esc(t('chatSend'))}</button></form></div>`;
+      <form class="chatf"><label class="chb" aria-label="${esc(t('chPhoto'))}">📷<input type="file" accept="image/*" data-chf="img" hidden></label><button type="button" class="chb" data-ch="loc" aria-label="${esc(t('chLoc'))}">📍</button><input maxlength="500" dir="auto" enterkeyhint="send" placeholder="${esc(t('chatPh'))}" aria-label="${esc(t('chatPh'))}" autocomplete="off"><button class="pri">${esc(t('chatSend'))}</button></form></div>`;
     document.body.append(box);
     box.addEventListener('click', e => { if (e.target === box || e.target.closest('.chatx')) close(); const b = e.target.closest('[data-ch]'); if (!b) return;
       if (b.dataset.ch === 'loc') shareLoc(); else if (b.dataset.ch === 'call' && ctx.call) ctx.call(ctx.order(cur.o.id) || cur.o, cur.w, name); });
     box.addEventListener('change', e => { const f = e.target.closest('[data-chf]'); if (f && f.files && f.files[0]) { attach(f.files[0], 'img'); f.value = ''; } });
     box.addEventListener('input', e => { if (e.target.matches('.chatf input:not([type=file])')) typing(); });
     box.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    // toucher « envoyer » ne ferme pas le clavier ; le dernier message reste visible quand le clavier s'ouvre
+    ['pointerdown', 'mousedown'].forEach(ev => box.addEventListener(ev, e => { if (e.target.closest('.chatf .pri')) e.preventDefault(); }));
+    box.addEventListener('focusin', e => { if (e.target.matches('.chatf input')) setTimeout(() => { const l = box && box.querySelector('.chatl'); if (l) l.scrollTop = l.scrollHeight; }, 350); });
     box.querySelector('form').addEventListener('submit', e => { e.preventDefault(); send(); });
     draw();
     if (!chats[k] && activeO(o)) {

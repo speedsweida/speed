@@ -39,7 +39,7 @@ const LIM = { target: [0, 100], maxOrders: [1, 5], maxDelayMin: [0, 45], maxBagM
 export function cleanCfg(x = {}) {
   const c = { ...V2_DEFAULTS, ...x };
   for (const [k, [a, b]] of Object.entries(LIM)) { const v = +c[k]; c[k] = Number.isFinite(v) && c[k] !== '' && c[k] !== null ? Math.min(b, Math.max(a, v)) : V2_DEFAULTS[k]; }
-  c.maxOrders = Math.round(c.maxOrders); if (!Array.isArray(c.peak)) c.peak = V2_DEFAULTS.peak;
+  c.maxOrders = Math.round(c.maxOrders); c.peak = (Array.isArray(c.peak) ? c.peak : []).map(h => Array.isArray(h) ? h : [+(h || {}).a, +(h || {}).b]).filter(h => h.length === 2 && h.every(Number.isFinite)); if (!c.peak.length) c.peak = V2_DEFAULTS.peak;
   return c;
 }
 export const isPeak = (c, now) => { if (!c.peakOn) return false; const d = new Date(now + 3 * 3600e3), h = d.getUTCHours() + d.getUTCMinutes() / 60; return c.peak.some(([a, b]) => a <= b ? h >= a && h < b : h >= a || h < b); };

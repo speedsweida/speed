@@ -558,3 +558,45 @@ tr.ffrow td{background:var(--bg)}
 
 /* Smart Dispatch V2 : raisons du non-regroupement */
 #as-dispatch [hidden]{display:none!important}#as-dispatch h4{margin:6px 0 0;font-size:14px}.dp2w{display:flex;flex-direction:column;gap:6px}.dp2w>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+
+/* ==================== Stabilisation avant lancement (déc. 2026) ==================== */
+/* en-têtes : logo et boutons ne se chevauchent plus */
+.cx>.top .tl{min-width:0}.cx>.top .tl:first-child{flex:0 1 auto}.cx>.top .logo{white-space:nowrap}
+.cx .tag{color:#04222b!important}
+@media (max-width:999px){
+  #v-admin.cx>.top{gap:6px;padding-inline:10px}#v-admin.cx>.top .logo{font-size:16px!important;gap:4px}#v-admin.cx>.top .tl{gap:6px}
+  #v-admin.cx>.top .lang,#v-admin.cx>.top button{min-width:0;padding-inline:8px;font-size:12.5px}#v-admin.cx>.top .sync{padding:0 4px;border:0;background:none;box-shadow:none}
+  #v-admin.cx .anav button{flex:0 0 auto;min-width:82px;padding-inline:8px}#v-admin.cx .anav button span{overflow:visible;max-width:none}
+}
+/* compteur de l'onglet « Commandes » : posé sur l'icône (avant : sous le texte, hors de la barre) */
+@media (max-width:899px){
+  #v-resto.cx .rtabs button{position:relative}
+  #v-resto.cx .rtabs button .tag{position:absolute;top:4px;inset-inline-start:calc(50% + 6px);min-width:18px;height:18px;line-height:18px;padding:0 5px;font-size:11px;font-weight:800;border-radius:99px;background:#dc2626!important;color:#fff!important}
+  #v-resto.cx .rtabs button .tag:empty{display:none}
+  :is(#v-resto,#v-fleet,#v-spro).cx .body{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
+}
+/* montants des cartes : jamais coupés */
+.cx .kpi strong,.cx .fkpi strong,.cx .fst strong{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+/* libellés d'état : même teinte, plus foncée sur fond clair */
+:root:not([data-theme=dark]) .sh-chip.new{color:#00658c}
+@media (max-width:520px){#v-fleet.cx .ftri{grid-template-columns:1fr 1fr}#v-fleet.cx .ftri>*:first-child{grid-column:1/-1}}
+.ftri strong,.sh-k b,.sh-recs b{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+:root:not([data-theme=dark]) #v-fleet.cx .fav{color:#0f6b34}
+:root:not([data-theme=dark]) .sh-t.n b{color:#007fb5}
+@media (max-width:340px){#v-resto.cx .rtabs{grid-auto-columns:minmax(66px,1fr);overflow-x:auto;scrollbar-width:none}#v-resto.cx .rtabs button{font-size:11px;padding-inline:2px}}
+@media (max-width:374px){#v-resto.cx .rsh{gap:8px;padding:10px}#v-resto.cx .rsid{gap:8px}#v-resto.cx .rsav{width:42px;height:42px;font-size:22px}}
+#v-resto.cx .rsid>div{min-width:0}#v-resto.cx #rname2{display:block;unicode-bidi:plaintext;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (min-width:341px) and (max-width:430px){html:not([dir=rtl]) #v-resto.cx .rtabs button{font-size:11px;padding-inline:1px}}
+#v-fleet.cx .fvrow,#v-fleet.cx .frow2{flex-wrap:wrap}
+/* petits écrans : le nom de l'appli ne passe plus sous les boutons, les montants ne sont plus coupés */
+@media (max-width:400px){#v-admin.cx>.top .logo{font-size:15px!important;gap:3px}#v-admin.cx>.top .tl{gap:5px;min-width:0}#v-admin.cx>.top .lang{padding:0 7px;font-size:13px}#v-fleet.cx .ftile strong{font-size:15px!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important}}
+.kpi.gold .note{color:inherit!important;opacity:.85}
+
+/* Speed Fleet, 320 px : plaque entière, jamais coupée ni recouverte */
+@media (max-width:374px){#v-fleet.cx .frow2 .fnm{flex:1 1 calc(100% - 64px);overflow:visible;white-space:normal}#v-fleet.cx .frow2 .fnm b{white-space:nowrap;overflow:visible;text-overflow:clip}}
+/* Speed Admin, téléphone : la barre du bas tient dans l'écran (avant : 16 px cachés de chaque côté, premier nom coupé) */
+@media (max-width:999px){#v-admin.cx .aside{margin-inline:0!important}}
+/* comptes par chauffeur : le nom garde sa place, les champs passent à la ligne */
+@media (min-width:375px){#v-fleet.cx .frow2 .fnm{flex:1 1 170px;min-width:min(170px,100%)}}
+/* montants des cartes de Speed Fleet : toujours entiers (tablette comprise), sur deux lignes si besoin */
+#v-fleet.cx .ftile strong{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:normal}

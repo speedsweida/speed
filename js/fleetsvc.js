@@ -3,7 +3,7 @@ import { svcState, MODES, modeOf, WS } from './svcperm.js?v=__V__';
 const TX = {
   fr: { all: 'Tous', taxi: 'Taxi', food: 'Repas', ctl: 'Services du chauffeur', both: 'Taxi et repas', taxiO: 'Taxi uniquement', foodO: 'Repas uniquement', admin: 'Autorisé par Speed pour votre flotte', no: 'non autorisé par Speed',
     now: 'En ce moment', off: 'aucun service actif', saved: 'Enregistré', none: 'Aucun service autorisé par Speed pour votre flotte : contactez Speed.' },
-  ar: { all: 'الكل', taxi: 'تاكسي', food: 'طعام', ctl: 'خدمات السائق', both: 'تاكسي وطعام', taxiO: 'تاكسي فقط', foodO: 'توصيل طعام فقط', admin: 'مسموح من Speed لأسطولك', no: 'غير مسموح من Speed',
+  ar: { all: 'الكل', taxi: 'تكسي', food: 'طعام', ctl: 'خدمات السائق', both: 'تكسي وطعام', taxiO: 'تكسي فقط', foodO: 'توصيل طعام فقط', admin: 'مسموح من Speed لأسطولك', no: 'غير مسموح من Speed',
     now: 'حالياً', off: 'ولا خدمة مفعّلة', saved: 'انحفظ', none: 'Speed ما سمحت بأي خدمة لأسطولك: تواصل مع Speed.' },
   en: { all: 'All', taxi: 'Taxi', food: 'Meals', ctl: 'Driver services', both: 'Taxi and meals', taxiO: 'Taxi only', foodO: 'Meals only', admin: 'Allowed by Speed for your fleet', no: 'not allowed by Speed',
     now: 'Now', off: 'no service on', saved: 'Saved', none: 'Speed has not allowed any service for your fleet: contact Speed.' }

@@ -3,7 +3,7 @@
 // Rien n'est lu en plus dans Firebase : on trie les commandes déjà reçues en temps réel, donc une commande change
 // d'onglet toute seule quand son état change.
 const TX = {
-  ar: { all: 'الكل', rec: 'الطلبات المستلمة', cur: 'قيد التنفيذ', done: 'المكتملة', can: 'الملغاة', q: 'ابحث برقم الطلب', svcAll: 'كل الخدمات', food: 'طعام', taxi: 'تاكسي', parcel: 'توصيل', job: 'خدمات', none: 'ما في طلبات هون.', noneQ: q => `ما في طلب رقمه ${q}.` },
+  ar: { all: 'الكل', rec: 'الطلبات المستلمة', cur: 'قيد التنفيذ', done: 'المكتملة', can: 'الملغاة', q: 'ابحث برقم الطلب', svcAll: 'كل الخدمات', food: 'طعام', taxi: 'تكسي', parcel: 'توصيل', job: 'خدمات', none: 'ما في طلبات هون.', noneQ: q => `ما في طلب رقمه ${q}.` },
   fr: { all: 'Toutes', rec: 'Reçues', cur: 'En cours', done: 'Terminées', can: 'Annulées', q: 'Rechercher un n° de commande', svcAll: 'Tous les services', food: 'Repas', taxi: 'Taxi', parcel: 'Livraison', job: 'Services', none: 'Aucune commande ici.', noneQ: q => `Aucune commande n° ${q}.` },
   en: { all: 'All', rec: 'Received', cur: 'In progress', done: 'Completed', can: 'Cancelled', q: 'Search an order number', svcAll: 'All services', food: 'Food', taxi: 'Taxi', parcel: 'Delivery', job: 'Services', none: 'No orders here.', noneQ: q => `No order number ${q}.` } };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
