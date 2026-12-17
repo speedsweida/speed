@@ -7,7 +7,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 ## Ordre exact
 | # | Étape | Qui | Durée |
 |---|---|---|---|
-| 1 | **Sauvegarde** : GitHub › Actions › « Sauvegarde ». Version en ligne à noter : `126e47c` (#68) | Claude, après accord | 5 min |
+| 1 | **Sauvegarde** : GitHub › Actions › « Sauvegarde ». Version en ligne à noter : `bb3e379` (#67, publiée le 17/12 à 1 h 25) | Claude, après accord | 5 min |
 | 2 | **Copie des règles en ligne** : console Firebase › Firestore › Règles, tout copier dans un fichier. `speedsweida.com/rules.html` doit dire v29 ; sinon s'arrêter | propriétaire | 2 min |
 | 3 | **Fusionner #70**, à une heure creuse | accord écrit | 1 min |
 | 4 | Le service `speed-security` s'installe seul, puis le site après les tests | automatique | 30 à 40 min |
@@ -21,7 +21,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 
 ## Attribution automatique : aucun paramètre à convertir
 - Même réglage qu'en production (`config/dispatch.auto`), même sens : absent ou vrai = allumée, faux = éteinte. La publication ne l'écrit pas.
-- Une offre envoyée par #68 reste valable jusqu'à sa fin ; la nouvelle version prend ensuite la suite sans reproposer le même chauffeur. Une course acceptée n'est jamais touchée.
+- Une offre envoyée par la version en ligne reste valable jusqu'à sa fin ; la nouvelle version prend ensuite la suite sans reproposer le même chauffeur. Une course acceptée n'est jamais touchée.
 - Pendant l'installation, les téléphones gardent leur rôle de secours.
 
 ## Contrôles après l'étape 4
@@ -32,8 +32,8 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 |---|---|
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent en une minute |
 | Règles | **en premier** si l'on revient à l'ancien site : recoller la copie de l'étape 2, Publier |
-| Site | GitHub › Actions › « Revenir à une version précédente », `126e47c` |
-| Service | Cloudflare › speed-security › Deployments › version précédente › Rollback, **puis** Settings › Triggers : une seule tâche `*/2 * * * *` |
+| Site | GitHub › Actions › « Revenir à une version précédente », `bb3e379` |
+| Service | Cloudflare › speed-security › Deployments › version précédente › Rollback, **puis** Settings › Triggers : les deux tâches `* * * * *` et `*/2 * * * *` |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant |
 
 Les nouveaux champs et collections (`dm`, `dlock`, `grpSw`, `commH`) sont ignorés par l'ancienne version. Après activation de la formule des espèces, ne pas revenir au site d'avant #72 : utiliser la suspension, sinon l'ancien calcul s'applique à l'affichage de toutes les commandes.
