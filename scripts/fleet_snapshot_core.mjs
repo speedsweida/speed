@@ -43,7 +43,7 @@ function checkDoc(doc, root, collection) {
 async function captureSnapshot({root, scope, readTime, readPage}) {
   checkRoot(root);
   const collections = checkScope(scope);
-  if (typeof readTime !== "string" || !readTime || typeof readPage !== "function") throw new Error("pinned read time and adapter required");
+  if (typeof readTime !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(readTime) || typeof readPage !== "function") throw new Error("pinned read time and adapter required");
   const result = {};
   for (const collection of collections) {
     const pages = new Set(), names = new Set(), docs = [];
@@ -60,6 +60,10 @@ async function captureSnapshot({root, scope, readTime, readPage}) {
         throw new Error("collection read failed");
       for (const doc of page.documents || []) {
         const copy = checkDoc(doc, root, collection);
+        // A missing-parent placeholder is not an existing empty document.
+        // A transport capture must carry actual server metadata at the pin;
+        // the pure expected-split/restore comparators may still use fixtures.
+        hierarchyVersion(copy, readTime);
         if (names.has(copy.name)) throw new Error("duplicate document");
         names.add(copy.name); docs.push(copy);
       }
@@ -1088,6 +1092,11 @@ async function snapshotEnvelopeSelfTest() {
   await rejects(()=>run(async()=>({documents:[],error:null})));
   await rejects(()=>run(async()=>({documents:undefined})));
   await rejects(()=>run(async()=>({documents:[{...doc,error:{code:403}}]})));
+  await rejects(()=>run(async()=>({documents:[{name}]})));
+  await rejects(()=>run(async()=>({documents:[{name,fields:{},updateTime:readTime}]})));
+  await rejects(()=>run(async()=>({documents:[{...doc,updateTime:"2026-12-16T00:00:00.000001Z"}]})));
+  await rejects(()=>run(async()=>({documents:[{...doc,createTime:"2026-12-16T00:00:00.000001Z"}]})));
+  await rejects(()=>captureSnapshot({...base,readTime:"invalid",readPage:async()=>({})}));
   await rejects(()=>run(async()=>Object.create({documents:[doc]})));
   const child=name+'/history/b';
   const snapshot=await run(async()=>({documents:[doc]}));
@@ -1154,7 +1163,7 @@ async function emptyLegacyAccountSelfTest(){
 }
 async function selfTest() {
   if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
-  if(await snapshotEnvelopeSelfTest()!==9)throw Error('snapshot envelope fixture count mismatch');
+  if(await snapshotEnvelopeSelfTest()!==14)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
@@ -1174,7 +1183,7 @@ async function selfTest() {
   const rejects = async(fn) => {let failed=false;try{await fn()}catch{failed=true} assert(failed)};
   const root="projects/speed-test/databases/(default)/documents", readTime="2026-12-12T12:00:00Z";
   const fields={share:{integerValue:"0"},contracts:{mapValue:{fields:{signed:{timestampValue:"2026-01-02T03:04:05.123456Z"},reference:{referenceValue:root+"/pros/example"},proof:{bytesValue:"AAEC/w=="},point:{geoPointValue:{latitude:0,longitude:1}},zero:{doubleValue:0},big:{integerValue:"9223372036854775807"},empty:{nullValue:null},arr:{arrayValue:{values:[{stringValue:""},{booleanValue:false}]}}}}}};
-  const doc = (id, f=fields) => ({name:root+"/fleets/"+id,fields:f,updateTime:readTime});
+  const doc = (id, f=fields) => ({name:root+"/fleets/"+id,fields:f,createTime:readTime,updateTime:readTime});
   const args={root,scope:["fleets","fleetaccounts"],readTime};
   const snap=await captureSnapshot({...args,readPage:async req=>{
     assert(req.readTime===readTime);
