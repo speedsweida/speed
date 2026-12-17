@@ -20,7 +20,7 @@ jobs:
       - run: python3 scripts/conso.py
       - name: Retour arrière du serveur (construction à blanc, rien n'est publié)
         run: |
-          for b in retour/avant-67 retour/avant-68; do git fetch -q --depth=1 origin $b && git worktree add -q /tmp/r-${b##*/} FETCH_HEAD && (cd /tmp/r-${b##*/}/workers/security && npx --yes wrangler@3 deploy --dry-run --outdir /tmp/o-${b##*/} 2>&1 | grep -iE "upload|error|exiting" | sed "s#^#$b : #"); done
+          for b in retour/avant-76; do git fetch -q --depth=1 origin $b && git worktree add -q /tmp/r-${b##*/} FETCH_HEAD && (cd /tmp/r-${b##*/}/workers/security && npx --yes wrangler@3 deploy --dry-run --outdir /tmp/o-${b##*/} 2>&1 | grep -iE "upload|error|exiting" | sed "s#^#$b : #"); done
       - name: Exécutions en direct
         working-directory: workers/security
         run: |
