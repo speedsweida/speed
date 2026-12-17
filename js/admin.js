@@ -1,6 +1,7 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
+import { join, putPriv, tidy, left } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
@@ -109,7 +110,7 @@ export function initAdmin(ctx) {
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
     await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('fleetx', uid), st.del('ids', uid),
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
@@ -290,7 +291,7 @@ export function initAdmin(ctx) {
     const spark = hrs.slice(0, new Date().getHours() + 1).map((n, i, A) => `${(A.length > 1 ? i / (A.length - 1) * 200 : 0).toFixed(1)},${(52 - n / hm * 44).toFixed(1)}`).join(' ');
     const grid = SK.length ? `<section class="dgrid">${SK.map(k => `<button data-asec="${k}">${ico(k)}<span>${esc(t(k === 'finance' ? 'g_fin' : 's_' + k))}</span></button>`).join('')}</section>` : '';
     const sumC = canR('orders') || canR('finance') ? `<section class="apanel dsum"><h3>${esc(t('ds_today'))}</h3><div class="dsum2"><svg viewBox="0 0 200 56" aria-hidden="true"><polyline points="${spark}"/></svg><div><span>💵 <b>${esc(eur(vT.filter(x => x.status >= 0).reduce((a, x) => a + (+x.total || 0), 0)))}</b></span><span>🧾 <b>${esc(t('ds_n', vT.length))}</b></span></div></div></section>` : '';
-    let h0 = grid + sumC + hc + (S.rulesOld ? `<section class="apanel" style="border-color:#ef4444!important"><h3>⚠️ ${esc(t('rv_old'))}</h3><p>${esc(t('rv_oldS'))}</p><a class="btn pri" href="rules.html" target="_blank" rel="noopener">rules.html</a></section>` : '') + dashTop() + (canR('drivers') || canR('orders') || canR('clients') ? riskHtml() : '');
+    let h0 = grid + sumC + hc + tidyBox() + (S.rulesOld ? `<section class="apanel" style="border-color:#ef4444!important"><h3>⚠️ ${esc(t('rv_old'))}</h3><p>${esc(t('rv_oldS'))}</p><a class="btn pri" href="rules.html" target="_blank" rel="noopener">rules.html</a></section>` : '') + dashTop() + (canR('drivers') || canR('orders') || canR('clients') ? riskHtml() : '');
     let h = `<section class="apanel"><h3>${esc(t('todo'))}</h3>${td.length || al.length ? `<div class="todo">${td.map(x => `<button class="tdrow" data-ago="${x.go}"><span>${esc(t(x.key))}</span><b class="cnt">${x.n}</b><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>` : `<p class="allok">✓ ${esc(t('todoNone'))}</p>`}
       ${al.length ? `<div class="alerts"><div class="alh">${esc(t('td_al'))} <b class="cnt warn">${al.length}</b></div>${al.map(x => `<div class="alrow"><div><b>${esc(x.kind === 'reg' ? t('al_reg') : x.kind === 'connect' ? (x.lvl === 'stop' ? '⛔ ' : x.lvl === 'urgent' ? '🚨 ' : '⚠️ ') + t('al_cx', x.pct) : t('al_order'))} · ${esc(x.vname || x.vil || '')}</b><div class="note">${esc(x.name || '')}${x.ph ? ' · ' + esc(x.ph) : ''}${x.role ? ' · ' + esc(t('al_r_' + x.role)) : ''}${x.service ? ' · ' + esc((T[lang()].svc || {})[x.service] || x.service) : ''} · ${esc(fdt(x.at))}</div></div><button data-aa="al-seen" data-id="${esc(x.id)}">${esc(t('al_seen'))}</button></div>`).join('')}</div>` : ''}</section>`;
     // Alertes SOS non traitées (en haut, en rouge) et demandes de suppression de compte
@@ -542,13 +543,18 @@ export function initAdmin(ctx) {
       ${pend.length ? `<h3>${esc(t('w_wds'))}</h3>${pend.map(x => `<div class="card rq"><div><b>${esc(x.name || who(x.uid))}</b> · ${usd(x.amt)}<div class="note">Sham Cash : <b>${esc(x.to)}</b> · ${esc(fdt(x.at))}</div></div><div class="acts"><button class="pri" data-aa="wd-done" data-id="${esc(x.id)}">${esc(t('w_paid'))}</button><button data-aa="wd-rej" data-id="${esc(x.id)}">${esc(t('w_rej'))}</button></div></div>`).join('')}` : ''}
       <details><summary>${esc(t('w_list'))} (${S.vch.length})</summary>${S.vch.length ? `<div class="scroll"><table class="stack"><tbody>${S.vch.slice().sort((a, b) => b.at - a.at).slice(0, 80).map(v => `<tr><td>${esc(v.code || '')}</td><td class="n">${usd(v.amt)}</td><td>${esc(fdt(v.at))}</td><td>${v.used ? esc(t('w_used', who(v.usedBy), fdt(v.usedAt))) : esc(t('w_free')) + ` <button data-aa="v-del" data-id="${esc(v.id)}">✕</button>`}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('none'))}</div>`}</details></div>`;
   }
+  // Propriétaire, règles v30 en ligne : données privées encore dans les anciennes fiches (js/priv.js). Déplacées seulement quand il le demande ;
+  // valeurs copiées telles quelles, aucun montant recalculé. Sans ce rangement, tout fonctionne : les deux emplacements sont lus.
+  const TDY = { ar: ['بيانات خاصة في بطاقات قديمة', n => `${n} بطاقة ما زالت تحتوي على بيانات خاصة (حسابات الأسطول، وثائق وحد النقد للسائق). نقلها يخفيها عن الحسابات الأخرى دون تغيير أي قيمة.`, 'نقلها إلى المكان الخاص', 'نقل البيانات الخاصة الآن؟ لا تتغيّر أي قيمة.'], fr: ['Données privées dans d’anciennes fiches', n => `${n} fiche(s) contiennent encore des données privées (comptes de flotte, documents et limite d’espèces des chauffeurs). Les déplacer les cache aux autres comptes, sans changer une valeur.`, 'Les déplacer à l’abri', 'Déplacer les données privées maintenant ? Aucune valeur ne change.'], en: ['Private data in old records', n => `${n} record(s) still hold private data (fleet accounts, driver documents and cash limit). Moving it hides it from other accounts without changing any value.`, 'Move it to the private place', 'Move the private data now? No value changes.'] };
+  const oldRec = () => isOwner() && S.pxOk && store().move ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
+  const tidyBox = () => { const [A, B] = oldRec(), n = A.length + B.length, x = TDY[lang()] || TDY.fr; return n ? `<section class="apanel" id="atidy"><h3>🔒 ${esc(x[0])}</h3><p class="note">${esc(x[1](n))}</p><button data-aa="tidy">${esc(x[2])}</button></section>` : ''; };
   // ---------- espèces : encaissé par chaque chauffeur, dû à Speed, versements (ajout seulement), limite ----------
   function cashData() {
     const C = ctx.comm(), lim0 = +((ctx.cfg().cashMax) || 0), cs = S.cash || [], done = ctx.orders().filter(x => x.status === 3 && x.paid !== 'wallet');
     const pros = S.allPros.length ? S.allPros : ctx.pros(), D = new Map();
     done.filter(x => x.pid).forEach(o => { const d = D.get(o.pid) || { id: o.pid, name: o.pname || '', n: 0, coll: 0, due: 0 }; d.n++; d.coll += +o.total || 0; d.due += base(o) * C / 100; D.set(o.pid, d); });
     (S.resp || []).filter(x => x.bearer === 'driver' && x.who).forEach(x => { const d = D.get(x.who) || { id: x.who, name: '', n: 0, coll: 0, due: 0 }; d.due += (+x.amtC || 0) / 100; D.set(x.who, d); });
-    const L = [...D.values()].map(d => { const p = pros.find(x => x.id === d.id) || {}, paid = cs.filter(x => x.who === d.id).reduce((a, x) => a + (+x.amt || 0), 0), lim = p.cashMax != null && p.cashMax !== '' ? +p.cashMax : lim0, bal = d.due - paid;
+    const L = [...D.values()].map(d => { const p = join(pros.find(x => x.id === d.id) || {}, S.px && S.px[d.id]), paid = cs.filter(x => x.who === d.id).reduce((a, x) => a + (+x.amt || 0), 0), lim = p.cashMax != null && p.cashMax !== '' ? +p.cashMax : lim0, bal = d.due - paid;
       return { ...d, name: d.name || p.name || d.id.slice(0, 6), paid, bal, lim, blk: lim > 0 && bal > lim }; }).sort((a, b) => b.bal - a.bal);
     const RM = new Map(); done.filter(o => o.service === 'food' && o.rid && o.src !== 'store').forEach(o => { const r = RM.get(o.rid) || { id: o.rid, name: o.rname || '', n: 0, due: 0 }; r.n++; r.due += rcomOf(o); RM.set(o.rid, r); });
     const RL = [...RM.values()].map(r => { const paid = cs.filter(x => x.who === r.id).reduce((a, x) => a + (+x.amt || 0), 0); return { ...r, paid, bal: r.due - paid }; }).filter(r => r.due > 0).sort((a, b) => b.bal - a.bal);
@@ -735,7 +741,7 @@ export function initAdmin(ctx) {
     store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).then(() => { if (window.__commLog) window.__commLog('resto', was, v === '' ? null : n, f.dataset.rcm); }).catch(err => alert(err.message || err)); });
   document.addEventListener('change', e => { const r = e.target.closest('#v-admin select[data-role]'); if (r) (S.edit[r.dataset.role] = S.edit[r.dataset.role] || {}).__preset = ROLES[r.value] ? r.value : ''; if (r && ROLES[r.value]) { const pid = r.dataset.role; S.edit[pid] = { ...Object.fromEntries(PERMS.map(p => [p, ROLES[r.value].includes(p)])), __preset: r.value }; $$(`[data-perm][data-pid="${CSS.escape(pid)}"]`).forEach(c => { c.checked = ROLES[r.value].includes(c.dataset.perm); }); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-df]'); if (f) { S.df = S.df || {}; S.df[f.dataset.df] = f.dataset.df === 'per' ? +f.value : f.value; render(); } });
-  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await store().put('pros', f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }, true).catch(x => alert(x.message || x)); });
+  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await putPriv(store(), f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }).catch(x => alert(x.message || x)); });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-afs]'); if (f) { S.f[f.dataset.afs] = f.value; render(); } });
   // villes : enregistrement immédiat à chaque changement (un seul document config/cities)
   document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.tkid) { if (d.open) S.tkOpen = d.dataset.tkid; else if (S.tkOpen === d.dataset.tkid) S.tkOpen = null; } }, true);
@@ -789,6 +795,7 @@ export function initAdmin(ctx) {
       const { L, RL } = cashData(), x = [...L, ...RL].find(y => y.id === id) || {}, cid = 'cs_' + id + '_' + ((S.cash || []).filter(y => y.who === id && String(y.id).startsWith('cs_')).length + 1);
       b.disabled = true; const okk = await ctx.put('cashset', cid, { who: id, kind: b.dataset.k, name: x.name || '', amt, exp: Math.max(0, +exp.toFixed(2)), gap: Math.abs(amt - Math.max(0, exp)) > 0.01, ref, st: 'recorded', by: ctx.uid(), byName: (adm() || {}).name || '', at: Date.now() }, 'set');
       b.disabled = false; if (okk !== false) { S.cp = null; S.cmsg = t('c_ok'); } render(); return; }
+    if (a === 'tidy') { if (!isOwner() || !confirm((TDY[lang()] || TDY.fr)[3])) return; b.disabled = true; const [A, B] = oldRec(); try { await tidy(store(), 'pros', A); await tidy(store(), 'fleets', B); } catch (x) { alert(x.message || x); } render(); return; }
     if (a === 'rush') { if (waits(ctx.orders()).total < BUSY) return render(); /* jamais d'alerte sans commandes réellement en attente */ b.disabled = true; const ok = await ctx.put('rush', 'now', { at: Date.now(), vil: 'admin' }); const m = document.getElementById('rushmsg'); if (m) m.textContent = ok ? t('rushDone') : t('refused'); b.disabled = false; return; }
     if (a === 'o-det') { S.od = S.od === id ? null : id; render(); return; }
     if (a === 'o-cancel') { const o = ctx.orders().find(x => x.id === id), w = o && why(); if (!w) return; await ctx.put('orders', id, { status: -1, cancelBy: 'adm', ts: { ...(o.ts || {}), cx: Date.now() }, hist: hist(o, 'cancel', w) }, true); }
@@ -943,8 +950,11 @@ export function initAdmin(ctx) {
   function watch(st) {
     if (!st.isAdmin) return;
     // positions précises : collection pos (seulement l'équipe, la flotte et le client de la course peuvent la lire)
-    const mix = () => { S.allPros = (S.prosRaw || []).map(p => { const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
+    const mix = () => { S.allPros = (S.prosRaw || []).map(p0 => { let p = join(p0, S.px && S.px[p0.id]); if (S.pw && S.pw[p0.id]) p = { ...p, wk: S.pw[p0.id].wk || {} }; const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
     if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); });
+    // données privées des chauffeurs (équipe « chauffeurs » ou « finances ») et heures de travail (équipe « chauffeurs »)
+    if (canR('drivers') || canR('finance')) st.watch('prosx', [], d => { S.px = Object.fromEntries((d || []).map(x => [x.id, x])); S.pxOk = true; mix(); }, undefined, () => {});
+    if (canR('drivers')) st.watch('proswk', [], d => { S.pw = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); }, undefined, () => {});
     // positions GPS précises : écoutées seulement quand la carte est affichée (chaque position envoyée par un chauffeur en course
     // = 1 lecture par onglet d'administration qui l'écoute ; ailleurs, la position approchée des fiches chauffeurs suffit)
     if (can('drivers') || can('orders')) { const sync = () => { const on = S.sec === 'map' && !document.hidden;

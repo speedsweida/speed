@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v30-2026-12-17 — 30e version (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; « heure de pointe » : équipe et serveur seulement) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v30-2026-12-17 — 30e version (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -110,7 +110,7 @@ service cloud.firestore {
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
                     && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data) && seqOk(request.resource.data)
                     && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid)) && get(/databases/$(db)/documents/restos/$(request.resource.data.rid)).data.get('status', '') == 'approved';
-      // course terminée ou annulée : l'équipe peut annoter ou corriger un montant, jamais la rouvrir ni la déplacer vers une autre flotte
+      // commande terminée ou annulée : personne ne peut la rouvrir ni la changer de flotte (comptes passés figés)
       allow update: if (can('orders') && (!(resource.data.status in [-1, 3]) || (request.resource.data.status == resource.data.status && request.resource.data.get('fleet', '') == resource.data.get('fleet', ''))))
         // le client : annuler, choisir une offre, noter, relancer la recherche
         // (le prix ne change plus une fois la commande acceptée ; « payé par solde » seulement avec le paiement enregistré)
@@ -514,16 +514,42 @@ service cloud.firestore {
                     && (!('svc' in request.resource.data) || wsList(request.resource.data.svc))
                     && request.resource.data.get('vis', []) is list && request.resource.data.get('vis', []).size() <= 6;
     }
+    // Fiche d'un chauffeur : lue par les clients et restaurants pour trouver le plus proche → seulement ce qui sert à l'attribution.
+    // Dates des documents, domicile, limite d'espèces, contrôle selfie, code de flotte, heures et position précise : refusés ici (prosx, proswk, pos).
+    function drvPriv() { return ['exp', 'home', 'cashMax', 'chkAt', 'fleetCode', 'wk', 'lat', 'lon', 'gpsAt', 'hd']; }
+    function fleetFin() { return ['exp', 'share', 'shares', 'hmax', 'contracts']; }
+    // aucun champ privé ajouté ni changé ; les retirer est permis
+    function without(K) { let d = request.resource.data.diff(resource.data); return !d.addedKeys().hasAny(K) && !d.changedKeys().hasAny(K); }
+    match /prosx/{uid} {
+      allow get: if authed() && (uid == me() || canR('drivers') || canR('finance'));
+      allow list: if canR('drivers') || canR('finance');
+      function keysOk() { return request.resource.data.keys().hasOnly(['exp', 'home', 'cashMax', 'chkAt', 'fleetCode']); }
+      function prev(k) { return resource == null ? null : resource.data.get(k, null); }
+      // le chauffeur : tout sauf sa limite d'espèces ; le propriétaire : la limite
+      allow create, update: if keysOk() && (isOwner() || (authed() && uid == me() && request.resource.data.get('cashMax', null) == prev('cashMax')
+                    && request.resource.data.get('exp', {}) is map && request.resource.data.get('exp', {}).size() <= 10 && request.resource.data.get('home', '') is string && request.resource.data.get('home', '').size() <= 80
+                    && exists(/databases/$(db)/documents/pros/$(uid))));
+      allow delete: if can('drivers');
+    }
+    match /proswk/{uid} {
+      allow read: if authed() && (uid == me() || resource.data.fleet == me() || canR('drivers') || fstf(resource.data.fleet, 'drivers') || fstf(resource.data.fleet, 'accounts'));
+      allow create, update: if (isOwner() && request.resource.data.keys().hasOnly(['fleet', 'wk']))
+                    || (authed() && uid == me() && request.resource.data.keys().hasOnly(['fleet', 'wk']) && request.resource.data.get('wk', {}) is map && request.resource.data.get('wk', {}).size() <= 60
+                        && request.resource.data.fleet == get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', ''));
+      // chauffeur retiré de la flotte : elle ne voit plus ses heures
+      allow update: if authed() && resource.data.fleet != '' && resource.data.fleet == me() && changes(['fleet']) && request.resource.data.fleet == '';
+      allow delete: if can('drivers');
+    }
     match /pros/{uid} {
       allow read: if authed();
-      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'pro') == 'pro';
+      allow create: if authed() && uid == me() && !request.resource.data.keys().hasAny(drvPriv()) && request.resource.data.status == 'pending' && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'pro') == 'pro';
       // le chauffeur ne peut changer ni son statut ni son nom (verrouillé ; l'admin le modifie sur demande)
       // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
-                                   || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
+                                   || get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet; }
       function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
       // limite d'espèces propre à un chauffeur : propriétaire seulement
-      allow update: if (can('drivers') && ctrGate(spx()) && (isOwner() || request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))) || (authed() && uid == me() && request.resource.data.status == resource.data.status
+      allow update: if without(drvPriv()) && ((can('drivers') && ctrGate(spx()) && (isOwner() || request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))) || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         // un chauffeur ne peut pas se faire passer pour un compte Speed Pro (dispensé de contrat)
                         && request.resource.data.get('kind', '') == resource.data.get('kind', '')
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
@@ -533,10 +559,10 @@ service cloud.firestore {
                                                                               && (!('food' in request.resource.data.get('skills', [])) || 'food' in resource.data.get('skills', []))))
                         && (!('pref' in request.resource.data) || wsList(request.resource.data.pref))
                         && (!('wsvc' in request.resource.data) || wsList(request.resource.data.wsvc)))
-                    || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetCode', 'fleetVeh'])
+                    || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetVeh'])
                         && request.resource.data.get('fleet', '') in ['', me()])
                     // employé de la flotte (droit « drivers ») : seulement le véhicule attribué
-                    || (fstf(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh']));
+                    || (fstf(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh'])));
       allow delete: if can('drivers');
     }
     // Taxi / Repas, niveau 1 : services autorisés pour une flotte, décidés par Speed Admin (le propriétaire de la flotte ne peut jamais les changer)
@@ -553,15 +579,21 @@ service cloud.firestore {
       allow delete: if can('drivers') || (fdOwn(resource.data.get('fleet', '')) && uid != me());
     }
     // Speed Fleet : le propriétaire crée sa flotte (en attente) ; seule l'équipe « drivers » la valide
+    // Finances d'une flotte (parts, contrats, dépenses, limite d'heures) : propriétaire, employés « Comptes », équipe Speed « Finances » ; pas l'équipe « Chauffeurs »
+    match /fleetx/{uid} {
+      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || canR('finance'));
+      allow list: if canR('finance');
+      allow create, update: if request.resource.data.keys().hasOnly(fleetFin()) && (isOwner() || fstf(uid, 'accounts') || (authed() && uid == me() && exists(/databases/$(db)/documents/fleets/$(uid))));
+      allow delete: if can('drivers');
+    }
     match /fleets/{uid} {
-      // document entier (parts, contrats, dépenses) : propriétaire et employés « Comptes » ; les autres passent par le serveur
+      // ancien emplacement des finances, tant que les fiches ne sont pas rangées (js/priv.js) : propriétaire et employés « Comptes » ; les autres passent par le serveur
       allow read: if authed() && (uid == me() || canR('drivers') || fstf(uid, 'accounts'));
-      allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && !request.resource.data.keys().hasAny(fleetFin())
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
-      allow update: if (can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)
-                    // employés : véhicules (droit « vehicles ») ; dépenses, parts et contrats (droit « accounts ») ; jamais le nom, le statut ni le code
-                    || (fstf(uid, 'vehicles') && changes(['vehicles']))
-                    || (fstf(uid, 'accounts') && changes(['exp', 'share', 'shares', 'hmax', 'contracts']));
+      // finances : seulement dans fleetx ; employés : véhicules (droit « vehicles ») ; jamais le nom, le statut ni le code
+      allow update: if without(fleetFin()) && ((can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)
+                    || (fstf(uid, 'vehicles') && changes(['vehicles'])));
       allow delete: if can('drivers');
     }
     // invitations d'employés de flotte : créées par la flotte validée, à usage unique, 8 jours maximum
@@ -586,10 +618,8 @@ service cloud.firestore {
                     && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.until > request.time.toMillis()
                     && request.resource.data.fleet == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.fleet
                     && request.resource.data.perms == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.perms
-                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me()
-                    // invitation réellement consommée dans la même écriture ; jamais vers une flotte supprimée
-                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == true
-                    && exists(/databases/$(db)/documents/fleets/$(request.resource.data.fleet)) && !exists(/databases/$(db)/documents/deleted/$(request.resource.data.fleet));
+                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == true && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me() // invitation réellement consommée : jamais réutilisable
+                    && exists(/databases/$(db)/documents/fleets/$(request.resource.data.fleet)) && !exists(/databases/$(db)/documents/deleted/$(request.resource.data.fleet)); // jamais vers une flotte supprimée
       allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
       allow delete: if authed() && (resource.data.fleet == me() || uid == me() || can('drivers'));
     }
@@ -722,13 +752,13 @@ service cloud.firestore {
     // Restaurant : visible par tous, mais n'apparaît aux clients qu'après validation (« status » changé par l'admin seulement)
     match /restos/{uid} {
       allow read: if true;
-      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && request.resource.data.open == false && !('comm' in request.resource.data) && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'resto') == 'resto';
-      allow update: if (can('restos') && ctrGate(false) && (isOwner() || request.resource.data.get('comm', null) == resource.data.get('comm', null))) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && request.resource.data.open == false && !('comm' in request.resource.data) && !('commH' in request.resource.data) && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'resto') == 'resto';
+      allow update: if (can('restos') && ctrGate(false) && (isOwner() || (request.resource.data.get('comm', null) == resource.data.get('comm', null) && request.resource.data.get('commH', null) == resource.data.get('commH', null)))) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
                         && request.resource.data.get('branches', []) is list && request.resource.data.get('branches', []).size() <= 5
                         && request.resource.data.get('name', '') == resource.data.get('name', '')
                         && request.resource.data.get('phone', '') == resource.data.get('phone', '')
                         && request.resource.data.get('owner', '') == resource.data.get('owner', '')
-                        && request.resource.data.get('comm', null) == resource.data.get('comm', null)
+                        && request.resource.data.get('comm', null) == resource.data.get('comm', null) && request.resource.data.get('commH', null) == resource.data.get('commH', null)
                         && (request.resource.data.open == false || resource.data.status == 'approved')
                         && request.resource.data.get('menu', []).size() <= 60);
       allow delete: if can('restos');
@@ -817,11 +847,16 @@ service cloud.firestore {
     // Paiement d'une commande avec le solde : montant = prix de la commande ; parts vérifiées (restaurant = plats, commission respectée)
     match /tx/{oid} {
       function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
-      function cmm() { return exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data.get('comm', 15) : 15; }
-      function rcg() { return exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data.get('rcomm', cmm()) : cmm(); }
+      // taux en vigueur quand la commande a été créée (js/money.js, rateAt) : h = historique [{ at, v }], les deux derniers changements au plus
+      function rAt(h, cur) { return !(h is list) || h.size() < 2 || ord().get('createdAt', 0) >= h[h.size() - 1].at ? cur : h.size() < 3 || ord().get('createdAt', 0) >= h[h.size() - 2].at ? h[h.size() - 2].v : h[h.size() - 3].v; }
+      function tar() { return get(/databases/$(db)/documents/config/tarifs).data; }
+      function cmm() { return exists(/databases/$(db)/documents/config/tarifs) ? rAt(tar().get('commH', null), tar().get('comm', 15)) : 15; }
+      function rcg0() { return exists(/databases/$(db)/documents/config/tarifs) ? rAt(tar().get('rcommH', null), tar().get('rcomm', null)) : null; }
+      function rcg() { return rcg0() is number ? rcg0() : cmm(); }
+      function rst() { return get(/databases/$(db)/documents/restos/$(ord().rid)).data; }
+      function rcm0() { return ord().get('rid', '') != '' && exists(/databases/$(db)/documents/restos/$(ord().rid)) ? rAt(rst().get('commH', null), rst().get('comm', null)) : null; }
       // commission propre au restaurant (fixée par l'équipe), sinon la commission générale des restaurants
-      function rcm() { return ord().get('rid', '') != '' && exists(/databases/$(db)/documents/restos/$(ord().rid)) && get(/databases/$(db)/documents/restos/$(ord().rid)).data.get('comm', null) is number
-                          ? get(/databases/$(db)/documents/restos/$(ord().rid)).data.comm : rcg(); }
+      function rcm() { return rcm0() is number ? rcm0() : rcg(); }
       function wal() { return getAfter(/databases/$(db)/documents/wallets/$(me())).data; }
       function okCreate(o, d) {
         return d.cid == me() && d.oid == oid && o.cid == me() && o.status in [1, 2, 3] && o.get('pid', '') != ''
