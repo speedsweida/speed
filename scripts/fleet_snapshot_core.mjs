@@ -888,6 +888,15 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   for(const name of newPrivateNames)
     if(!(beforeVersions.get(name)>backupAt))
       throw Error('new private record version does not follow backup');
+  // A pair with two actual mutations must be consistent with a single
+  // atomic commit, not a private copy followed later by public deletion.
+  // This is a necessary check, not independent proof of a commit's origin.
+  for(const p of completedPlans){
+    const changed=p.writes.filter(w=>w.update);
+    if(changed.length===2 &&
+       beforeVersions.get(changed[0].update.name)!==beforeVersions.get(changed[1].update.name))
+      throw Error('completed pair has inconsistent atomic versions');
+  }
   if(!before.pending.length){
     if(!verifyFleetHierarchySplit(original,current))throw Error('final migration verification failed');
     return {completed:before.completed,total:before.total,pending:0};
@@ -916,6 +925,8 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
     if(version<observed||version>committed)throw Error('invalid committed document version');
     versions.set(write.update.name,version);
   }
+  if(versions.size===2 && new Set(versions.values()).size!==1)
+    throw Error('inconsistent atomic write receipt; recapture required');
   const after=await captureCurrent();
   if(!after||stamp(after.readTime)<stamp(receipt.commitTime)||stamp(after.readTime)<stamp(current.readTime))
     throw Error('stale post-commit snapshot');
@@ -984,6 +995,14 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({current:recreated}));
   const inconsistentNew=clone(mid);inconsistentNew.documents.find(x=>x.name===root+'/fleetaccounts/a').createTime=at;
   await rejects(()=>run({current:inconsistentNew}));
+  const splitAtDifferentTimes=clone(mid);
+  splitAtDifferentTimes.readTime='2026-12-14T00:00:00.000003Z';
+  splitAtDifferentTimes.documents.find(x=>x.name===root+'/fleets/a').updateTime=splitAtDifferentTimes.readTime;
+  await rejects(()=>run({current:splitAtDifferentTimes}));
+  const completedDifferentTimes=clone(done);
+  completedDifferentTimes.readTime=splitAtDifferentTimes.readTime;
+  completedDifferentTimes.documents.find(x=>x.name===root+'/fleets/a').updateTime=completedDifferentTimes.readTime;
+  await rejects(()=>run({current:completedDifferentTimes}));
   assert(calls===oldCalls&&reads===oldReads);
   // Same-value writes between invocations must not certify a frozen inventory.
   const changedBetween=clone(mid);changedBetween.documents.find(x=>x.name===root+'/orders/o').updateTime=later;
@@ -1013,6 +1032,7 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:later})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:later},{updateTime:later}],commitTime:at})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:at},{updateTime:at}],commitTime:'2026-12-13T23:59:59Z'})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:later},{updateTime:'2026-12-14T00:00:00.000003Z'}],commitTime:'2026-12-14T00:00:00.000003Z'})}));
   assert(reads===oldReads);
   await rejects(()=>run({captureCurrent:async()=>({...mid,readTime:at})}));
   await rejects(()=>run({captureCurrent:async()=>({...a,readTime:later})}));
@@ -1192,7 +1212,7 @@ async function selfTest() {
   if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==19)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==54)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==57)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==13)throw Error('hierarchy write plan fixture count mismatch');
