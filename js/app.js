@@ -2659,7 +2659,7 @@ fillCfg(); $('#comm').value = comm; $('#rcomm').value = rcomm();
 route_();
 (async () => {
   try { __bm('store-start'); } catch (e) {}
-  store = await createStore(); UID = store.uid;
+  store = await createStore({ app: APP }); UID = store.uid;
   // autre compte sur ce téléphone (compte supprimé, nouveau compte, autre personne) : on efface les données locales de l'ancien compte
   // (menu du restaurant, profil chauffeur, accès employé…) pour qu'elles ne passent jamais dans le nouveau compte
   { const last = ls.get('osgo-owner'); if (last && last !== UID && !store.anon) { ['osgo-resto', 'osgo-restost', 'osgo-pro', 'osgo-prost', 'osgo-staff', 'osgo-fstaff', 'osgo-cn', 'osgo-cp', 'osgo-biz'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
@@ -2737,7 +2737,9 @@ route_();
     dem(); setInterval(dem, 5 * 60e3); document.addEventListener('visibilitychange', dem); store.watchDoc('rush', 'now', d => { RUSH = d; if (view() === 'pro') renderPro(); }); }
   // Écoutes propres à une appli : seulement dans l'appli qui s'en sert (chaque appli est une adresse / un APK à part).
   // Sans « app » (page d'accueil, administration, liens #…) : tout comme avant. Économise ~15 lectures à chaque ouverture de Speed Go.
-  const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go' };
+  const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go', restos: !APP || APP === 'go' || APP === 'driver' || store.isAdmin };
+  // NEED.restos : la liste de TOUS les restaurants (avec leurs menus) ne sert qu'aux clients, aux livreurs et à l'équipe. Speed Store n'a
+  // besoin que de sa propre fiche, déjà écoutée (voir startRestoWatch) ; Speed Fleet et Speed Pro ne l'utilisent pas.
   if (NEED.fleet) { fleetStartId = FST ? FST.fleet : UID; FLEET.start(fleetStartId); }
   if (FST || acctRole() === 'fstaff') store.watchDoc('fstaff', UID, d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
     const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
@@ -2768,7 +2770,7 @@ route_();
   // commandes en cours du restaurant : écoute à part, jamais coupée par la limite de l'historique
   RW.stop.push(store.watch('orders', [['rid', '==', rid], ['status', 'in', [0, 1, 2]]], d => { W.rcur = d; mergeOrders(); }));
   if (!STF) { RW.stop.push(store.watch('staff', [['rid', '==', rid]], d => { STAFF = d || []; renderStaff(); })); RW.stop.push(store.watch('sinv', [['rid', '==', rid]], d => { SINV = (d || []).filter(x => !x.used); renderStaff(); })); }
-  RW.stop.push(store.watchDoc('restos', rid, d => { restoSt = d ? d.status || 'pending' : null; ls.set('osgo-restost', restoSt || '');
+  RW.stop.push(store.watchDoc('restos', rid, d => { if (!NEED.restos) restos = d && d.status === 'approved' ? [d] : []; restoSt = d ? d.status || 'pending' : null; ls.set('osgo-restost', restoSt || '');
     if (d && !STF && rme.name && (+rme.updatedAt || 0) > (+d.updatedAt || 0) + 1000) setTimeout(() => saveResto(), 0); // modifié hors ligne : on envoie
     // nouveau téléphone / appli réinstallée : on reprend la fiche du serveur (menu, réglages), sinon un enregistrement effacerait le menu
     if (d && ((!rme.menu || !rme.menu.length) && (d.menu || []).length || (+d.updatedAt || 0) > (+rme.updatedAt || 0))) {
@@ -2794,7 +2796,7 @@ route_();
   store.watch('offers', [['pid', '==', UID]], d => { offB = d; mergeOrders(); });
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
   if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
-  store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
+  if (NEED.restos) store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
   store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();

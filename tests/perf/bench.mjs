@@ -12,7 +12,7 @@ import { join, extname } from 'node:path'; import { tmpdir } from 'node:os'; imp
 
 const PROFILES = { wifi: { rtt: 40, down: 30e6, up: 10e6, cpu: 4, l: 'Wi-Fi (30 Mbit/s, 40 ms)' }, '4g': { rtt: 90, down: 9e6, up: 3e6, cpu: 4, l: '4G (9 Mbit/s, 90 ms)' },
   lente: { rtt: 300, down: 0.7e6, up: 0.3e6, cpu: 4, l: 'Connexion lente (0,7 Mbit/s, 300 ms)' }, pc: { rtt: 40, down: 30e6, up: 10e6, cpu: 1, pc: true, l: 'Ordinateur, Wi-Fi' } };
-const E = process.env, N = +(E.N || 3), EMU = E.FIRESTORE_EMULATOR_HOST || '', GOOGLE = E.GOOGLE || 'local', MAX = +(E.MAX || 90000);
+const E = process.env, N = +(E.N || 3), EMU = E.FIRESTORE_EMULATOR_HOST || '', GOOGLE = E.GOOGLE || 'local', MAX = +(E.MAX || 30000);
 const builds = process.argv.slice(2).map(a => { const i = a.indexOf('='); return { n: a.slice(0, i), dir: a.slice(i + 1) }; });
 const OWNER = 'fR2BDxSjx6hP5JDmZs4l9LXd7Ws1', NOW = Date.now(), PROJ = 'osgo-soueida', KEY = 'AIzaSyBj2JmKFIIzfe_ZdPNMHOGEJTPRWRQ5WJI';
 const ADMIN = (/ADMIN_ROUTE = '([^']+)'/.exec(readFileSync(join(import.meta.dirname, '../../js/config.js'), 'utf8')) || [])[1];
@@ -56,7 +56,7 @@ async function seed() {
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (uid, anon) => { const t = Math.floor(Date.now() / 1000); return b64({ alg: 'none', typ: 'JWT' }) + '.' + b64({ iss: 'https://securetoken.google.com/' + PROJ, aud: PROJ, auth_time: t, user_id: uid, sub: uid, iat: t, exp: t + 3600, ...(anon ? {} : { email: uid + '@banc.test', email_verified: true }), firebase: { identities: {}, sign_in_provider: anon ? 'anonymous' : 'password' } }) + '.'; };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.wav': 'audio/wav' };
-let ROOT = '', stats = null; const BR = new Map();
+let ROOT = '', stats = null, HI = 0; const BR = new Map();
 const tmp = mkdtempSync(join(tmpdir(), 'banc-'));
 execSync(`openssl req -x509 -newkey rsa:2048 -nodes -keyout ${tmp}/k.pem -out ${tmp}/c.pem -days 2 -subj /CN=speedsweida.com -addext "subjectAltName=DNS:speedsweida.com,DNS:*.speedsweida.com,DNS:*.googleapis.com,DNS:apis.google.com,DNS:*.gstatic.com,DNS:*.firebaseapp.com,DNS:*.arcgisonline.com,DNS:*.openstreetmap.org"`, { stdio: 'ignore' });
 const SPKI = execSync(`openssl x509 -in ${tmp}/c.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64`).toString().trim(); // certificat de test accepté sans désactiver le cache
@@ -87,7 +87,10 @@ const srv = http2.createSecureServer({ key: readFileSync(tmp + '/k.pem'), cert: 
   if (!existsSync(f) || !extname(f)) { r.writeHead(404); r.end(); return; }
   const ext = extname(f), cc = /^\/(js|css|fonts)\//.test(p) ? 'public, max-age=31536000, immutable' : /^\/(icons|sounds)\//.test(p) ? 'public, max-age=86400' : 'no-cache', h = { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': cc };
   let body; if (/\.(html|js|css|json|webmanifest|svg|wav)$/.test(f)) { if (!BR.has(f)) BR.set(f, zlib.brotliCompressSync(readFileSync(f), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })); body = BR.get(f); h['content-encoding'] = 'br'; } else body = readFileSync(f);
-  h['content-length'] = body.length; r.writeHead(200, h); r.end(body);
+  h['content-length'] = body.length;
+  // priorités HTTP/2 respectées (comme Cloudflare) : un fichier en priorité basse part après ceux de l'interface
+  const low = /u=[4-7]/.test(String(q.headers.priority || '')); if (!low) { HI++; r.on('close', () => { HI--; }); }
+  const go = () => { if (low && HI > 0 && !r.destroyed) return setTimeout(go, 15); if (!r.destroyed) { r.writeHead(200, h); r.end(body); } }; low ? setTimeout(go, 15) : go();
 });
 await new Promise(r => srv.listen(0, '127.0.0.1', r));
 
@@ -128,6 +131,7 @@ async function open(ctx, a) {
   const t0 = Date.now(); let m = {}; while (Date.now() - t0 < MAX) { await sleep(150); m = await pg.evaluate('window.__m').catch(() => m) || m; if (m.ui && m.data && m.load) break; }
   const bytesReady = me.bytes; await sleep(prof.rtt > 200 ? 5000 : 2500);
   const boot = await pg.evaluate(`(window.__boot||{s:[]}).s.map(x=>x.join(':')).join(' ')`).catch(() => ''), cnt = { bytes: bytesReady, reads: me.reads, req: Object.values(me.req).reduce((x, y) => x + y, 0), gapi: me.req['apis.google.com'] || 0 };
+  if (!m.data && m.load) errs.push('données non vues : ' + await pg.evaluate(`[...document.querySelectorAll('body>[id^=v-],#desk,#sdlogin')].filter(e=>!e.hidden).map(e=>e.id+'['+e.className+'] '+e.innerText.replace(/\\s+/g,' ').slice(0,260)).join(' || ')+' WERR '+JSON.stringify(window.__werr||{})`).catch(e => String(e)));
   return { pg, r: { ...m, ...cnt, boot, errs } };
 }
 const med = L => { const v = L.filter(x => x != null).sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };

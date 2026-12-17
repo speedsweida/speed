@@ -13,19 +13,25 @@ import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
-export async function createStore() {
+export async function createStore(opt = {}) {
   if (FIREBASE.apiKey) {
-    try { return await firebaseStore(); }
+    try { return await firebaseStore(opt); }
     catch (e) { console.error('Firebase indisponible, passage en mode démo', e); }
   }
   return demoStore();
 }
 
-async function firebaseStore() {
+// Connexion sans le module « Google / Facebook » du SDK (Speed n'utilise que l'e-mail, le téléphone et la session anonyme).
+// Avec getAuth(), ce module charge sur TOUS les téléphones apis.google.com puis une page cachée de firebaseapp.com AVANT de
+// rendre la session, avec jusqu'à 60 s + 15 s d'attente si Google répond mal. Même enregistrement de session : personne n'est déconnecté.
+const newAuth = (A, app) => { try { return A.initializeAuth(app, { persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence, A.browserSessionPersistence] }); } catch (e) { return A.getAuth(app); } };
+const lsg = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, lss = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+
+async function firebaseStore(opt) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]);
   const app = initializeApp(FIREBASE);
-  const auth = A.getAuth(app);
+  const auth = newAuth(A, app);
   // cache local (IndexedDB) : l'appli s'ouvre tout de suite avec les dernières données, puis se met à jour ;
   // long-polling automatique pour les réseaux lents / proxys
   let db; try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); }
@@ -36,7 +42,16 @@ async function firebaseStore() {
   });
   // Compte d'administration : document admins/{uid} (role 'owner' ou 'staff', perms, active)
   let admin = null;
-  if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); } catch (e) {} }
+  const readAdm = async () => { const d = await F.getDoc(F.doc(db, 'admins', user.uid)), a = d.exists() && d.data().active !== false ? d.data() : null;
+    if (a) { lss('osgo-adm', user.uid); lss('osgo-nadm', null); } else { if (lsg('osgo-adm') === user.uid) lss('osgo-adm', null); if (!d.metadata.fromCache) lss('osgo-nadm', user.uid + ':' + Date.now()); } return a; };
+  // Dans une appli précise (Go, Driver, Store, Fleet, Pro), un commerçant ou un chauffeur n'attend plus la réponse à « est-ce un
+  // administrateur ? » (jusqu'à 10 s si Firestore tarde) : vérifié en arrière-plan, au plus une fois par jour. Administration, support et
+  // appareils déjà connus comme « équipe » : comme avant. Simple affichage : les droits réels restent ceux des règles Firebase.
+  if (!user.isAnonymous) {
+    if (!opt.app || lsg('osgo-adm') === user.uid) { try { admin = await readAdm(); } catch (e) {} }
+    else { const [u, at] = (lsg('osgo-nadm') || '').split(':');
+      if (u !== user.uid || !(Date.now() - at < 864e5)) readAdm().then(a => { if (a && lsg('osgo-adm') === user.uid) location.reload(); }).catch(() => {}); }
+  }
   return {
     mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
@@ -65,7 +80,7 @@ async function firebaseStore() {
     // Crée le compte (e-mail + mot de passe) d'un membre de l'équipe sans déconnecter le propriétaire
     async createUser(email, pw) {
       const sec = initializeApp(FIREBASE, 'sec' + Date.now());
-      const a2 = A.getAuth(sec);
+      const a2 = newAuth(A, sec);
       try { const c = await A.createUserWithEmailAndPassword(a2, email, pw); return c.user.uid; }
       finally { await A.signOut(a2).catch(() => {}); }
     },

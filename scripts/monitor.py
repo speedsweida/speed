@@ -76,13 +76,21 @@ try:
             for attempt in range(2):
                 ctx = b.new_context(viewport={'width': 390, 'height': 844}, service_workers='block'); pg = ctx.new_page(); errs = []
                 pg.on('pageerror', lambda e: errs.append(str(e)[:160]))
+                wait = {}  # fichiers demandés et pas encore reçus : nommés dans l'alerte (sinon on ne sait pas qui a bloqué)
+                pg.on('request', lambda r: wait.__setitem__(r, time.time()))
+                for ev in ('requestfinished', 'requestfailed'): pg.on(ev, lambda r: wait.pop(r, None))
                 for pat in ['**/vendor/firebase/**', '**/www.gstatic.com/**', '**/*googleapis.com/**', '**/firebaseio.com/**', '**/tile.openstreetmap.org/**', '**/server.arcgisonline.com/**', '**/router.project-osrm.org/**']:
                     pg.route(pat, lambda r: r.abort())
                 why = ''
                 try:
                     pg.goto(HOSTS[0] + path + '&mon=' + str(now), wait_until='load', timeout=45000)
                     pg.wait_for_selector(sel, state='attached', timeout=25000); pg.wait_for_timeout(2500)
-                except Exception as e: why = str(e).splitlines()[0][:140]
+                except Exception as e:
+                    why = str(e).splitlines()[0][:140]
+                    slow = [f'{re.sub(r"^https?://|[?].*$", "", r.url)[:70]} ({time.time() - t0:.0f} s)' for r, t0 in sorted(wait.items(), key=lambda x: x[1])[:3]]
+                    if slow: why += ' — en attente : ' + ', '.join(slow)
+                    try: why += ' — interface affichée : ' + ('oui' if pg.evaluate("s => [...document.querySelectorAll(s)].some(e => !e.hidden && e.innerText.trim().length > 20)", sel) else 'non')
+                    except Exception: pass
                 if errs: why = (why + ' JS : ' + errs[0]).strip()
                 ctx.close()
                 if not why: break

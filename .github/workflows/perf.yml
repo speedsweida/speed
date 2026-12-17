@@ -21,10 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { nom: wifi, profils: wifi, google: reel, n: 5 }
-          - { nom: 4g, profils: 4g, google: reel, n: 5 }
+          - { nom: wifi, profils: wifi, google: reel, n: 3 }
+          - { nom: 4g, profils: 4g, google: reel, n: 3 }
           - { nom: lente, profils: lente, google: reel, n: 3 }
-          - { nom: google-bloque, profils: 4g, google: bloque, n: 1 }
+          - { nom: google-bloque, profils: 4g, google: bloque, n: 1, max: 100000, applis: 'go,driver,store,fleet,pro' }
           - { nom: simultane, profils: pc, google: reel, n: 3, simul: 21 }
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +45,23 @@ jobs:
           npm install --no-save playwright@1.49.1 --no-audit --no-fund > /dev/null
           npx playwright install --with-deps chromium > /dev/null
       - working-directory: tests
-        env: { PROFILS: "${{ matrix.profils }}", GOOGLE: "${{ matrix.google }}", N: "${{ matrix.n }}", SIMUL: "${{ matrix.simul }}", SORTIE: /tmp/perf.json, SHOT: /tmp/shots, BOOT: "1" }
+        env: { PROFILS: "${{ matrix.profils }}", GOOGLE: "${{ matrix.google }}", N: "${{ matrix.n }}", SIMUL: "${{ matrix.simul }}", MAX: "${{ matrix.max || 30000 }}", APPS: "${{ matrix.applis }}", SORTIE: /tmp/perf.json, SHOT: /tmp/shots, BOOT: "1" }
         run: mkdir -p /tmp/shots && npx firebase emulators:exec --only firestore --project osgo-soueida "node perf/bench.mjs avant=/tmp/avant apres=/tmp/apres"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "perf-${{ matrix.nom }}", path: "/tmp/perf.json\n/tmp/shots", retention-days: 14, if-no-files-found: ignore }
+  # le site en ligne, vu comme la surveillance (lecture seule, Firebase bloqué) : quel fichier retarde « load » ?
+  enligne:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: tests
+        run: |
+          npm install --no-save playwright@1.49.1 --no-audit --no-fund > /dev/null
+          npx playwright install --with-deps chromium > /dev/null
+          node perf/enligne.mjs https://speedsweida.com
+          echo "--- sans le script Cloudflare Web Analytics ---"
+          node perf/enligne.mjs https://speedsweida.pages.dev

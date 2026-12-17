@@ -32,10 +32,12 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(e.request).then(c => c || fetch(e.request).then(r => { if (r && r.ok) { const c2 = r.clone(); caches.open(A).then(x => x.put(e.request, c2)); } return r; })));
     return;
   }
-  // page : la dernière version si le réseau répond en moins de 4 s, sinon la copie gardée (mise à jour en arrière-plan)
+  // page : la dernière version si le réseau répond en moins de 1,5 s, sinon la copie gardée (mise à jour en arrière-plan ; l'appli compare
+  // ensuite sa version avec v.json et se recharge si elle est ancienne). « /?app=… » : même page que « / » si cette adresse n'est pas encore gardée
   const keep = r => { if (r && r.ok) { const c = r.clone(); caches.open(V).then(x => x.put(e.request, c)); } return r; };
+  const kept = () => caches.match(e.request).then(c => c || (e.request.mode === 'navigate' && u.pathname === '/' ? caches.match('./') : undefined));
   const net = fetch(e.request, { cache: 'no-cache' }).then(keep);
-  e.respondWith(Promise.race([net, new Promise(r => setTimeout(r, 4000))]).then(r => r || caches.match(e.request).then(c => c || net)).catch(() => caches.match(e.request)));
+  e.respondWith(Promise.race([net, new Promise(r => setTimeout(r, 1500))]).then(r => r || kept().then(c => c || net)).catch(kept));
 });
 
 // Notifications push (Firebase Cloud Messaging) : affichées même quand l'appli est fermée ; un appui ouvre la bonne appli

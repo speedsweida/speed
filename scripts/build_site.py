@@ -79,12 +79,22 @@ def static_graph(entry):
     return seen[1:]
 for root, _, files in os.walk(out):
     for f in files:
-        if f != 'index.html': continue
+        if f not in ('index.html', 'support.html'): continue
         p = os.path.join(root, f); t = open(p, encoding='utf-8').read()
-        m = re.search(r'<script type="module" src="(js/app\.js\?v=\w+)"', t)
+        m = re.search(r'<script type="module" src="(js/(?:app|supportapp)\.js\?v=\w+)"', t)
         if not m or 'rel="modulepreload"' in t: continue
         deps = static_graph(m.group(1))
         links = ''.join(f'<link rel="modulepreload" href="{d}">' for d in [m.group(1)] + deps)
+        # Firebase : demandé dès la lecture de la page (avant : seulement après le téléchargement ET l'exécution de app.js), en priorité
+        # basse pour laisser passer l'interface ; connexions vers Google ouvertes d'avance (aucune donnée, aucune lecture Firebase)
+        links += ''.join(f'<link rel="modulepreload" href="js/vendor/firebase/firebase-{x}.js" fetchpriority="low">' for x in ('app', 'auth', 'firestore'))
+        links += ''.join(f'<link rel="preconnect" href="https://{h}.googleapis.com" crossorigin>' for h in ('identitytoolkit', 'firestore'))
+        if f == 'index.html':  # module propre à l'appli ouverte (Store, Fleet, Pro, Driver ; administration sur un appareil de l'équipe)
+            src = open(os.path.join(out, m.group(1).split('?')[0]), encoding='utf-8').read()
+            lz = lambda *n: [x.group(0)[2:] for k in n for x in [re.search(r'\./' + k + r'\.js\?v=\w+', src)] if x]
+            own = {'store': lz('storehome', 'invoices'), 'fleet': lz('fleet'), 'driver': lz('fleet'), 'pro': lz('spro'), '': lz('admin', 'admin-i18n', 'invoices')}
+            links += ('<script>try{var a=window.SPEED_APP||new URLSearchParams(location.search).get("app")||(/^pro\\./.test(location.hostname)?"pro":"");'
+                      'if(!window.SPEED_PAGE&&(a||localStorage.getItem("osgo-adm")))(' + json.dumps(own) + '[a]||[]).forEach(function(h){var l=document.createElement("link");l.rel="modulepreload";l.href="js/"+h;document.head.appendChild(l)})}catch(e){}</script>')
         open(p, 'w', encoding='utf-8').write(t.replace('</head>', links + '\n</head>', 1))
 # réserve du service worker pour les bibliothèques / polices / icônes / sons / images : renouvelée seulement si l'un d'eux change
 _h = hashlib.sha1()
