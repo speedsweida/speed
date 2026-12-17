@@ -1,7 +1,7 @@
 // Argent : formule unique (js/money.js) comparée au relevé hebdomadaire, au portefeuille (paiements réels) et à l'ancien calcul. Données fictives.
 import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { split, cashDue, speedPart, oldGap } from '../js/money.js';
+import { split, cashDue, speedPart, oldGap, commAt, paused } from '../js/money.js';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x)?.slice(0, 400)); };
 globalThis.window = globalThis.window || {}; globalThis.document = globalThis.document || { addEventListener() {}, querySelector: () => null };
 // les modules de l'appli portent « ?v=__V__ » : Node les charge tels quels
@@ -36,6 +36,12 @@ t('20 000 courses au hasard : chauffeur + Speed = prix, identique au portefeuill
   const S = ST(15, 10).compute('d', 'pro', wk, O), due = O.reduce((a, o) => a + cashDue(o, 15, 1), 0); t('relevé du chauffeur = montant réclamé par Speed Admin et Speed Driver (300 courses)', Math.abs(S.cashComm - due) < .011, [S.cashComm, due]);
   t('relevé : net du chauffeur + part Speed = brut', Math.abs(S.net + S.comm - S.gross) < .011); t('recettes de Speed = espèces dues + part des paiements par solde', Math.abs(O.filter(o => o.status === 3).reduce((a, o) => a + speedPart(o, 15, 1), 0) - S.comm) < .011);
   const rs = ST(15, 10).compute('r', 'resto', wk, [food({ id: 'a' }), food({ id: 'b', src: 'store' })]); t('relevé du restaurant : inchangé, aucune commission sur ses commandes par téléphone', eq(rs.comm, .5), rs.comm); }
+// suspension en cas d'erreur : les commandes suivantes reviennent à l'ancien calcul, celles déjà comptées ne bougent pas
+{ const g = x => food({ fee: 2, stack: true, stackPct: 20, ...x }), O = Array.from({ length: 400 }, (_, i) => g({ fee: 1 + i / 40, doneAt: i * 10 })), amt = P => O.map(o => cashDue(o, 15, P, .2)), A0 = amt({ from: 1000, sw: [] }), A1 = amt({ from: 1000, sw: [2000] }), A2 = amt({ from: 1000, sw: [2000, 3000] }), old = amt(0);
+  t('suspendre : aucune commande terminée avant la pause ne change', O.every((o, i) => o.doneAt >= 2000 || A1[i] === A0[i])); t('suspendre : les suivantes reprennent l’ancien montant', O.every((o, i) => o.doneAt < 2000 || A1[i] === old[i]));
+  t('reprendre : ni les commandes d’avant, ni celles de la pause ne changent', O.every((o, i) => o.doneAt >= 3000 ? A2[i] === A0[i] : A2[i] === A1[i])); t('état affiché', paused({ from: 1, sw: [2] }) && !paused({ from: 1, sw: [2, 3] }) && !paused({ from: 0, sw: [] })); }
+{ const H = [{ at: 100, v: 10 }, { at: 200, v: 12 }]; t('changement de commission : les courses déjà terminées gardent leur ancien taux', commAt(H, 15, 50) === 10 && commAt(H, 15, 150) === 12 && commAt(H, 15, 250) === 15 && commAt(H, 15, 0) === 15 && commAt(undefined, 15, 50) === 15); }
+{ const z = (c, P) => cashDue(food({ fee: 2, stack: true, stackPct: 20, createdAt: c, doneAt: 1500 }), 15, P, .2); t('commande créée avant l’activation : ancien calcul, même terminée après', z(900, 1000) === z(900, 0) && z(1100, 1000) === split(food({ fee: 2, stack: true, stackPct: 20 }), 15).speed && z(900, 0) !== z(1100, 1000)); }
 // plus aucune deuxième formule dans les applis
 { const src = ['app', 'admin', 'dispatchadmin', 'fleet', 'statements'].map(f => readFileSync(new URL(`../js/${f}.js`, import.meta.url), 'utf8')).join('\n'); t('aucun autre calcul du montant dû en espèces dans les applis', !/ofBase\(o\) \* comm \/ 100 \* stackF|base\(o\) \* C \/ 100/.test(src)); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

@@ -39,11 +39,14 @@ with sync_playwright() as p:
     # changer ensuite la limite d'espèces n'efface pas la date
     A.fill('#cglim', '500'); A.click('[data-aa="c-glim"]'); A.wait_for_timeout(500); assert json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['cash']['grpFrom'] == fr; A.close()
     # une nouvelle commande groupée en espèces terminée après l'activation
-    s = ctx.new_page(); route(s); s.goto('http://localhost:8766/legal.html'); db['orders']['nouvelle'] = od(9, **F, sub=50, fee=30, total=80, stack=True, stackPct=20, doneAt=fr + 1000); s.evaluate("d=>localStorage.setItem('osgo-demo-db',d)", json.dumps(db))
+    s = ctx.new_page(); route(s); s.goto('http://localhost:8766/legal.html'); db['orders']['nouvelle'] = od(9, **F, sub=50, fee=30, total=80, stack=True, stackPct=20, createdAt=fr + 500, doneAt=fr + 1000); s.evaluate("d=>localStorage.setItem('osgo-demo-db',d)", json.dumps(db))
     plus = 30 * (1 - .2 * .85); want = before + plus; calc = s.evaluate(DUEJS, [None, fr]); s.close()
     A = admin(); a1 = cell(A); d1 = driver(); print('Après une nouvelle commande groupée : attendu', round(want, 2), '| Admin', round(a1 / R, 2), '| Driver', round(d1, 2), '| formule (Fleet, relevé)', round(calc, 2))
     assert abs(a1 / R - want) < .02 and abs(d1 - before_drv - plus) < .02 and abs(calc - want) < .001
     A.screenshot(path='/tmp/money_admin.png'); w = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); assert not w.get('cashset') and not w.get('wallets') and all(w['orders'][k] == {**OLD[k]} for k in OLD), 'données modifiées'
+    # suspension par le propriétaire : soldes inchangés ; une commande suivante revient à l'ancien calcul
+    A.click('[data-aa="c-grpsw"]'); A.wait_for_timeout(700); c = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['cash']; assert c['grpFrom'] == fr and len(c['grpSw']) == 1 and A.locator('#cgrpoff').is_visible(), c
+    assert abs(cell(A) - a1) < 1, 'la suspension a changé un solde'; A.screenshot(path='/tmp/money_pause.png'); print('Suspendu : solde inchangé', round(cell(A) / R, 2))
     A.set_viewport_size({'width': 360, 'height': 740}); A.evaluate("localStorage.setItem('osgo-lang','ar')"); A.close()
     print('errs', errs); b.close(); assert not errs
 print('Argent unifié OK')
