@@ -130,7 +130,7 @@ export function initStoreHome(ctx) {
     if (!el) { el = document.createElement('div'); el.id = 'rkit'; el.className = 'sh-kit'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); document.body.appendChild(el); }
     el.hidden = false; document.documentElement.classList.add('sh-kitopen');
     const T = L(), list = mine(), now = Date.now(), nw = list.filter(o => o.rstatus === 'new' && o.status === 0), cu = list.filter(o => o.rstatus === 'accepted' && o.status >= 0 && o.status < 2), rd = list.filter(o => o.rstatus === 'ready' && o.status >= 0 && o.status < 2);
-    const items = o => `<ul>${(o.items || []).map(i => `<li><b>${esc(String(i.q || 1))}×</b> ${esc(i.n || '')}${(i.o || i.opts) ? ` <small>${esc([].concat(i.o || i.opts).join(', '))}</small>` : ''}</li>`).join('')}</ul>${o.rnote ? `<p class="sh-alg">⚠️ ${esc(o.rnote)}</p>` : ''}`;
+    const items = o => `<ul>${(o.items || []).map(i => `<li><b>${esc(String(i.q || 1))}×</b> ${ctx.itemHtml(i)}</li>`).join('')}</ul>${o.rnote ? `<p class="sh-alg">⚠️ ${esc(o.rnote)}</p>` : ''}`;
     const clock = o => { if (!o.prepAt || !o.prep) return ''; const left = Math.round((o.prepAt + o.prep * 6e4 - now) / 6e4); return `<span class="sh-clock ${left < 0 ? 'late' : left <= 3 ? 'soon' : ''}">${esc(left < 0 ? T.late(-left) : T.left(left))}</span>`; };
     const card = (o, act) => `<article class="sh-kc"><header><b>${noW()} ${esc(o.no ?? '')}</b>${clock(o)}</header>${items(o)}${act}</article>`;
     const col = (title, L2, act, cls) => `<section class="sh-kcol ${cls}"><h3>${esc(title)} <em>${L2.length}</em></h3>${L2.length ? L2.map(o => card(o, act(o))).join('') : `<p class="sh-none">${esc(T.kitNone)}</p>`}</section>`;
