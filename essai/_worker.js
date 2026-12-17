@@ -1,4 +1,4 @@
-// Site d'ESSAI seulement (speed-essai.pages.dev) : code d'accès demandé avant toute page, et barrière réseau contre la production.
+// Site d'ESSAI seulement (speed-essai-unique.pages.dev) : code d'accès demandé avant toute page, et barrière réseau contre la production.
 // Ce fichier n'existe pas sur speedsweida.com. Le code n'est écrit nulle part ici : seulement l'empreinte d'une empreinte (code aléatoire de 50 bits et plus).
 const OK = '__HASH__', CI = { h: '__HASHCI__', until: +'__UNTILCI__' }, // CI : code unique du contrôle automatique après mise en ligne, jeté au bout de 15 minutes
   CSP = '__CSP__', hex = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(x => x.toString(16).padStart(2, '0')).join('');

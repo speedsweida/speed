@@ -4,7 +4,7 @@ Les tests automatiques simulent les téléphones dans un navigateur. **Aucun poi
 Elle se fait dans une version d'essai : mêmes applis, autre base, aucune vraie commande, aucun vrai solde.
 
 ## 1. Mettre la version d'essai en ligne (gratuit)
-Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`speed-essai.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
+Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`speed-essai-unique.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
 
 **A. Démonstration, sans aucune préparation.** Chaque téléphone garde ses propres données fictives. Permet d'essayer : clavier, écriture arabe, affichage, carte, GPS du téléphone. Pas les échanges entre deux téléphones, ni les notifications. Essais possibles : 14 (écriture seulement), 15, 19 (clavier), plus la carte, le GPS et l'affichage de chaque appli.
 
@@ -19,13 +19,13 @@ Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que s
 
 | Appli | Lien (actif après la mise en ligne) |
 |---|---|
-| Speed Go | `https://speed-essai.pages.dev/?app=go` |
-| Speed Driver | `https://speed-essai.pages.dev/?app=driver` |
-| Speed Store | `https://speed-essai.pages.dev/?app=store` |
-| Speed Fleet | `https://speed-essai.pages.dev/?app=fleet` |
-| Speed Pro | `https://speed-essai.pages.dev/?app=pro` |
-| Speed Support | `https://speed-essai.pages.dev/support.html` |
-| Speed Admin | `https://speed-essai.pages.dev/#gestion-be34863c` |
+| Speed Go | `https://speed-essai-unique.pages.dev/?app=go` |
+| Speed Driver | `https://speed-essai-unique.pages.dev/?app=driver` |
+| Speed Store | `https://speed-essai-unique.pages.dev/?app=store` |
+| Speed Fleet | `https://speed-essai-unique.pages.dev/?app=fleet` |
+| Speed Pro | `https://speed-essai-unique.pages.dev/?app=pro` |
+| Speed Support | `https://speed-essai-unique.pages.dev/support.html` |
+| Speed Admin | `https://speed-essai-unique.pages.dev/#gestion-be34863c` |
 
 **Code d'accès :** chaque page le demande une fois par appareil (valable 30 jours). Il n'est pas écrit dans GitHub ; le propriétaire l'a reçu de Claude, avec le mot de passe de Speed Admin pour la démonstration.
 

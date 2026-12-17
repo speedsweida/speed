@@ -3,11 +3,11 @@
 name: Version d'essai (téléphones)
 on:
   push:
-    branches: ["essai/**"]
+    branches: ["essai/version-unique"]
 permissions:
   contents: read
 concurrency:
-  group: essai
+  group: essai-unique
   cancel-in-progress: true
 jobs:
   essai:
@@ -20,6 +20,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - name: Projet Firebase d'essai (règles v30, compte propriétaire d'essai)
         env:
           ESSAI_FIREBASE_CONFIG: ${{ secrets.ESSAI_FIREBASE_CONFIG }}
@@ -44,14 +46,14 @@ jobs:
           L=$(npx --yes wrangler@3 secret list); printf '%s' "$L" | grep -q '"CODE_KEY"' || { K=$(openssl rand -base64 32); echo "::add-mask::$K"; printf '%s' "$K" | npx --yes wrangler@3 secret put CODE_KEY > /dev/null; }
       - name: Site d'essai (projet Cloudflare Pages séparé, gratuit)
         run: |
-          npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
-          npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=main --commit-dirty=true
+          npx --yes wrangler@3 pages project create speed-essai-unique --production-branch=main 2>/dev/null || true
+          npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai-unique --branch=main --commit-dirty=true
       - name: Contrôle après mise en ligne (code exigé, aucune adresse de production)
         run: |
-          U=https://speed-essai.pages.dev; sleep 15
+          U=https://speed-essai-unique.pages.dev; sleep 15
           for p in / /support /index.html /driver/ '/?app=go'; do S=$(curl -sL -o /tmp/p.html -w '%{http_code}' "$U$p"); echo "$p $S"; [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $p"; exit 1; }; grep -q 'data-app\|js/app.js' /tmp/p.html && exit 1 || true; done
           ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
       - name: Les sept applis en ligne (bandeau, ouverture, production injoignable)
         run: |
-          python3 -m pip install -q --break-system-packages playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
-          python3 essai/controle.py https://speed-essai.pages.dev
+          python -m pip install -q playwright==1.63.0 && python -m playwright install --with-deps chromium > /dev/null 2>&1
+          python essai/controle.py https://speed-essai-unique.pages.dev
