@@ -37,6 +37,7 @@ import { initConnect } from './connect.js?v=__V__';
 import { ordTools, CATS, setOrdChange } from './ordtabs.js?v=__V__';
 import { prnCfg, prnSave, prnSupport, printTicket, pairPrinter } from './print.js?v=__V__';
 import { initGoHome } from './gohome.js?v=__V__';
+import { initIngr, removed, againCode } from './ingr.js?v=__V__';
 try { window.__bm && __bm('modules'); } catch (e) {}
 // ---------- modules chargés à la demande : chaque appli ne télécharge que ce dont elle se sert ----------
 // (Administration et ses textes, Speed Fleet, Speed Pro, accueil et factures de Speed Store). En attendant : objets « vides »
@@ -448,27 +449,19 @@ let pSync = false, STAFF = [], SINV = []; const RW = { rid: null, stop: [] };
 let RSW = null, RSET = []; // règlements du restaurant (déclarés tôt : le rendu peut arriver avant la fin du chargement)
 let rme = JSON.parse(ls.get('osgo-resto') || 'null') || { name: '', phone: '', at: 'soueida-centre', open: false, menu: [] };
 // ---- Options des plats : tailles (une seule) et suppléments (plusieurs) ; panier « rid:mid|s1|x0.2 » ----
-const hasOpt = m => !!((m.sz && m.sz.length) || (m.x && m.x.length));
+// et ingrédients retirés (« r » + identifiants, voir js/ingr.js) : sans effet sur le prix
+const hasOpt = m => !!((m.sz && m.sz.length) || (m.x && m.x.length) || (m.ing && m.ing.length));
 function cartLines(r) {
   if (!r) return [];
   return Object.entries(cart).filter(([k, q]) => q > 0 && k.startsWith(r.id + ':')).map(([k, q]) => {
     const [base, ...code] = k.slice(r.id.length + 1).split('|'), m = r.menu.find(x => x.id === base); if (!m) return null;
-    let si = null, xs = []; code.forEach(c => { if (c[0] === 's') si = +c.slice(1); if (c[0] === 'x') xs = c.slice(1).split('.').filter(Boolean).map(Number); });
+    let si = null, xs = [], rm = []; code.forEach(c => { if (c[0] === 'r') rm = removed(m, c.slice(1)).map(g => g.n); if (c[0] === 's') si = +c.slice(1); if (c[0] === 'x') xs = c.slice(1).split('.').filter(Boolean).map(Number); });
     const S = si != null && m.sz ? m.sz[si] : null, X = xs.map(i => (m.x || [])[i]).filter(Boolean);
     const unit = (+m.p || 0) + (S ? +S.p || 0 : 0) + X.reduce((a, x) => a + (+x.p || 0), 0);
-    return { k, m, q, unit, code: code.join('|'), label: m.n + (S ? ' · ' + S.n : '') + (X.length ? ' + ' + X.map(x => x.n).join(', ') : '') };
+    return { k, m, q, unit, code: code.join('|'), bn: m.n + (S ? ' · ' + S.n : ''), ad: X.map(x => x.n), no: rm, label: m.n + (S ? ' · ' + S.n : '') + (X.length ? ' + ' + X.map(x => x.n).join(', ') : '') + (rm.length ? ' (' + rm.map(n => ING.T('without') + ' ' + n).join('، ') + ')' : '') };
   }).filter(Boolean);
 }
-const parseOpts = txt => String(txt || '').split(/[\n,،]/).map(l => l.trim()).filter(Boolean).slice(0, 12).map(l => { const m = /^(.*?)[:=]\s*([\d.,]+)\s*$/.exec(l); return m ? { n: m[1].trim().slice(0, 30), p: Math.max(0, (+m[2].replace(',', '.') || 0) / R()) } : { n: l.slice(0, 30), p: 0 }; }).filter(o => o.n);
-const fmtOpts = a => (a || []).map(o => o.n + (o.p ? ': ' + +(o.p * R()).toFixed(2) : '')).join('\n');
-function optOpen(r, m) {
-  let el = $('#optm'); if (!el) { el = document.createElement('div'); el.id = 'optm'; el.className = 'sosm'; document.body.appendChild(el); }
-  el.hidden = false; el.dataset.r = r.id; el.dataset.m = m.id;
-  el.innerHTML = `<div class="sosp optp" role="dialog" aria-modal="true"><h2>${esc(m.n)}</h2><p class="note">${esc(eur(m.p))}</p>
-    ${m.sz && m.sz.length ? `<h4>${esc(t('optSize'))}</h4>${m.sz.map((o, i) => `<label class="optl"><input type="radio" name="osz" value="${i}" ${i === 0 ? 'checked' : ''}> <span>${esc(o.n)}</span><b>${o.p ? '+' + esc(eur(o.p)) : ''}</b></label>`).join('')}` : ''}
-    ${m.x && m.x.length ? `<h4>${esc(t('optX'))}</h4>${m.x.map((o, i) => `<label class="optl"><input type="checkbox" name="ox" value="${i}"> <span>${esc(o.n)}</span><b>${o.p ? '+' + esc(eur(o.p)) : ''}</b></label>`).join('')}` : ''}
-    <button class="pri" data-a="optAdd">${esc(t('optAdd'))}</button><button class="txtb" data-a="optX">${esc(t('qrClose'))}</button></div>`;
-}
+function optOpen(r, m) { ING.open(r, m); }
 // ---- Réglages du restaurant : horaires par jour, minimum de commande, mode débordé, promotion ----
 // hours = { 0..6 (dimanche = 0): ['HH:MM', 'HH:MM'] ou null (fermé) } ; absent = pas d'horaire (ouvert quand le restaurant le décide)
 const hm = s => { const [h, m] = String(s || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
@@ -662,6 +655,7 @@ function renderClientForm() {
   $('#csend').disabled = (svc === 'food' && !q.sub) || (!job && svc !== 'food' && q.from === q.to && !myPos && !toPin) || (job && !$('#jtitle').value.trim()) || (svc === 'biz' && !$('#bizn').value.trim());
   const lab = (p, id, gps) => ({ lat: p.lat, lon: p.lon, label: gps ? '📍 ' + nm(id) : nm(id) });
   draw(getMap('cmap'), { from: lab(q.a, q.from, myPos && svc !== 'food'), to: q.to !== q.from || (toPin && q.b === toPin) ? lab(q.b, q.to, q.b === toPin) : null, route: q.rt.line, dots: np.map(prosPos), fitPad: [50, 30, 30, 30] }, (pinFrozen ? viewKey : (viewKey = [svc, q.from, q.to, myPos && myPos.lat, q.rt.real].join('|'))));
+  GH.nav();
 }
 const avImg = (src, name) => typeof src === 'string' && src.startsWith('data:image/') ? `<img class="av" src="${esc(src)}" alt="">` : `<span class="av" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;
 // Speed Connect : appels et messages dans l'appli (config/connect : on = appels actifs, hidePh = numéros masqués entre utilisateurs)
@@ -733,25 +727,25 @@ function renderFood(q) {
   let h = '';
   if (fstep === 'list') {
     const nq = norm(fq), list = restoCards().filter(r => (fcat === 'all' || (fcat === 'fav' ? favR().includes(r.id) : r.cui === fcat)) && (!nq || norm(r.name).includes(nq) || r.menu.some(m => norm(m.n).includes(nq))));
-    h = `<div class="fhero"><b>${esc(t('fHello'))}</b><button type="button" class="faddr" data-fa>📍 ${esc(t('fDeliver'))} <u>${esc(toPin ? t('nearP', nm(tov)) : nm(tov))}</u> ▾</button></div>
-    <input class="fsearch" id="fq" type="search" autocomplete="off" value="${esc(fq)}" placeholder="${esc(t('fSearch'))}" aria-label="${esc(t('fSearch'))}">
-    <div class="fcats">${['all', ...(favR().length ? ['fav'] : []), ...Object.keys(CUIS)].map(k => `<button type="button" data-fcat="${k}" aria-pressed="${k === fcat}"><span>${k === 'all' ? '🍽️' : k === 'fav' ? '♥' : CUIS[k]}</span>${esc(k === 'all' ? t('fAll') : k === 'fav' ? t('favN') : cuiN(k))}</button>`).join('')}</div>
-    <h3 class="fh3">${esc(t('fNear'))}</h3>
-    <div class="rlist glist">${list.length ? list.map(r => GH.rcard(r, true, { fee, eta, closed: t('fClosed'), ex: t('fEx'), busy: t('busyB'), pmin: x => t('promoMin', eur(x.promo.min)) })).join('') : `<div class="empty">${esc(t('fEmpty'))}</div>`}</div>`;
+    const x = { fee, eta, closed: t('fClosed'), ex: t('fEx'), busy: t('busyB'), pmin: x => t('promoMin', eur(x.promo.min)) };
+    const cats = ['all', ...(favR().length ? ['fav'] : []), ...Object.keys(CUIS)].map(k => [k, k === 'all' ? t('fAll') : k === 'fav' ? t('favN') : cuiN(k)]);
+    h = GH.foodList(list, { cats, cur: fcat, x, near: t('fNear'), empty: t('fEmpty') });
   } else {
     const r = curResto(); if (!r) { fstep = 'list'; return renderFood(q); }
     const CL = cartLines(r), n = CL.reduce((a, l) => a + l.q, 0);
-    const lineRow = l => `<div class="mitem"><div><b>${esc(l.label)}</b><span class="mp">${esc(eur(l.unit))}</span></div><div class="qty"><button type="button" data-q="${esc(l.k)}" data-d="-1" aria-label="−">−</button><b>${l.q}</b><button type="button" data-q="${esc(l.k)}" data-d="1" aria-label="+">+</button></div></div>`;
+    const lineRow = l => `<div class="mitem">${mImg(l.m) || `<span class="gph" aria-hidden="true">${CUIS[r.cui] || '🍽️'}</span>`}<div><b>${ING.itemHtml({ n: l.bn, bn: l.bn, no: l.no, ad: l.ad })}</b><span class="mp">${esc(eur(l.unit))}</span></div><div class="qty"><button type="button" data-q="${esc(l.k)}" data-d="-1" aria-label="−">−</button><b>${l.q}</b><button type="button" data-q="${esc(l.k)}" data-d="1" aria-label="+">+</button></div></div>`;
+    const pic = m => mImg(m) || `<span class="gph" aria-hidden="true">${CUIS[r.cui] || '🍽️'}</span>`;
     const row = m => { const k = r.id + ':' + m.id, c = hasOpt(m) ? CL.filter(l => l.m.id === m.id).reduce((a, l) => a + l.q, 0) : cart[k] || 0;
-      if (hasOpt(m)) return `<div class="mitem">${mImg(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))} · <small>${esc(t('optHas'))}</small></span></div>${c ? `<b class="optc">×${c}</b>` : ''}<button type="button" class="madd" data-opt="${esc(m.id)}" aria-label="+">+</button></div>`;
-      return `<div class="mitem">${mImg(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))}</span></div>${c ? `<div class="qty"><button type="button" data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${c}</b><button type="button" data-q="${esc(k)}" data-d="1" aria-label="+">+</button></div>` : `<button type="button" class="madd" data-q="${esc(k)}" data-d="1" aria-label="+">+</button>`}</div>`; };
+      if (hasOpt(m)) return `<div class="mitem">${pic(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))}<small> · ${esc(t('optHas'))}</small></span></div>${c ? `<b class="optc">×${c}</b>` : ''}<button type="button" class="madd" data-opt="${esc(m.id)}" aria-label="+">+</button></div>`;
+      return `<div class="mitem">${pic(m)}<div><b>${esc(m.n)}</b>${(m.combo || []).length ? `<small class="mcmb">🍱 ${esc(t('comboIn'))} : ${esc(m.combo.join(' + '))}</small>` : ''}<span class="mp">${esc(eur(m.p))}</span></div>${c ? `<div class="qty"><button type="button" data-q="${esc(k)}" data-d="-1" aria-label="−">−</button><b>${c}</b><button type="button" data-q="${esc(k)}" data-d="1" aria-label="+">+</button></div>` : `<button type="button" class="madd" data-q="${esc(k)}" data-d="1" aria-label="+">+</button>`}</div>`; };
     if (fstep === 'menu') {
       if (!n && fstep === 'cart') fstep = 'menu';
-      h = `${GH.heroCover(r)}<div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${favR().includes(r.id) ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${favR().includes(r.id)}" aria-label="${esc(t('favL'))}">${favR().includes(r.id) ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))} · 🕒 <bdi dir="ltr">${esc(eta(r))}</bdi> · 🛵 ${esc(eur(fee(r)))}</div></div>
-      <div class="mlist">${byCat(r.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)}</h3>` : '') + L.map(row).join('')).join('')}</div>${n ? `<button type="button" class="cartbar" data-fc>${esc(t('fCart', t('fItems', n), eur2(q.sub)))}</button>` : ''}`;
+      const fv = favR().includes(r.id);
+      h = `<div class="rtop">${GH.heroCover(r)}<div class="rhead"><h2>${esc(r.name)}${r.sample ? '' : ` <button type="button" class="favb${fv ? ' on' : ''}" data-a="fav" data-id="${esc(r.id)}" aria-pressed="${fv}" aria-label="${esc(t('favL'))}">${fv ? '♥' : '♡'}</button>`}</h2><div class="note">${esc(cuiN(r.cui))} · ${esc(short(r.at))}</div></div></div>${GH.facts(eta(r), eur(fee(r)), r)}
+      <div class="mlist mgrid">${byCat(r.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)}</h3>` : '') + L.map(row).join('')).join('')}</div>${n ? `<button type="button" class="cartbar" data-fc>${esc(t('fCart', t('fItems', n), eur2(q.sub)))}</button>` : ''}`;
     } else {
       if (!n) { fstep = 'menu'; return renderFood(q); }
-      h = `<h2>${esc(t('fCartT'))}</h2><div class="note">${esc(r.name)}</div><div class="mlist">${CL.map(lineRow).join('')}</div>
+      h = `<div class="mlist mcart">${CL.map(lineRow).join('')}<button type="button" class="gmoreb" data-fm>${GH.svgI('plus')}<span>${esc(GH.U('more'))}</span></button></div>
       
       ${r.minOrd && q.sub + q.cut < r.minOrd ? `<p class="err minord">${esc(t('minOrdE', eur(r.minOrd)))}</p>` : ''}
       <label class="rnotel"><span>⚠️ ${esc(t('rnoteL'))}</span><textarea id="rnote" maxlength="200" rows="2" placeholder="${esc(t('rnotePh'))}"></textarea><small class="note">${esc(t('rnoteS'))}</small></label><h3 class="fh3">${esc(t('fWhere'))}</h3>`;
@@ -1406,7 +1400,7 @@ Object.assign(T.en, { qrTip: 'Hold the phone 15–30 cm from the code. 📷 swit
 function renderRStats(mine) {
   const since = Date.now() - rPer * 864e5, L = (mine || orders.filter(o => o.rid === rid0())).filter(o => (o.createdAt || 0) >= since && o.status >= 0 && ['accepted', 'ready', 'picked'].includes(o.rstatus));
   const sales = L.reduce((a, o) => a + (+o.sub || 0), 0), dishes = {};
-  L.forEach(o => (o.items || []).forEach(i => { const k = i.n || '?'; dishes[k] = dishes[k] || { q: 0, v: 0 }; dishes[k].q += +i.q || 1; dishes[k].v += (+i.p || 0) * (+i.q || 1); }));
+  L.forEach(o => (o.items || []).forEach(i => { const k = i.bn || i.n || '?'; dishes[k] = dishes[k] || { q: 0, v: 0 }; dishes[k].q += +i.q || 1; dishes[k].v += (+i.p || 0) * (+i.q || 1); }));
   const top = Object.entries(dishes).sort((a, b) => b[1].q - a[1].q).slice(0, 6), mx = top.length ? top[0][1].q : 1;
   const hrs = Array.from({ length: 24 }, (_, h) => L.filter(o => new Date(o.createdAt).getHours() === h).length), hm = Math.max(1, ...hrs);
   $$('#rsper [data-rp]').forEach(b => b.classList.toggle('on', +b.dataset.rp === rPer));
@@ -1469,7 +1463,7 @@ function againOrder(o) {
   svc = o.service; pinFrozen = false; toPin = o.toPos || null; myPos = o.service !== 'food' && o.fromPos ? o.fromPos : null; fq = ''; cart = {};
   if (o.from && P[o.from]) $('#from').value = o.from; if (o.to && P[o.to]) $('#to').value = o.to;
   if (o.service === 'food' && o.rid) { $('#resto').value = o.rid; const r = curResto();
-    if (r && r.id === o.rid) { (o.items || []).forEach(it => { const m = r.menu.find(x => (it.mid ? x.id === it.mid : x.n === it.n) && x.av !== false); if (m) cart[r.id + ':' + m.id + (it.opt ? '|' + it.opt : '')] = it.q || 1; }); fstep = Object.keys(cart).length ? 'cart' : 'menu'; } else fstep = 'list'; }
+    if (r && r.id === o.rid) { (o.items || []).forEach(it => { const m = r.menu.find(x => (it.mid ? x.id === it.mid : x.n === it.n) && x.av !== false); if (m) { const c = it.no ? againCode(m, it) : { code: it.opt || '' }; if (c.lost) setTimeout(() => GUIDE && GUIDE.toast(ING.T('changed')), 600); cart[r.id + ':' + m.id + (c.code ? '|' + c.code : '')] = it.q || 1; } }); fstep = Object.keys(cart).length ? 'cart' : 'menu'; } else fstep = 'list'; }
   cstep = 'form';
   renderMenu(); renderClientForm(); window.scrollTo(0, 0);
 }
@@ -1576,7 +1570,7 @@ function renderResto() {
   const hand = o => o.pid && o.status === 1 && ['accepted', 'ready'].includes(o.rstatus) ? (hcEnsure(o.id), HC[o.id] ? `<div class="hqr"><div class="qrbox">${qrSvg('SPD:' + o.id + ':' + HC[o.id])}</div><div><b>${esc(t('hqrT'))}</b><small>${esc(t('hqrS'))}</small><span class="hqc">${esc(HC[o.id])}</span></div></div>` : `<p class="note">…</p>`) : o.rstatus === 'picked' ? `<div class="note"><b>${esc(t('handed'))}</b></div>` : '';
   const ago = o => { const m = Math.max(0, Math.round((Date.now() - (o.createdAt || 0)) / 60e3)); return m < 1 ? t('rJustNow') : m < 60 ? t('rMinAgo', m) : new Date(o.createdAt).toLocaleTimeString(LOC[lang], { hour: '2-digit', minute: '2-digit' }); };
   const card = (o, act, st) => `<article class="rord ${st || ''}">${o.sched ? `<div class="schl">⏰ ${esc(t('schOn', new Date(o.sched).toLocaleString(lang === 'ar' ? 'ar-SY' : lang, { weekday: 'short', hour: '2-digit', minute: '2-digit' })))}</div>` : ''}<header><b class="rno">${o.no ? NO() + ' <bdi dir="ltr">' + esc(o.no) + '</bdi>' : ''}</b><span class="rago">${esc(ago(o))}</span><span class="rcli">${esc((o.cname || '').split(' ')[0])}</span></header>
-    <ul class="ritems">${(o.items || []).map(i => `<li><b>${esc(String(i.q || 1))}×</b><span>${esc(i.n || '')}</span>${i.p != null ? `<em>${eur((+i.p || 0) * (i.q || 1))}</em>` : ''}</li>`).join('')}</ul>
+    <ul class="ritems">${(o.items || []).map(i => `<li><b>${esc(String(i.q || 1))}×</b><span>${ING.itemHtml(i)}</span>${i.p != null ? `<em>${eur((+i.p || 0) * (i.q || 1))}</em>` : ''}</li>`).join('')}</ul>
     <div class="rsum"><span>${esc(t('rSub'))}</span><b>${eur(o.sub ?? o.total)}</b></div>${o.rnote ? `<div class="ralg"><b>⚠️ ${esc(t('rnoteR'))}</b><span>${esc(o.rnote)}</span></div>` : ''}${o.note ? `<div class="rnote">📝 ${esc(o.note)}</div>` : ''}
     <div class="rto">📍 ${esc(placeLabel(o, 'to'))}</div>${WAL.restoLine(o)}
     ${o.status >= 1 && o.pname ? `<div class="rdrv"><span class="av" aria-hidden="true">${esc(o.pname.charAt(0).toUpperCase())}</span><div><b>${esc(o.pname)}</b><span class="note">${esc(t('rDrvRole'))}</span></div></div>${o.status <= 2 ? cxBtns(o, 'p', t('cxWho').p, RD[o.id] && RD[o.id].pid === o.pid ? RD[o.id].ph : '') : ''}` : o.status === 0 && o.rstatus !== 'new' ? `<div class="rnodrv">${esc(t('noDriver'))}${o.disp && o.disp.until > Date.now() ? ' · ' + esc(t('dgOffered')) : ''}${window.__wrej && window.__wrej.c === 'orders' && Date.now() - window.__wrej.at < 3 * 60e3 ? `<br><b>⚠️ ${esc(t('dgRej', window.__wrej.code + ' · ' + window.__wrej.keys))}</b>` : ''}<br><small>${esc(t('dgNear', (() => { const A = pt(o, 'from'); try { return A ? nearFrom(nearFor(A), A, SV[o.service].s).length : 0; } catch (e) { return 0; } })()))}</small></div>` : ''}
@@ -1615,7 +1609,7 @@ function renderResto() {
   $('#rbadge').innerHTML = nw.length ? `<span class="tag">${nw.length}</span>` : '';
   if (nw.length > lastNew) { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {} if (SL && SL.alert && document.hidden) SL.alert({ id: 7003, title: t('ntResto'), body: t('ntRestoB') }).catch(() => {}); } lastNew = nw.length;
   rring(view() === 'resto' && nw.length > 0 && sp('orders')); // sonnerie continue jusqu'à l'acceptation ou au refus
-  setKeep($('#rmenu'), `<datalist id="mcats">${[...new Set(rme.menu.map(x => x.cat).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>` + (rme.menu.length ? byCat(rme.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)} <span class="note">${L.length}</span></h3>` : '') + L.map(m => `<div class="card mi ${m.av === false ? 'off' : ''}">${hasImg(m) ? mImg(m, false) : `<label class="mimg nop"><input type="file" accept="image/*" hidden data-mph="${esc(m.id)}">📷</label>`}<span><b>${esc(m.n)}</b><span class="note">${eur(m.p)}</span>${hasImg(m) ? '' : `<small class="err">${esc(t('noPhotoWarn'))}</small>`}</span><details class="mopt"><summary>⚙️ ${esc(t('optEdit'))}${hasOpt(m) ? ' ✓' : ''}${m.stock != null && m.stock !== '' ? ` · 📦 ${esc(String(m.stock))}` : ''}</summary><div class="row"><label><span>${esc(t('mCat'))}</span><input data-mcat="${esc(m.id)}" maxlength="30" value="${esc(m.cat || '')}" list="mcats"></label><label><span>${esc(t('mStock'))}</span><input data-mstk="${esc(m.id)}" type="number" min="0" step="1" value="${m.stock ?? ''}" placeholder="∞"></label></div><label><span>🍱 ${esc(t('mCombo'))}</span><input data-mcmb="${esc(m.id)}" maxlength="160" value="${esc((m.combo || []).join(', '))}" placeholder="${esc(t('mComboPh'))}"></label><label><span>${esc(t('optSize'))}</span><textarea rows="3" data-msz="${esc(m.id)}" placeholder="${esc(t('optSzPh'))}">${esc(fmtOpts(m.sz))}</textarea></label><label><span>${esc(t('optX'))}</span><textarea rows="3" data-mx="${esc(m.id)}" placeholder="${esc(t('optXPh'))}">${esc(fmtOpts(m.x))}</textarea></label><p class="note">${esc(t('optHow'))}</p><button data-a="mopt" data-id="${esc(m.id)}">${esc(t('save'))}</button></details><button data-a="mav" data-id="${esc(m.id)}">${esc(m.av === false ? t('soldOut') : t('avail'))}</button><button data-a="mdel" data-id="${esc(m.id)}" aria-label="${esc(t('remove'))}">×</button></div>`).join('')).join('') : `<div class="empty">${esc(t('menuEmpty'))}</div>`));
+  setKeep($('#rmenu'), `<datalist id="mcats">${[...new Set(rme.menu.map(x => x.cat).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>` + (rme.menu.length ? byCat(rme.menu).map(([c, L]) => (c ? `<h3 class="mcat">${esc(c)} <span class="note">${L.length}</span></h3>` : '') + L.map(m => `<div class="card mi ${m.av === false ? 'off' : ''}">${hasImg(m) ? mImg(m, false) : `<label class="mimg nop"><input type="file" accept="image/*" hidden data-mph="${esc(m.id)}">📷</label>`}<span><b>${esc(m.n)}</b><span class="note">${eur(m.p)}</span>${hasImg(m) ? '' : `<small class="err">${esc(t('noPhotoWarn'))}</small>`}</span><button type="button" class="mingr${hasOpt(m) ? ' on' : ''}" data-a="mingr" data-id="${esc(m.id)}">🥗 ${esc(ING.T('btn'))}${hasOpt(m) ? `<small>${esc(ING.sum(m))}</small>` : ''}</button><details class="mopt"><summary>⚙️ ${esc(t('optEdit'))}${m.stock != null && m.stock !== '' ? ` · 📦 ${esc(String(m.stock))}` : ''}</summary><div class="row"><label><span>${esc(t('mCat'))}</span><input data-mcat="${esc(m.id)}" maxlength="30" value="${esc(m.cat || '')}" list="mcats"></label><label><span>${esc(t('mStock'))}</span><input data-mstk="${esc(m.id)}" type="number" min="0" step="1" value="${m.stock ?? ''}" placeholder="∞"></label></div><label><span>🍱 ${esc(t('mCombo'))}</span><input data-mcmb="${esc(m.id)}" maxlength="160" value="${esc((m.combo || []).join(', '))}" placeholder="${esc(t('mComboPh'))}"></label><button data-a="mopt" data-id="${esc(m.id)}">${esc(t('save'))}</button></details><button data-a="mav" data-id="${esc(m.id)}">${esc(m.av === false ? t('soldOut') : t('avail'))}</button><button data-a="mdel" data-id="${esc(m.id)}" aria-label="${esc(t('remove'))}">×</button></div>`).join('')).join('') : `<div class="empty">${esc(t('menuEmpty'))}</div>`));
 }
 let lastNew = 0;
 // ---------- Speed Store : accueil, mode cuisine, notifications, catalogue (js/storehome.js) ----------
@@ -1623,8 +1617,10 @@ let ANNC = null, SHinit = false, SHnew = 0;
 const goRTab = id => { const tb = document.querySelector(`#v-resto .tabs [data-t="${id}"]`); if (tb && tb.getAttribute('aria-selected') !== 'true') tb.click(); };
 const goTab = id => { const b = document.querySelector(`#v-client .tabs [data-t="${id}"]`); if (b && b.getAttribute('aria-selected') !== 'true') b.click(); };
 const goFood = () => { goTab('c-new'); fcat = 'all'; const f = document.querySelector('#cgrid [data-s="food"]'); if (f) f.click(); };
+const ING = initIngr({ lang: () => lang, esc, eur: x => eur(x), R: () => R(), sym: () => sym(), grad: x => grad(x), hasImg: m => hasImg(m), img: m => mImg(m, false), CUIS, storeEl: () => $('#v-resto'), menuItem: id => rme.menu.find(x => x.id === id),
+  saveOpts: (id, o) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m) return; ['ing', 'x', 'sz'].forEach(k => { if (o[k].length) m[k] = o[k]; else delete m[k]; }); saveResto(); renderResto(); } });
 const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => restoCards(), CUIS, cuiN: k => (T[lang].cui || T.fr.cui)[k] || '', grad: x => grad(x), hasImg: m => hasImg(m), img: m => mImg(m), short: x => short(x),
-  etaOf: r => foodEta(r, homeDest()), feeOf: r => foodFee(r, homeDest()), SVG_BG, ICO, svcName: k => T[lang].svc[k] || '', svcKeys: () => Object.keys(SV), banners: () => banHtml(), orders: () => orders, uid: () => UID, acct: () => acct, goTab,
+  etaOf: r => foodEta(r, homeDest()), feeOf: r => foodFee(r, homeDest()), SVG_BG, ICO, stText: o => (o.service === 'food' && o.rstatus && o.status >= 0 && o.status < 2 && T[lang].rst[o.rstatus]) || ((SV[o.service] || {}).k === 'job' ? T[lang].stJob : T[lang].stNow)[o.status] || '', bal: () => eur(WAL.bal() / 100), step: () => [cstep, svc, fstep], resto: () => curResto(), addr: () => { const v = $('#to').value; return toPin ? t('nearP', nm(v)) : nm(v); }, svcName: k => T[lang].svc[k] || '', svcKeys: () => Object.keys(SV), banners: () => banHtml(), orders: () => orders, uid: () => UID, acct: () => acct, goTab,
   openFood: goFood,
   openCat: k => { goFood(); fcat = k; renderClientForm(); },
   openResto: id => { goFood(); fcat = 'all'; $('#resto').value = id; Object.keys(cart).forEach(k => { if (!k.startsWith(id + ':')) delete cart[k]; }); fstep = 'menu'; renderMenu(); renderClientForm(); window.scrollTo(0, 0); },
@@ -1634,7 +1630,7 @@ const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => r
   toast: m => GUIDE && GUIDE.toast(m) });
 const eurH = n => { const [a, b] = eur2(n).split(' · '); return esc(a) + (b ? `<small class="usd">${esc(b)}</small>` : ''); };
 let SH = { render: () => {} };
-const loadSH = () => lazyMod('sh', () => import('./storehome.js?v=__V__'), m => { SH = m.initStoreHome({ extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), rcommOf: o => rcAt(o), view: () => view(), loc: () => LOC[lang],
+const loadSH = () => lazyMod('sh', () => import('./storehome.js?v=__V__'), m => { SH = m.initStoreHome({ itemHtml: i => ING.itemHtml(i), extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), rcommOf: o => rcAt(o), view: () => view(), loc: () => LOC[lang],
   resto: () => ({ ...(restos.find(r => r.id === rid0()) || {}), ...rme }), rmenu: () => rme.menu, status: () => restoSt, announce: () => ANNC, mImg: m => mImg(m),
   owner: () => (acct && acct.resto && acct.resto.fn) || '', toLocal: p => (+p || 0) * R(), go: id => goRTab(id),
   setPrice: (id, v) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m || !(v > 0)) return; m.p = +(v / R()).toFixed(4); saveResto(); renderResto(); },
@@ -2057,7 +2053,7 @@ document.addEventListener('click', async e => {
   if ('back' in b.dataset && view() === 'client' && cstep === 'form' && !$('#c-new').hidden && $('#c-new').classList.contains('on')) { $('#cfback').click(); return; }
   if ('back' in b.dataset) { const app = b.closest('.app'), first = app.querySelector('.tabs button'); if (first && first.getAttribute('aria-selected') !== 'true') first.click(); else location.hash = 'accueil'; return; }
   if (b.dataset.gt) { const tb = document.querySelector(`#v-resto .tabs [data-t="${b.dataset.gt}"]`); if (tb) tb.click(); return; }
-  if (b.dataset.t) { const nav = b.closest('.tabs'); nav.querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', x === b)); nav.parentElement.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.t)); window.scrollTo(0, 0); render(); return; }
+  if (b.dataset.t) { const nav = b.closest('.tabs'); nav.querySelectorAll('button').forEach(x => x.setAttribute('aria-selected', x === b)); (nav.closest('.top') ? nav.closest('.app') : nav.parentElement).querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === b.dataset.t)); window.scrollTo(0, 0); render(); return; }
   if ('fa' in b.dataset) { openPicker('to'); return; }
   if ('gall' in b.dataset) { const m = document.getElementById('gmore'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   if ('where' in b.dataset) { svc = 'taxi'; cstep = 'form'; toPin = null; myPos = null; pinFrozen = false; renderClientForm(); openPicker('to'); return; }
@@ -2065,8 +2061,9 @@ document.addEventListener('click', async e => {
   // accueil Speed Go : un restaurant de la rangée « Livraison de repas » ouvre directement son menu (même parcours qu'avant : service Repas, puis le restaurant)
   if (b.dataset.hfr) { const id = b.dataset.hfr, f = document.querySelector('#cgrid [data-s="food"]'); if (f) f.click(); setTimeout(() => { const x = document.querySelector(`[data-fr="${CSS.escape(id)}"]`); if (x) x.click(); }, 60); return; }
   if (b.dataset.fr) { $('#resto').value = b.dataset.fr; Object.keys(cart).forEach(k => { if (!k.startsWith(b.dataset.fr + ':')) delete cart[k]; }); fstep = 'menu'; renderMenu(); renderClientForm(); window.scrollTo(0, 0); return; }
+  if ('fm' in b.dataset) { fstep = 'menu'; renderClientForm(); window.scrollTo(0, 0); return; }
   if ('fc' in b.dataset) { fstep = 'cart'; renderClientForm(); window.scrollTo(0, 0); return; }
-  if (b.dataset.s) { svc = b.dataset.s; pinFrozen = false; cstep = 'form'; toPin = null; myPos = null; fstep = 'list'; fq = ''; if (svc === 'food' && acct && acct.client && P[acct.client.vil]) $('#to').value = acct.client.vil; renderClientForm(); window.scrollTo(0, 0); const bd = b.closest('.body'); if (bd) bd.scrollTop = 0; return; }
+  if (b.dataset.s) { svc = b.dataset.s; pinFrozen = false; cstep = 'form'; toPin = null; myPos = null; fstep = 'list'; fq = ''; fcat = 'all'; if (svc === 'food' && acct && acct.client && P[acct.client.vil]) $('#to').value = acct.client.vil; renderClientForm(); window.scrollTo(0, 0); const bd = b.closest('.body'); if (bd) bd.scrollTop = 0; return; }
   if (b.dataset.opt) { const r = curResto(), m = r && r.menu.find(x => x.id === b.dataset.opt); if (m) optOpen(r, m); return; }
   if (b.dataset.q) { cart[b.dataset.q] = Math.max(0, (cart[b.dataset.q] || 0) + +b.dataset.d); renderMenu(); renderClientForm(); return; }
   const a = b.dataset.a, id = b.dataset.id; if (!a) return;
@@ -2082,7 +2079,8 @@ document.addEventListener('click', async e => {
   if (a === 'rready') { const o = orders.find(x => x.id === id); put('orders', id, { rstatus: 'ready', ts: { ...((o && o.ts) || {}), rdy: Date.now() } }, true); }
   // le restaurant modifie son temps de préparation après acceptation (± 5 min) : Smart Dispatch recalcule l'heure de recherche
   if (a === 'rprep') { const o = orders.find(x => x.id === id); if (o) { const left = readyLeft(o), np = Math.min(Math.max(45, +o.prep || 0), Math.max(1, Math.round((Date.now() - (o.prepAt || Date.now())) / 60e3) + Math.max(0, left + (+b.dataset.d || 0)))); put('orders', id, { prep: np, ts: { ...(o.ts || {}), pc: Date.now(), pc0: o.ts && o.ts.pc0 != null ? o.ts.pc0 : (o.prep || 15) } }, true); } }
-  if (a === 'mopt') { const m = rme.menu.find(x => x.id === id); if (m) { const cat = ($(`[data-mcat="${id}"]`) || {}).value, stk = ($(`[data-mstk="${id}"]`) || {}).value; m.cat = String(cat || '').trim().slice(0, 30); if (!m.cat) delete m.cat; { const cb = String(($(`[data-mcmb="${id}"]`) || {}).value || '').split(/[,،\n]/).map(x => x.trim()).filter(Boolean).slice(0, 8); if (cb.length) m.combo = cb; else delete m.combo; } if (stk === '' || stk == null) delete m.stock; else { m.stock = Math.max(0, Math.round(+stk)); if (m.stock > 0 && m.av === false) m.av = true; if (m.stock === 0) m.av = false; } m.sz = parseOpts($(`[data-msz="${id}"]`).value); m.x = parseOpts($(`[data-mx="${id}"]`).value); if (!m.sz.length) delete m.sz; if (!m.x.length) delete m.x; saveResto(); renderResto(); } return; }
+  if (a === 'mopt') { const m = rme.menu.find(x => x.id === id); if (m) { const cat = ($(`[data-mcat="${id}"]`) || {}).value, stk = ($(`[data-mstk="${id}"]`) || {}).value; m.cat = String(cat || '').trim().slice(0, 30); if (!m.cat) delete m.cat; { const cb = String(($(`[data-mcmb="${id}"]`) || {}).value || '').split(/[,،\n]/).map(x => x.trim()).filter(Boolean).slice(0, 8); if (cb.length) m.combo = cb; else delete m.combo; } if (stk === '' || stk == null) delete m.stock; else { m.stock = Math.max(0, Math.round(+stk)); if (m.stock > 0 && m.av === false) m.av = true; if (m.stock === 0) m.av = false; } saveResto(); renderResto(); } return; }
+  if (a === 'mingr') { ING.edit(id); return; }
   if (a === 'mav') { const m = rme.menu.find(x => x.id === id); if (m) { m.av = m.av === false; saveResto(); renderResto(); } }
   if (a === 'mdel') { rme.menu = rme.menu.filter(x => x.id !== id); saveResto(); renderResto(); }
   if (a === 'rrate') { const o = orders.find(x => x.id === id); if (o && o.status === 3) put('orders', id, { rrate: Math.min(5, Math.max(1, +b.dataset.r | 0)) }, true); return; }
@@ -2126,8 +2124,7 @@ document.addEventListener('click', async e => {
     const now = Date.now(); await put('tickets', id, { msgs: [...(k.msgs || []), { by: 'u', txt, at: now }].slice(-40), upd: now, st: 'open' }, true); return; }
   if (a === 'optX') { $('#optm').hidden = true; return; }
   if (a === 'optAdd') { const el = $('#optm'), r = curResto(); if (!r || r.id !== el.dataset.r) { el.hidden = true; return; }
-    const si = (el.querySelector('[name=osz]:checked') || {}).value, xs = [...el.querySelectorAll('[name=ox]:checked')].map(x => x.value);
-    const k = r.id + ':' + el.dataset.m + (si != null ? '|s' + si : '') + (xs.length ? '|x' + xs.join('.') : ''); cart[k] = (cart[k] || 0) + 1; el.hidden = true; renderMenu(); renderClientForm(); return; }
+    const c = ING.choice(); cart[c.key] = (cart[c.key] || 0) + c.q; el.hidden = true; renderMenu(); renderClientForm(); return; }
   if (a === 'crate') { put('orders', id, { crate: Math.min(5, Math.max(1, +b.dataset.r | 0)) }, true); return; }
   if (a === 'crep') { const el = $('#crep-' + id), v = el ? el.value.trim().slice(0, 300) : ''; if (v) put('orders', id, { crep: v }, true); return; }
   if (a === 'fav') { const f = favR(), on = f.includes(id); savePriv({ favR: on ? f.filter(x => x !== id) : [...f, id].slice(-50) }); renderClientForm(); return; }
@@ -2263,7 +2260,7 @@ async function sendOrder() {
   if (!$('#cphone').value.trim()) $('#cphone').value = acct.client.ph;
   const S = SV[svc], q = quote(), r = curResto(); if (svc === 'food' && !r) return;
   if (svc === 'food' && r.minOrd && q.sub + (q.cut || 0) < r.minOrd) { const m = $('.minord'); if (m) m.scrollIntoView({ block: 'center' }); return; }
-  const its = svc === 'food' ? cartLines(r).map(l => ({ n: l.label, p: +l.unit.toFixed(4), q: l.q, mid: l.m.id, ...(l.code ? { opt: l.code } : {}) })) : [];
+  const its = svc === 'food' ? cartLines(r).map(l => ({ n: l.label, p: +l.unit.toFixed(4), q: l.q, mid: l.m.id, ...(l.code ? { opt: l.code } : {}), ...(l.ad.length || l.no.length ? { bn: l.bn } : {}), ...(l.ad.length ? { ad: l.ad } : {}), ...(l.no.length ? { no: l.no } : {}) })) : [];
   const cph = $('#cphone').value.trim();
   { const bv = isBlk(q.from) ? q.from : isBlk(q.to) ? q.to : (CITIES[q.from] && CITIES[q.from].on === false) ? q.from : null; const m = $('#cblk');
     if (bv) { m.textContent = t('blkMsg', (P[bv] || {})[lang === 'ar' ? 'a' : 'n'] || bv); m.hidden = false; blkAlert('order', bv, { service: svc, from: q.from, to: q.to, name: n, ph: cph }); return; }
@@ -2649,6 +2646,8 @@ if (NATIVE) {
   const overlay = () => { const lc = document.getElementById('lchat'); if (lc) return () => { const x = lc.querySelector('[data-lc="close"]'); if (x) x.click(); else lc.remove(); }; // Speed Support : « retour » ferme la conversation
     const cam = document.getElementById('cam'); if (cam && !cam.hidden) return () => cam.querySelector('.camclose').click();
     const ch = document.querySelector('.chatm:not([hidden])'); if (ch && ch.querySelector('.chatx')) return () => ch.querySelector('.chatx').click();
+    const om = document.getElementById('optm'); if (om && !om.hidden) return () => { om.hidden = true; }; const im = document.querySelector('#ingm:not([hidden]) [data-inclose]'); if (im) return () => im.click();
+    const gs = document.getElementById('gxsearch') || document.getElementById('gxnot'); if (gs) return () => gs.remove();
     const mp = document.getElementById('mpick'); if (mp && !mp.hidden) return () => document.getElementById('mpx').click();
     const pd = document.getElementById('pdrawer'); if (pd && !pd.hidden) return () => { pd.hidden = true; };
     const am = document.getElementById('amenu'); if (am && !am.hidden) return () => { am.hidden = true; };

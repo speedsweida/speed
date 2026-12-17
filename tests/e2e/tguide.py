@@ -28,7 +28,8 @@ with sync_playwright() as p:
     # 2) conseils + restaurants sans compte
     assert 'اختار شو بدك' in C.inner_text('#gcoach'), 'conseil étape 1'
     # Speed Go : bouton d'aide dans la barre du haut (ne cache aucun contenu), plus de bouton flottant
-    fab=C.query_selector('#v-client .top [data-g="help"]'); assert fab and fab.is_visible(), 'bouton d’aide permanent dans la barre du haut'
+    C.click('#v-client .gnav [data-t="c-me"]'); C.wait_for_timeout(300); fab=C.query_selector('#v-client .top [data-g="help"]'); assert fab and fab.is_visible() and C.query_selector('#c-me .gmenu [data-g="help"]').is_visible(), 'aide dans le compte et en haut des pages'
+    C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(300)
     assert not (C.query_selector('.gfab') and C.query_selector('.gfab').is_visible()), 'plus de bouton flottant qui cache le contenu'
     C.click('[data-s="food"]'); C.wait_for_timeout(1500)
     assert 'Shawarma Nour' in C.inner_text('#v-client') and C.is_hidden('#reg-client'), 'restaurants visibles sans compte'
@@ -68,6 +69,6 @@ with sync_playwright() as p:
     A.click('#as-help [data-hpa="save"]'); A.wait_for_timeout(800)
     h=json.loads(W.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['help']; assert 'نص جديد للتجربة' in h['faq'][1]['a']['ar'], 'contenu enregistré'
     A.screenshot(path='/tmp/guide-admin.png', full_page=True)
-    C.bring_to_front(); C.wait_for_timeout(1000); C.click('#v-client .top [data-g="help"]'); C.fill('#gq','كيف بدفع'); C.click('#ghelp [data-g="ask"]'); C.wait_for_timeout(300)
+    C.bring_to_front(); C.wait_for_timeout(1000); C.click('#v-client .gnav [data-t="c-me"]'); C.click('#c-me .gmenu [data-g="help"]'); C.fill('#gq','كيف بدفع'); C.click('#ghelp [data-g="ask"]'); C.wait_for_timeout(300)
     assert 'نص جديد للتجربة' in C.inner_text('#gmsgs'), 'assistant utilise le nouveau texte'
     assert not errs, errs; b.close(); print('OK tguide')
