@@ -36,7 +36,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent | 1 min |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant | 1 min |
 | Règles | Console › Règles, recoller la copie de l'étape 2, Publier. **En premier** si l'on revient aussi à l'ancien site | 2 min |
-| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`cb978fcc` ou plus récent) | 5 min |
+| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`cb978fc8` ou plus récent) | 5 min |
 | Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
 | Tout | dans l'ordre : règles, site, serveur | 10 min |
 

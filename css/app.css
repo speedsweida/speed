@@ -1678,3 +1678,4 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
 .cx .stlist .fchips button.on{color:var(--ink)!important}
 
 #v-pro .seekc small .sdn,.drvui #v-pro .seekc small .sdn{font-size:inherit!important;display:inline}
+.seekr>b,.seekr>small{display:block}
