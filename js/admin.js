@@ -104,8 +104,10 @@ export function initAdmin(ctx) {
   // le compte est marqué « supprimé » (deleted/{uid}) : il ne peut plus se réinscrire ni commander. Les commandes passées restent pour la comptabilité.
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
-    await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+    // Fleet retirement is atomic; on failure leave the remaining account intact.
+    const retired = await st.retireFleet(uid, ctx.uid());
+    if (!retired) await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }, 'set');
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('ids', uid),
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
@@ -952,7 +954,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v29-2026-12-15').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v30-2026-12-16').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });

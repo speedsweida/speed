@@ -409,7 +409,7 @@ const SAMPLES = [
   { id: 'r4', cui: 'sweets', n: ['Mansaf maison', 'منسف بيتي'], at: 'soueida-hay-al-mashfa', m: [[['Mansaf (1 pers.)', 'منسف (شخص واحد)'], 6], [['Kebbé', 'كبة'], 3], [['Knafeh', 'كنافة'], 2]] }];
 const L_ = a => a[lang === 'ar' ? 1 : 0];
 let restos = [];
-let acct = null, proSt = (() => { try { return localStorage.getItem('osgo-prost') || null; } catch (e) { return null; } })(), restoSt = null; const restoStC = (() => { try { return localStorage.getItem('osgo-restost') || null; } catch (e) { return null; } })(); const fleetTag = new Set();
+let acct = null, proSt = (() => { try { return localStorage.getItem('osgo-prost') || null; } catch (e) { return null; } })(), restoSt = null; const restoStC = (() => { try { return localStorage.getItem('osgo-restost') || null; } catch (e) { return null; } })();
 // un restaurant déjà enregistré (fiche restos existante) n'a pas à refaire l'inscription, même si sa fiche privée est incomplète
 // ---- employés de restaurant : un compte « staff » travaille pour le restaurant rid, avec des droits séparés
 let FST = (() => { try { return JSON.parse(localStorage.getItem('osgo-fstaff') || 'null'); } catch (e) { return null; } })();
@@ -498,7 +498,7 @@ let RC = {}, RD = {}, myAv = '', avTry = false, lastInc = null; const dphDone = 
 let cstep = 'pick', toPin = null, pinT = 'to', mapHooked = false, pinFrozen = false, viewKey = '';
 let store, UID, svc = 'taxi', cart = {}, sel = null, myPos = null, gpsWatch = null, lastSent = null, live = null, liveAt = 0;
 let openStop = null, offStop = null, openKey = "", openAll = false;
-const W = { mine: [], open: [], pro: [], all: [], act: [], resto: [], fleet: [], offd: [] }; let orders = [], offers = [], offA = [], offB = [], pros = [];
+const W = { mine: [], open: [], pro: [], all: [], act: [], resto: [], offd: [] }; let orders = [], offers = [], offA = [], offB = [], pros = [];
 let comm = +(ls.get('osgo-comm') || COMMISSION);
 // commission sur les restaurants (sur le prix des plats) : réglage à part, par défaut la même que la commission générale
 const rcomm = rid => { if (rid) { const r = (typeof restos !== 'undefined' ? restos : []).find(x => x.id === rid); if (r && r.comm != null && r.comm !== '' && !isNaN(+r.comm)) return Math.min(50, Math.max(0, +r.comm)); } return cfg && cfg.rcomm != null ? +cfg.rcomm : comm; };
@@ -522,7 +522,7 @@ const coarse = v => Math.round(v * 250) / 250; // ≈ 400 m
 const prosPos = p => p.cl && p.cl.lat != null && inZone(p.cl) ? { lat: p.cl.lat, lon: p.cl.lon } : p.lat != null && inZone(p) ? { lat: p.lat, lon: p.lon } : P[p.at] ? { lat: P[p.at].lat, lon: P[p.at].lon } : null;
 
 function mergeOrders() {
-  orders = mergeLists([W.all, W.act, W.open, W.offd, W.mine, W.job, W.pro, W.rcur, W.resto, W.fleet], o => !!P[o.from]).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  orders = mergeLists([W.all, W.act, W.open, W.offd, W.mine, W.job, W.pro, W.rcur, W.resto], o => !!P[o.from]).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // (supprimé : un seul client sans chauffeur pendant 90 s déclenchait « heure de pointe : beaucoup de clients attendent » chez tous
   //  les chauffeurs. Seule l'équipe peut maintenant envoyer ce signal)
   orders.forEach(o => { if (o.cid === UID && o.pay === 'wallet' && o.paid !== 'wallet' && o.pid && [1, 2, 3].includes(o.status) && o.total && !autoPaid.has(o.id)) { autoPaid.add(o.id); WAL.payNow(o); } });
@@ -1028,8 +1028,7 @@ let pmZone = null;
 function renderPro() {
   jobSync();
   if (isReg('pro')) walBox('#pfleet', driverFleetHtml(lang, esc, me), 'f' + lang + (me.fleet || '') + (me.fleetName || ''));
-  // courses d'un chauffeur de flotte : marquées pour que le propriétaire de la flotte les voie
-  if (isReg('pro') && me.fleet) orders.filter(o => o.pid === UID && [1, 2, 3].includes(o.status) && o.fleet !== me.fleet && !fleetTag.has(o.id)).forEach(o => { fleetTag.add(o.id); put('orders', o.id, { fleet: me.fleet }, true); });
+  // Attribution Fleet figée à la prise de mission : ne jamais rattacher les anciennes courses.
   if (isReg('pro')) { const sk = 's' + lang + STM.key() + orders.filter(o => o.pid === UID && o.status === 3).length; walBox('#pstm', STM.listHtml(UID, 'pro'), sk); walBox('#pstm2', STM.listHtml(UID, 'pro'), sk); }
   if (isReg('pro')) walBox('#pwal', WAL.proCard(), 'p' + lang + WAL.bal() + JSON.stringify(WALk()));
   const locked = isReg('pro'); $('#pskills').parentElement.hidden = locked; $('#pveh').closest('label').hidden = locked; let pl = $('#plock'); if (!pl) { pl = document.createElement('p'); pl.id = 'plock'; pl.className = 'note'; $('#pveh').closest('label').after(pl); } pl.hidden = !locked; pl.textContent = locked ? `${(me.skills || []).map(k => T[lang].sk[k]).join(', ')} · ${T[lang].vehs[me.veh] ?? ''}. ${t('vehLocked')}` : '';
@@ -1858,7 +1857,7 @@ const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => {
   afterEarn: () => {}, afterProfile: () => { try { renderSupport(); renderTickets(); } catch (e) {} } }); });
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
 let FLEET = { render: () => {}, start: () => {} };
-const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ ctrBtn: () => CTR && CTR.has() ? `<button type="button" class="fghost" data-ctr="open">📄 ${esc(CTR.label())}</button>` : '', rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
+const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ ctrBtn: () => CTR && CTR.has() ? `<button type="button" class="fghost" data-ctr="open">📄 ${esc(CTR.label())}</button>` : '', rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orderPlaceOk: id => !!P[id], money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
   weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
@@ -2086,7 +2085,16 @@ document.addEventListener('click', async e => {
   if (a === 'rev') { const o = orders.find(x => x.id === id), ta = document.querySelector(`[data-rev="${CSS.escape(id)}"]`), txt = ta ? ta.value.trim().slice(0, 300) : '';
     if (o && o.rating && txt) { b.disabled = true; const ok = await put('reviews', id, { oid: id, cid: UID, pid: o.pid, pname: o.pname || '', fleet: o.fleet || '', stars: o.rating, txt, at: Date.now() }); if (ok) put('orders', id, { rev: true }, true); else b.disabled = false; } }
   if (a === 'del') { try { await store.del('orders', id); } catch (e) {} }
-  if (a === 'choose') { const f = offers.find(x => x.id === b.dataset.f); if (f) put('orders', id, { status: 1, pid: f.pid, pname: f.pname, pveh: f.pveh ?? '', pav: f.pav || '', total: f.price, offer: f.id, ...(f.when ? { appt: f.when } : {}) }, true); }
+  if (a === 'choose') { const f = offers.find(x => x.id === b.dataset.f); if (f) {
+    b.disabled = true;
+    try {
+      const pro = await store.get('pros', f.pid);
+      if (!pro && store.mode === 'firebase') throw new Error('provider-unavailable');
+      const fleet = pro && typeof pro.fleet === 'string' ? pro.fleet : '';
+      const ok = await put('orders', id, { status: 1, pid: f.pid, pname: f.pname, pveh: f.pveh ?? '', pav: f.pav || '', total: f.price, offer: f.id, fleet, ...(f.when ? { appt: f.when } : {}) }, true);
+      if (!ok) b.disabled = false;
+    } catch (e) { console.warn('quote selection', e); b.disabled = false; alert(t('refused')); }
+  } }
   if (a === 'take') { b.disabled = true; let ok = false; const ids = (b.dataset.grp || id).split(',').filter(Boolean);
     for (const tid of ids) { try { const o0 = orders.find(x => x.id === tid), stk = !!(o0 && o0.disp && o0.disp.stack); const r = await store.take(tid, { ts: { ...((o0 && o0.ts) || {}), s1: Date.now() }, status: 1, pid: UID, pname: me.name, pveh: me.veh, pav: myAv || '', ...(me.fleet ? { fleet: me.fleet } : {}), ...(stk ? { stack: true, stackPct: Math.min(100, Math.max(10, Math.round(+o0.disp.sp || stackPct()))) } : {}) }); if (r) { pushEv('order', tid); if (o0 && o0.service === 'taxi') attachCard(tid); } if (tid === ids[0]) ok = r; }
       catch (e) { console.warn(e); window.__takeErr = { id: tid, code: (e && e.code) || String(e), at: Date.now() };
@@ -2739,8 +2747,13 @@ route_();
   // Sans « app » (page d'accueil, administration, liens #…) : tout comme avant. Économise ~15 lectures à chaque ouverture de Speed Go.
   const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go' };
   if (NEED.fleet) { fleetStartId = FST ? FST.fleet : UID; FLEET.start(fleetStartId); }
-  if (FST || acctRole() === 'fstaff') store.watchDoc('fstaff', UID, d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
-    const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
+  // Only a server-confirmed membership may update the routing hint or trigger a reload.
+  // Unavailable is not deletion; Fleet independently locks its restricted views.
+  if (FST || acctRole() === 'fstaff') store.watchVerifiedDoc('fstaff', UID, d => {
+    if (typeof store.currentUid === 'function' && store.currentUid() !== UID) return;
+    if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
+    if (d.id !== UID || typeof d.fleet !== 'string' || !d.fleet || !Array.isArray(d.perms)) return;
+    const n = { fleet: d.fleet, perms: d.perms, name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); }, () => {});
   if (NEED.stm) STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
   if (NEED.pro || NEED.resto) store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
   store.watchDoc('pros', UID, d => {
@@ -2793,7 +2806,7 @@ route_();
   store.watch('offers', [['cid', '==', UID]], d => { offA = d; mergeOrders(); });
   store.watch('offers', [['pid', '==', UID]], d => { offB = d; mergeOrders(); });
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
-  if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
+  // Fleet order streams are isolated inside initFleet; never merge them into participant orders.
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
   store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})

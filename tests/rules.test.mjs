@@ -1,11 +1,923 @@
 // Tests des règles Firestore (portefeuille, verrouillage des infos) : lancés sur GitHub Actions avec l'émulateur
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { createRequire } from 'node:module';
+import { selfTest as snapshotSelfTest, captureSnapshot, captureHierarchyDocuments, inventoryHierarchy, makePinnedQueryReader, verifyRestoredContent, planFleetWrites, verifyFleetSplit, demoFleetMigrationStep, planFleetHierarchyResume, verifyFleetHierarchySplit } from '../scripts/fleet_snapshot_core.mjs';
+import { sealSnapshot, openSnapshot } from '../scripts/fleet_snapshot_crypto.mjs';
+import { applyFleetProjectionGroupInTransaction, projectionSelfTest, reconcileFleetOrderInTransaction, applyFleetProjectionPatchInTransaction, verifyFleetOrderProjection, verifyFleetOrderInventory } from '../scripts/fleet_order_projection.mjs';
 const env = await initializeTestEnvironment({ projectId: 'speed-test', firestore: { rules: readFileSync('../firestore.rules', 'utf8').replace(/function ownerUid\(\) \{ return '[^']*'; \}/, "function ownerUid() { return 'boss'; }"), host: '127.0.0.1', port: 8080 } });
 let pass = 0, fail = 0;
 function t2(name, c, x) { c ? pass++ : fail++; console.log(c ? '✓' : '✗', name, c ? '' : JSON.stringify(x)); }
 async function t(name, p, ok) { try { await (ok ? assertSucceeds(p) : assertFails(p)); pass++; console.log('✓', name); } catch (e) { fail++; console.log('✗', name, '\n   ', e.message.split('\n')[0]); } }
+// Offline typed snapshot fixture checks; no production access.
+try { t2('fleet snapshot: all 15 offline fixture assertions pass', (await snapshotSelfTest()) === 15); }
+catch { t2('fleet snapshot: offline fixture checks failed', false); }
+
+// Pure order projection contract (no production access; not yet wired to live writers).
+try { t2('fleet order projection: 24 offline fixture assertions pass', projectionSelfTest() === 24); }
+catch { t2('fleet order projection: fixture assertions failed', false); }
+
+
+// Projection transaction integration: emulator-only fixtures, no application writer.
+// The destination collection intentionally has no client access rule yet. The
+// verified attribution is supplied separately and never inferred from pros.
+{
+  const id='fleet-projection-tx-fixture', places=new Set(['soueida-centre','shahba']);
+  const source={fleet:'fixture-original',pid:'fixture-driver',status:1,service:'taxi',
+    from:'soueida-centre',to:'shahba',createdAt:10,km:2.5,total:90,fee:12};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore(), src=db.doc('orders/'+id), dst=db.doc('fleetorderops/'+id);
+    const reconcile=(expectedFleet, interrupt=false)=>db.runTransaction(async tx=>{
+      const action=await reconcileFleetOrderInTransaction(tx,{sourceRef:src,projectionRef:dst,id,expectedFleet,knownPlaces:places});
+      if(interrupt) throw new Error('simulated interruption before commit');
+      return action;
+    });
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    try{
+      await src.set(source);
+      const scoped=(overrides)=>db.runTransaction(tx=>reconcileFleetOrderInTransaction(tx,{sourceRef:src,projectionRef:dst,id,expectedFleet:source.fleet,knownPlaces:places,...overrides}));
+      t2('fleet projection adapter: refuses source as destination',await rejects(()=>scoped({projectionRef:src})));
+      t2('fleet projection adapter: refuses different document id',await rejects(()=>scoped({projectionRef:db.doc('fleetorderops/other-fixture')})));
+      t2('fleet projection adapter: refuses omitted attribution',await rejects(()=>scoped({expectedFleet:undefined})));
+      t2('fleet projection adapter: scope failures leave source unchanged and no destination',isDeepStrictEqual((await src.get()).data(),source)&&!(await dst.get()).exists&&!(await db.doc('fleetorderops/other-fixture').get()).exists);
+      t2('fleet projection transaction: interruption leaves no destination and source intact',
+        await rejects(()=>reconcile(source.fleet,true)) && !(await dst.get()).exists && isDeepStrictEqual((await src.get()).data(),source));
+      t2('fleet projection transaction: unverified attribution cannot create projection',
+        await rejects(()=>reconcile('fixture-other')) && !(await dst.get()).exists);
+      // A caller-side catalog mutation during a read must not allow free text
+      // into a projection. The original source is not repaired or overwritten.
+      const unknown='fixture-untrusted-locality', latePlaces=new Set(places);
+      const untrusted={...source,from:unknown};
+      await src.set(untrusted);
+      const lateReconcile=()=>db.runTransaction(tx=>reconcileFleetOrderInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src)latePlaces.add(unknown);return snap;},
+        set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleet:source.fleet,knownPlaces:latePlaces}));
+      t2('fleet projection transaction: late catalog addition cannot admit a free-text origin',
+        await rejects(lateReconcile)&&latePlaces.has(unknown)&&!(await dst.get()).exists&&
+        isDeepStrictEqual((await src.get()).data(),untrusted));
+      await src.set(source);
+      const outcomes=await Promise.all([reconcile(source.fleet),reconcile(source.fleet)]);
+      const active=(await dst.get()).data();
+      t2('fleet projection transaction: concurrent retries create one exact projection',
+        outcomes.includes('create')&&outcomes.includes('noop')&&verifyFleetOrderProjection(id,source,active,places));
+      t2('fleet projection transaction: source and financial values untouched',
+        isDeepStrictEqual((await src.get()).data(),source)&&!Object.hasOwn(active,'total')&&!Object.hasOwn(active,'fee'));
+      // A financial-only update must not cause a projection write or leak any
+      // new amounts, even when both documents are read in a transaction.
+      await src.update({total:120,fee:15,tip:5,paid:'wallet'});
+      const financialOnly=(await src.get()).data();
+      t2('fleet projection transaction: financial-only changes are a noop',
+        await reconcile(source.fleet)==='noop');
+      t2('fleet projection transaction: financial-only changes preserve exact projection and source',
+        isDeepStrictEqual((await dst.get()).data(),active)&&
+        isDeepStrictEqual((await src.get()).data(),financialOnly)&&
+        verifyFleetOrderProjection(id,financialOnly,active,places));
+      const finished={...financialOnly,status:3,doneAt:20};
+      await src.set(finished);
+      t2('fleet projection transaction: completion replaces rather than merges route fields',
+        await reconcile(source.fleet)==='replace'&&verifyFleetOrderProjection(id,finished,(await dst.get()).data(),places));
+      t2('fleet projection transaction: repeat is idempotent',await reconcile(source.fleet)==='noop');
+      const stable=(await dst.get()).data();
+      // Exercise the inventory gate against actual emulator query results.
+      // These collections are isolated at this point in the test suite. This
+      // is NOT a pinned production inventory or a proof of historical ownership.
+      const inventory = async () => {
+        const [sources, projections] = await Promise.all([
+          db.collection('orders').where('fleet','==',source.fleet).get(),
+          db.collection('fleetorderops').where('fleet','==',source.fleet).get()
+        ]);
+        return [sources.docs.map(d=>[d.id,d.data()]),projections.docs.map(d=>[d.id,d.data()])];
+      };
+      const gate = async () => {
+        const [sources, projections] = await inventory();
+        return verifyFleetOrderInventory(sources,projections,[[id,source.fleet]],places);
+      };
+      t2('fleet inventory emulator: exact query result passes gate',
+        isDeepStrictEqual(await gate(),{orders:1,projected:1,unattributed:0}));
+      await dst.delete();
+      t2('fleet inventory emulator: omitted projection fails gate',await rejects(gate));
+      await dst.set({...stable,total:123});
+      t2('fleet inventory emulator: leaked amount fails gate',await rejects(gate));
+      await dst.set(stable);
+      const orphan=db.doc('fleetorderops/'+id+'-orphan');
+      try {
+        await orphan.set({...stable,id:id+'-orphan'});
+        t2('fleet inventory emulator: orphan query result fails gate',await rejects(gate));
+      } finally {await orphan.delete();}
+      await dst.set({...stable,status:1});
+      t2('fleet inventory emulator: stale status fails gate',await rejects(gate));
+      await dst.set(stable);
+      t2('fleet inventory emulator: recheck passes without changing source',
+        isDeepStrictEqual(await gate(),{orders:1,projected:1,unattributed:0}) &&
+        isDeepStrictEqual((await src.get()).data(),finished));
+      // Until an atomic live writer and read rules are approved, even Fleet
+      // owners and their employees must not consume this prototype collection.
+      await db.doc('fleets/'+source.fleet).set({status:'approved'});
+      for(const perm of ['accounts','drivers','map','vehicles']) {
+        await db.doc('fstaff/fixture-projection-'+perm).set({fleet:source.fleet,perms:[perm]});
+      }
+      try {
+        for(const actor of [source.fleet,...['accounts','drivers','map','vehicles'].map(p=>'fixture-projection-'+p)]) {
+          const user=env.authenticatedContext(actor).firestore();
+          await t('fleet projection staging: deny direct access '+actor,user.doc('fleetorderops/'+id).get(),false);
+          await t('fleet projection staging: deny scoped query '+actor,user.collection('fleetorderops').where('fleet','==',source.fleet).get(),false);
+        }
+      } finally {
+        for(const perm of ['accounts','drivers','map','vehicles']) await db.doc('fstaff/fixture-projection-'+perm).delete();
+        await db.doc('fleets/'+source.fleet).delete();
+      }
+      await src.update({fleet:'fixture-other'});
+      t2('fleet projection transaction: historical mismatch rejected even with new attribution',
+        await rejects(()=>reconcile('fixture-other'))&&isDeepStrictEqual((await dst.get()).data(),stable));
+      await src.delete();
+      t2('fleet projection transaction: orphan rejected without deleting projection',
+        await rejects(()=>reconcile(null))&&isDeepStrictEqual((await dst.get()).data(),stable));
+      // Candidate collection is private by default until explicit rules and
+      // migration have been designed; this is not a test of final Fleet access.
+      const client=env.authenticatedContext('fixture-unrelated').firestore();
+      await t('fleet projection transaction: no client read of prototype collection',client.doc('fleetorderops/'+id).get(),false);
+      await t('fleet projection transaction: no client write of prototype collection',client.doc('fleetorderops/'+id).set(stable),false);
+    }catch{t2('fleet projection transaction: emulator integration failed',false);}
+    finally{await dst.delete();await src.delete();}
+  });
+}
+
+// Atomic lifecycle candidate: privileged, synthetic emulator only. The actual
+// application writers and rules are deliberately unchanged pending cutover design.
+{
+  const id='fleet-atomic-lifecycle-fixture', fleet='fixture-atomic-fleet';
+  const places=new Set(['soueida-centre','shahba']);
+  const initial={status:0,service:'taxi',createdAt:10,from:'soueida-centre',to:'shahba',
+    total:91,fee:13,tip:5,paid:'cash'};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore(),src=db.doc('orders/'+id),dst=db.doc('fleetorderops/'+id);
+    const apply=(patch,before,after,interrupt=false,overrides={})=>db.runTransaction(async tx=>{
+      const action=await applyFleetProjectionPatchInTransaction(tx,{
+        sourceRef:src,projectionRef:dst,id,expectedFleetBefore:before,expectedFleetAfter:after,knownPlaces:places,patch,...overrides});
+      if(interrupt)throw new Error('fixture interruption before commit');
+      return action;
+    });
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    const source=async()=>(await src.get()).data();
+    const projection=async()=>(await dst.get()).data();
+    const assignment={status:1,pid:'fixture-atomic-driver',fleet};
+    try {
+      await src.set(initial);
+      t2('fleet atomic lifecycle: refuses invalid projection scope',
+        await rejects(()=>apply(assignment,null,fleet,false,{projectionRef:src})));
+      t2('fleet atomic lifecycle: unverified attribution rejected',
+        await rejects(()=>apply(assignment,null,'other-fleet')));
+      t2('fleet atomic lifecycle: interrupted initial assignment is atomic',
+        await rejects(()=>apply(assignment,null,fleet,true))&&isDeepStrictEqual(await source(),initial)&&!(await dst.get()).exists);
+      t2('fleet atomic lifecycle: assignment commits source and projection together',
+        await apply(assignment,null,fleet)==='create'&&verifyFleetOrderProjection(id,await source(),await projection(),places));
+      const active=await source(),activeProjection=await projection();
+      t2('fleet atomic lifecycle: assignment preserves all financial source fields',
+        isDeepStrictEqual(active,{...initial,...assignment})&&
+        ['total','fee','tip','paid'].every(k=>!Object.hasOwn(activeProjection,k)));
+      t2('fleet atomic lifecycle: financial patch rejected without writes',
+        await rejects(()=>apply({total:99},fleet,fleet))&&isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      t2('fleet atomic lifecycle: transfer and driver change rejected without writes',
+        await rejects(()=>apply({fleet:'other-fleet'},fleet,'other-fleet'))&&
+        await rejects(()=>apply({pid:'other-driver'},fleet,fleet))&&
+        isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      await dst.set({...activeProjection,status:2});
+      t2('fleet atomic lifecycle: stale projection fails closed',
+        await rejects(()=>apply({status:2},fleet,fleet))&&isDeepStrictEqual(await source(),active));
+      await dst.set(activeProjection);
+      t2('fleet atomic lifecycle: interrupted progression changes neither document',
+        await rejects(()=>apply({status:2},fleet,fleet,true))&&isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      t2('fleet atomic lifecycle: accessor patch rejected without writes',
+        await rejects(()=>apply({get status(){return 2;}},fleet,fleet))&&
+        isDeepStrictEqual(await source(),active)&&isDeepStrictEqual(await projection(),activeProjection));
+      const unknown='fixture-untrusted-locality', latePlaces=new Set(places);
+      const lateApply=()=>db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src)latePlaces.add(unknown);return snap;},
+        update:(...args)=>tx.update(...args),set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:latePlaces,patch:{to:unknown}}));
+      t2('fleet atomic lifecycle: late catalog addition cannot admit a free-text destination',
+        await rejects(lateApply)&&latePlaces.has(unknown)&&isDeepStrictEqual(await source(),active)&&
+        isDeepStrictEqual(await projection(),activeProjection));
+      const mutablePatch={status:2};
+      const mutableAction=await db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:async ref=>{const snap=await tx.get(ref);if(ref===src){mutablePatch.status=3;mutablePatch.total=999;}return snap;},
+        update:(...args)=>tx.update(...args),set:(...args)=>tx.set(...args)
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:places,patch:mutablePatch}));
+      t2('fleet atomic lifecycle: progression uses the validated scalar snapshot after an asynchronous read',
+        mutableAction==='replace'&&mutablePatch.total===999&&
+        isDeepStrictEqual(await source(),{...active,status:2})&&
+        verifyFleetOrderProjection(id,await source(),await projection(),places));
+      t2('fleet atomic lifecycle: mutated financial field never reaches the projection',
+        !Object.hasOwn(await projection(),'total')&&(await source()).total===initial.total);
+      t2('fleet atomic lifecycle: completion clears route from projection only',
+        await apply({status:3,doneAt:20},fleet,fleet)==='replace'&&
+        verifyFleetOrderProjection(id,await source(),await projection(),places)&&
+        !Object.hasOwn(await projection(),'from')&&(await source()).from===initial.from&&
+        ['total','fee','tip','paid'].every(k=>Object.is((active)[k],initial[k])));
+      const finished=await source(),finalProjection=await projection();
+      t2('fleet atomic lifecycle: completion leaves financial source fields intact',
+        ['total','fee','tip','paid'].every(k=>Object.is(finished[k],initial[k])));
+      let replayWrites=0;
+      const replayAction=await db.runTransaction(tx=>applyFleetProjectionPatchInTransaction({
+        get:ref=>tx.get(ref),update:(...args)=>{replayWrites++;return tx.update(...args);},
+        set:(...args)=>{replayWrites++;return tx.set(...args);}
+      },{sourceRef:src,projectionRef:dst,id,expectedFleetBefore:fleet,expectedFleetAfter:fleet,knownPlaces:places,patch:{status:3,doneAt:20}}));
+      t2('fleet atomic lifecycle: repeated completion is idempotent',
+        replayAction==='noop'&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+      t2('fleet atomic lifecycle: repeated completion schedules zero writes',replayWrites===0);
+      t2('fleet atomic lifecycle: terminal reopening rejected',
+        await rejects(()=>apply({status:1},fleet,fleet))&&isDeepStrictEqual(await source(),finished)&&isDeepStrictEqual(await projection(),finalProjection));
+    }catch{t2('fleet atomic lifecycle: emulator integration failed',false);}
+    finally{await dst.delete();await src.delete();}
+  });
+}
+
+// Group orchestration candidate: synthetic emulator, not the live dispatch writer.
+{
+  const ids=['fleet-group-fixture-a','fleet-group-fixture-b'];
+  const fleet='fixture-group-fleet', places=new Set(['soueida-centre','shahba']);
+  const initial={status:0,service:'food',createdAt:10,from:'soueida-centre',to:'shahba',total:91,fee:13,tip:5,paid:'cash'};
+  const assignment={status:1,pid:'fixture-group-driver',fleet};
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    const entries=ids.map(id=>({id,sourceRef:db.doc('orders/'+id),projectionRef:db.doc('fleetorderops/'+id),
+      expectedFleetBefore:null,expectedFleetAfter:fleet,patch:assignment}));
+    const snapshot=async()=>Promise.all(entries.map(async e=>[(await e.sourceRef.get()).data(),(await e.projectionRef.get()).data()]));
+    const rejects=async fn=>{try{await fn();return false}catch{return true}};
+    let writes=0, reads=0;
+    const run=(group=entries,interrupt=false)=>db.runTransaction(async tx=>{
+      const result=await applyFleetProjectionGroupInTransaction({
+        get:ref=>{reads++;return tx.get(ref)},
+        update:(...args)=>{writes++;return tx.update(...args)},
+        set:(...args)=>{writes++;return tx.set(...args)}
+      },group,places);
+      if(interrupt)throw new Error('fixture interruption');
+      return result;
+    });
+    try {
+      for(const e of entries)await e.sourceRef.set(initial);
+      const start=await snapshot();
+      t2('fleet group: duplicate order rejected before reads or writes',
+        await rejects(()=>run([entries[0],entries[0]]))&&reads===0&&writes===0);
+      t2('fleet group: financial patch on later member schedules no real writes',
+        await rejects(()=>run([entries[0],{...entries[1],patch:{...assignment,total:999}}]))&&
+        writes===0&&isDeepStrictEqual(await snapshot(),start));
+      await entries[1].projectionRef.set({id:ids[1],fleet,status:1});
+      const stale=await snapshot();
+      t2('fleet group: stale later projection schedules no real writes',
+        await rejects(()=>run())&&writes===0&&isDeepStrictEqual(await snapshot(),stale));
+      await entries[1].projectionRef.delete();
+      t2('fleet group: interrupted transaction commits neither member',
+        await rejects(()=>run(entries,true))&&isDeepStrictEqual(await snapshot(),start));
+      const result=await run(), after=await snapshot();
+      t2('fleet group: both members commit with exact operational projections',
+        isDeepStrictEqual(result,['create','create'])&&after.every(([src,dst],i)=>
+          isDeepStrictEqual(src,{...initial,...assignment})&&verifyFleetOrderProjection(ids[i],src,dst,places)));
+      t2('fleet group: both financial sources unchanged, no finance in projections',
+        after.every(([src,dst])=>['total','fee','tip','paid'].every(k=>Object.is(src[k],initial[k])&&!Object.hasOwn(dst,k))));
+      writes=0;
+      const replay=await run(entries.map(e=>({...e,expectedFleetBefore:fleet})));
+      t2('fleet group: replay of already applied patches schedules no writes',
+        isDeepStrictEqual(replay,['noop','noop'])&&writes===0&&isDeepStrictEqual(await snapshot(),after));
+    }catch{t2('fleet group: emulator integration failed',false);}
+    finally{for(const e of entries){await e.projectionRef.delete();await e.sourceRef.delete();}}
+  });
+}
+
+// Restoration integration fixture. All requests are hard-coded to the same local
+// emulator project as initializeTestEnvironment above. No production adapter,
+// credentials, persistent files or network destination other than loopback.
+{
+  const root = 'projects/speed-test/databases/(default)/documents';
+  const base = 'http://127.0.0.1:8080/v1/' + root;
+  const relative = 'fleetaccounts/snapshot-restore-fixture';
+  const name = root + '/' + relative;
+  const fixture = {
+    share: {integerValue: '0'},
+    hmax: {nullValue: null},
+    shares: {mapValue: {fields: {example: {doubleValue: 1.25}}}},
+    exp: {arrayValue: {values: [{stringValue: 'اختبار'}, {integerValue: '9223372036854775807'}]}},
+    contracts: {mapValue: {fields: {
+      signed: {timestampValue: '2026-01-02T03:04:05.123456Z'},
+      evidence: {bytesValue: 'AAEC/w=='},
+      point: {geoPointValue: {latitude: 1, longitude: 2}},
+      ref: {referenceValue: root + '/pros/fixture-only'}
+    }}}
+  };
+  const key = randomBytes(32);
+  let plain, decrypted, created = false;
+  const rest = async (suffix, body, method = 'POST') => {
+    const response = await fetch(base + suffix, {
+      method, headers: {Authorization: 'Bearer owner', 'Content-Type': 'application/json'},
+      ...(body === undefined ? {} : {body: JSON.stringify(body)})
+    });
+    if (!response.ok) throw new Error('emulator HTTP ' + response.status);
+    return response.json();
+  };
+  const read = async () => {
+    const result = await rest(':batchGet', {documents: [name]});
+    const entry = Array.isArray(result) && result.find(x => x.found && x.found.name === name);
+    if (!entry || !entry.readTime) throw new Error('fixture document absent');
+    return entry;
+  };
+  const snap = entry => captureSnapshot({root, scope: ['fleetaccounts'], readTime: entry.readTime,
+    // This is a one-document fixture adapter, not a collection-wide backup.
+    readPage: async () => ({documents: [entry.found]})
+  });
+  const putNew = fields => rest(':commit', {writes: [{update: {name, fields}, currentDocument: {exists: false}}]});
+  try {
+    await putNew(fixture);
+    created = true;
+    const before = await snap(await read());
+    plain = Buffer.from(JSON.stringify(before));
+    const envelope = sealSnapshot(plain, key, 'speed-test/emulator-restore-fixture');
+    decrypted = openSnapshot(envelope, key, 'speed-test/emulator-restore-fixture');
+    const recovered = JSON.parse(decrypted.toString('utf8'));
+    let conflict = false;
+    try { await putNew(recovered.collections.fleetaccounts[0].fields); } catch { conflict = true; }
+    t2('fleet snapshot: restore refuses an existing destination', conflict && verifyRestoredContent(before, await snap(await read())));
+    await rest('/' + relative, undefined, 'DELETE');
+    await putNew(recovered.collections.fleetaccounts[0].fields);
+    const after = await snap(await read());
+    t2('fleet snapshot: emulator authenticated restore preserves exact typed fields', verifyRestoredContent(before, after));
+    await env.withSecurityRulesDisabled(async c => {
+      const absent = await c.firestore().doc('fleets/snapshot-restore-fixture').get();
+      t2('fleet snapshot: restoration never writes a public fleet document', !absent.exists);
+    });
+  } catch {
+    t2('fleet snapshot: emulator restoration integration failed', false);
+  } finally {
+    key.fill(0); plain?.fill(0); decrypted?.fill(0);
+    if (created) await env.withSecurityRulesDisabled(c => c.firestore().doc(relative).delete());
+  }
+}
+// Exercise the reusable demo migration step against the real loopback emulator.
+// The isolated demo project and explicit fixture paths are NOT a production
+// inventory. No deployment, marker, credentials or production endpoint.
+{
+  const root='projects/demo-speed-fleet-step/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/'+root;
+  const paths=['fleets/a','fleets/b','fleetaccounts/a','fleetaccounts/b','orders/o','fleets/a/history/x','fleetPrivacy/state'];
+  const names=paths.map(p=>root+'/'+p);
+  const scope=['fleets','fleetaccounts','orders','fleetPrivacy'];
+  const rest=async(suffix,body)=>{
+    const response=await fetch(base+suffix,{method:'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!response.ok)throw Error('demo step emulator HTTP '+response.status);
+    return response.json();
+  };
+  const write=writes=>rest(':commit',{writes});
+  const create=(p,fields)=>({update:{name:root+'/'+p,fields},currentDocument:{exists:false}});
+  const norm=t=>{
+    const m=typeof t==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(t);
+    if(!m)throw Error('invalid fixture timestamp');
+    return m[1]+'.'+(m[2]||'').padEnd(9,'0');
+  };
+  const capture=async()=>{
+    const first=await rest(':batchGet',{documents:[root+'/orders/o']});
+    if(!Array.isArray(first)||first.length!==1||first[0].found?.name!==root+'/orders/o')throw Error('missing fixture pin');
+    const readTime=first[0].readTime,pin=norm(readTime);
+    const rows=await rest(':batchGet',{documents:names,readTime});
+    if(!Array.isArray(rows)||rows.length!==names.length||
+      new Set(rows.map(r=>r.found?.name||r.missing)).size!==names.length||
+      rows.some(r=>!names.includes(r.found?.name||r.missing)||norm(r.readTime)!==pin||
+        Boolean(r.found)===Boolean(r.missing)))throw Error('invalid fixture capture');
+    return {version:1,root,scope,readTime,documents:rows.filter(r=>r.found).map(r=>r.found),missingParents:[]};
+  };
+  const share={integerValue:'0'}, exp={arrayValue:{values:[{integerValue:'9223372036854775807'}]}};
+  const rejects=async fn=>{try{await fn();return false}catch{return true}};
+  let commits=0,reads=0,stage='seed';
+  try{
+    const seed=()=>write([create('fleets/a',{share,status:{stringValue:'approved'}}),
+      create('fleets/b',{exp}),create('fleetaccounts/b',{exp}),
+      create('orders/o',{total:{integerValue:'99'}}),create('fleets/a/history/x',{note:{stringValue:'fixture'}})]);
+    await seed();
+    stage='backup';let original=await capture();
+    const run=(current,over={})=>demoFleetMigrationStep({original,current,
+      commitAtomic:async q=>{if(q.root!==root||q.writes.length!==2)throw Error('invalid demo write');commits++;return write(q.writes);},
+      captureCurrent:async()=>{reads++;return capture();},...over});
+    stage='ambiguous receipt';
+    const ambiguous=await rejects(()=>run(original,{commitAtomic:async q=>{commits++;await write(q.writes);throw Error('simulated lost response');}}));
+    const mid=await capture();
+    t2('fleet demo step REST: committed lost response requires reconciliation, no retry',ambiguous&&commits===1&&reads===0&&
+      planFleetHierarchyResume(original,mid).completed===1);
+    stage='resume';const outcome=await run(mid);
+    const final=await capture();
+    t2('fleet demo step REST: fresh resume completes exactly one pending pair',
+      isDeepStrictEqual(outcome,{completed:2,total:2,pending:0})&&verifyFleetHierarchySplit(original,final));
+    t2('fleet demo step REST: exact typed descendant and order values retained',final.documents.some(d=>d.name===root+'/fleets/a/history/x'&&d.fields.note.stringValue==='fixture')&&
+      final.documents.some(d=>d.name===root+'/orders/o'&&d.fields.total.integerValue==='99'));
+    const prevCommits=commits,prevReads=reads;
+    t2('fleet demo step REST: completed rerun performs no writes or reads',
+      (await run(final)).pending===0&&commits===prevCommits&&reads===prevReads);
+    t2('fleet demo step REST: no financial fields remain in operational fleet documents',
+      final.documents.filter(d=>d.name===root+'/fleets/a'||d.name===root+'/fleets/b').every(d=>
+        !['exp','share','shares','hmax','contracts'].some(k=>Object.hasOwn(d.fields||{},k))));
+    // Exercise writer-freeze violations in a separate disposable fixture.
+    // A fresh read cannot authorize continuing from an obsolete backup.
+    stage='seed stale case';
+    await write(names.map(name=>({delete:name})));
+    await seed();
+    original=await capture();
+    await run(original);
+    const stale=await capture();
+    stage='stale source';
+    // Force a real change and restore the typed value to test version equality.
+    await write([{update:{name:root+'/fleets/b',fields:{exp:{nullValue:null}}},updateMask:{fieldPaths:['exp']}}]);
+    await write([{update:{name:root+'/fleets/b',fields:{exp}},updateMask:{fieldPaths:['exp']}}]);
+    const fresh=await capture();
+    const oldReads=reads,oldCommits=commits;
+    const staleRejected=await rejects(()=>run(stale));
+    const afterStale=await capture();
+    const docs=s=>[...s.documents].sort((a,b)=>a.name.localeCompare(b.name));
+    t2('fleet demo step REST: stale source version rejects entire pair',
+      staleRejected&&reads===oldReads&&commits===oldCommits+1&&
+      planFleetHierarchyResume(original,afterStale).completed===1&&
+      isDeepStrictEqual(docs(fresh),docs(afterStale)));
+    stage='fresh snapshot after writer violation';
+    const beforeFreshCommits=commits;
+    const freshRejected=await rejects(()=>run(fresh));
+    t2('fleet demo step REST: fresh snapshot cannot bypass original backup version',
+      freshRejected&&commits===beforeFreshCommits&&reads===oldReads&&
+      isDeepStrictEqual(docs(fresh),docs(await capture())));
+  }catch{t2('fleet demo step REST: isolated emulator integration failed',false,{stage});}
+  finally{await write(names.map(name=>({delete:name})));}
+}
+
+// Exercise the exact REST write plans against Firestore, not only SDK transactions.
+{
+  const root = 'projects/speed-test/databases/(default)/documents';
+  const base = 'http://127.0.0.1:8080/v1/' + root;
+  const ids = ['plan-new-fixture', 'plan-existing-fixture', 'plan-stale-fixture', 'plan-conflict-fixture'];
+  const name = (collection, id) => root + '/' + collection + '/' + id;
+  const restoreIds = ['restore-batch-a-fixture', 'restore-batch-b-fixture'];
+  const names = [...ids,...restoreIds].flatMap(id => ['fleets','fleetaccounts'].map(col => name(col,id)));
+  const rest = async (suffix, body) => {
+    const response = await fetch(base + suffix, {method:'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!response.ok) throw new Error('emulator HTTP ' + response.status);
+    return response.json();
+  };
+  const write = writes => rest(':commit',{writes});
+  const newDoc = (col,id,fields) => ({update:{name:name(col,id),fields},currentDocument:{exists:false}});
+  const snap = async subset => {
+    const expectedNames = [...subset.flatMap(id => ['fleets','fleetaccounts'].map(col=>name(col,id))),name('fleetPrivacy','state')];
+    const rows = await rest(':batchGet',{documents:expectedNames});
+    if (!Array.isArray(rows) || rows.length !== expectedNames.length ||
+        new Set(rows.map(r=>r.found?.name || r.missing)).size !== expectedNames.length ||
+        rows.some(r=>!expectedNames.includes(r.found?.name || r.missing) || !r.readTime))
+      throw new Error('incomplete fixture read');
+    return captureSnapshot({root,scope:['fleets','fleetaccounts','fleetPrivacy'],readTime:rows[0].readTime,
+      readPage:async ({collection})=>({documents:rows.filter(r=>r.found?.name.startsWith(root+'/'+collection+'/')).map(r=>r.found)})});
+  };
+  const share = {integerValue:'0'}, exp = {arrayValue:{values:[{integerValue:'9223372036854775807'}]}};
+  const source = {status:{stringValue:'approved'},share,exp};
+  try {
+    await write(ids.map(id=>newDoc('fleets',id,source)).concat(newDoc('fleetaccounts',ids[1],{share,exp})));
+    const before = await snap(ids.slice(0,2));
+    const plans = planFleetWrites(before);
+    for (const plan of plans) await write(plan.writes);
+    const after = await snap(ids.slice(0,2));
+    t2('fleet REST plan: new and existing identical account migrate without loss', plans.length===2 && verifyFleetSplit(before,after));
+    t2('fleet REST plan: migrated documents need no further writes', planFleetWrites(after).length===0);
+
+    const stale = await snap([ids[2]]);
+    const stalePlan = planFleetWrites(stale)[0];
+    await write([{update:{name:name('fleets',ids[2]),fields:{status:{stringValue:'suspended'}}},updateMask:{fieldPaths:['status']}}]);
+    const changed = await snap([ids[2]]);
+    let rejected = false;
+    try { await write(stalePlan.writes); } catch { rejected = true; }
+    t2('fleet REST plan: stale source version rejects entire commit', rejected && verifyRestoredContent(changed,await snap([ids[2]])));
+    for (const plan of planFleetWrites(changed)) await write(plan.writes);
+    t2('fleet REST plan: fresh retry preserves concurrent operational change', verifyFleetSplit(changed,await snap([ids[2]])));
+
+    const conflict = await snap([ids[3]]);
+    const conflictPlan = planFleetWrites(conflict)[0];
+    await write([newDoc('fleetaccounts',ids[3],{share:{integerValue:'9'}})]);
+    const occupied = await snap([ids[3]]);
+    rejected = false;
+    try { await write(conflictPlan.writes); } catch { rejected = true; }
+    t2('fleet REST plan: competing destination rejects entire commit', rejected && verifyRestoredContent(occupied,await snap([ids[3]])));
+    let refusal = false;
+    try { planFleetWrites(occupied); } catch { refusal = true; }
+    t2('fleet REST plan: conflicting destination cannot be silently retried', refusal);
+    // Multi-document restoration of an already separated fleet snapshot.
+    // The test intentionally introduces an occupied destination and proves the
+    // whole create-only batch fails, including writes preceding the collision.
+    const operational = {status:{stringValue:'approved'}, vehicles:{arrayValue:{values:[]}}};
+    await write(restoreIds.flatMap(id=>[
+      newDoc('fleets',id,operational),
+      newDoc('fleetaccounts',id,{share,exp})
+    ]));
+    const saved = await snap(restoreIds);
+    const restoreKey = randomBytes(32);
+    let restorePlain, restoreDecoded;
+    try {
+      restorePlain = Buffer.from(JSON.stringify(saved));
+      const encrypted = sealSnapshot(restorePlain,restoreKey,'speed-test/restore-batch-fixture');
+      restoreDecoded = openSnapshot(encrypted,restoreKey,'speed-test/restore-batch-fixture');
+      const recovered = JSON.parse(restoreDecoded.toString('utf8'));
+      const restoreWrites = recovered.scope.flatMap(col=>recovered.collections[col].map(d=>({
+        update:{name:d.name,fields:d.fields || {}}, currentDocument:{exists:false}
+      })));
+      const restoreNames = restoreIds.flatMap(id=>['fleets','fleetaccounts'].map(col=>name(col,id)));
+      await write(restoreNames.map(n=>({delete:n})));
+      await write([newDoc('fleetaccounts',restoreIds[1],{share:{integerValue:'19'}})]);
+      const occupiedRestore = await snap(restoreIds);
+      let restoreRejected = false;
+      try { await write(restoreWrites); } catch { restoreRejected = true; }
+      t2('fleet restore batch: occupied destination rejects all writes without overwrite',
+        restoreRejected && verifyRestoredContent(occupiedRestore,await snap(restoreIds)));
+      await write([{delete:name('fleetaccounts',restoreIds[1])}]);
+      await write(restoreWrites);
+      const restored = await snap(restoreIds);
+      t2('fleet restore batch: encrypted multi-collection snapshot restored exactly',
+        restoreWrites.length===4 && verifyRestoredContent(saved,restored));
+      t2('fleet restore batch: operational documents remain free of private fields',
+        restored.collections.fleets.every(d=>!['exp','share','shares','hmax','contracts'].some(k=>Object.hasOwn(d.fields || {},k))));
+      restoreRejected=false;
+      try { await write(restoreWrites); } catch { restoreRejected=true; }
+      t2('fleet restore batch: retry refuses overwrite and preserves restored values',
+        restoreRejected && verifyRestoredContent(restored,await snap(restoreIds)));
+    } finally {
+      restoreKey.fill(0); restorePlain?.fill(0); restoreDecoded?.fill(0);
+    }
+  } catch {
+    t2('fleet REST plan: emulator integration failed',false);
+  } finally {
+    await env.withSecurityRulesDisabled(async ctx => {
+      const db = ctx.firestore(), batch = db.batch();
+      for (const n of names) batch.delete(db.doc(n.slice(root.length+1)));
+      await batch.commit();
+    });
+  }
+}
+// Real collection pagination / pinned-time proof. Unlike the preceding batchGet
+// fixtures, this exercises a paginated query and tests whether it really honors
+// readTime even when a new document is inserted between pages. Loopback only.
+{
+  const root='projects/speed-test/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/'+root;
+  const ids=['page-a-fixture','page-b-fixture','page-c-fixture'];
+  const names=ids.map(id=>root+'/fleetaccounts/'+id);
+  const fleetNames=ids.map(id=>root+'/fleets/'+id);
+  let stage='initialization', httpStatus=0, pages=0;
+  const rest=async(suffix,body)=>{
+    httpStatus=0;
+    const res=await fetch(base+suffix,{method:body===undefined?'GET':'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+      redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
+    httpStatus=res.status;
+    if(!res.ok)throw new Error('emulator list HTTP '+res.status);
+    return res.json();
+  };
+  const write=async names=>rest(':commit',{writes:names.map(name=>({
+    update:{name,fields:{share:{integerValue:'0'}}},currentDocument:{exists:false}
+  }))});
+  try {
+    stage='seed fixtures';
+    await write([...names.slice(0,2),...fleetNames.slice(0,2)]);
+    stage='read server pin';
+    const rows=await rest(':batchGet',{documents:[names[0]]});
+    const readTime=rows[0]?.readTime;
+    if(!readTime || rows[0]?.found?.name!==names[0])throw new Error('missing pin');
+    let inserted=false;
+    // Exercise the same reusable reader intended for the eventual administrative
+    // adapter, rather than duplicating its query and cursor implementation here.
+    // The injected transport is loopback-only, with fake fixture data.
+    const scope=['fleetaccounts','fleets'];
+    const requests=[];
+    const readPage=makePinnedQueryReader({root,scope,readTime,pageSize:1,
+      runQuery:async body=>{
+        if(body.readTime!==readTime)throw new Error('lost fixture pin');
+        stage=body.structuredQuery.startAt?'read subsequent pinned query':'read first pinned query';
+        const rows=await rest(':runQuery',body);
+        requests.push(body);
+        pages++;
+        if(!inserted){
+          stage='change concurrent fixtures';inserted=true;
+          await write([names[2],fleetNames[2]]);
+          await rest(':commit',{writes:[
+            {update:{name:names[1],fields:{share:{integerValue:'17'}}},updateMask:{fieldPaths:['share']}},
+            {delete:fleetNames[1]}
+          ]});
+        }
+        stage='validate returned page';
+        return rows;
+      }
+    });
+    const pinned=await captureSnapshot({root,scope:['fleetaccounts','fleets'],readTime,readPage});
+    t2('fleet snapshot query: reusable reader pins every request across both collections',
+      requests.length===pages && requests.every(r=>r.readTime===readTime && r.structuredQuery.limit===1 &&
+        r.structuredQuery.orderBy[0].field.fieldPath==='__name__' &&
+        (!r.structuredQuery.startAt || r.structuredQuery.startAt.before===false)) &&
+      scope.every(c=>requests.some(r=>r.structuredQuery.from[0].collectionId===c)));
+    const actual=pinned.collections.fleetaccounts.map(d=>d.name);
+    const fleetActual=pinned.collections.fleets.map(d=>d.name);
+    t2('fleet snapshot query: real multi-page capture',pages>=2 && actual.includes(names[0]) && actual.includes(names[1]));
+    t2('fleet snapshot query: pinned read excludes concurrent insertion',!actual.includes(names[2]));
+    t2('fleet snapshot query: pinned later page retains original typed value',pinned.collections.fleetaccounts.find(d=>d.name===names[1])?.fields?.share?.integerValue==='0');
+    t2('fleet snapshot query: same pin spans collections and retains deleted document',fleetActual.includes(fleetNames[0]) && fleetActual.includes(fleetNames[1]) && !fleetActual.includes(fleetNames[2]));
+    stage='read current view';
+    const later=await rest('/fleetaccounts?pageSize=100');
+    t2('fleet snapshot query: concurrent insertion exists in current view',later.documents?.some(d=>d.name===names[2])===true);
+    t2('fleet snapshot query: concurrent update exists in current view',later.documents?.find(d=>d.name===names[1])?.fields?.share?.integerValue==='17');
+    const fleetLater=await rest('/fleets?pageSize=100');
+    t2('fleet snapshot query: concurrent deletion and insertion exist in current view',fleetLater.documents?.some(d=>d.name===fleetNames[2])===true && !fleetLater.documents?.some(d=>d.name===fleetNames[1]));
+  } catch {
+    // Only fixed fixture stages, status and page count; no response body or document data.
+    t2('fleet snapshot query: pinned pagination integration failed',false,{stage,httpStatus,pages});
+  } finally {
+    await env.withSecurityRulesDisabled(async ctx=>{
+      const db=ctx.firestore(), batch=db.batch();
+      for(const id of ids){batch.delete(db.doc('fleetaccounts/'+id));batch.delete(db.doc('fleets/'+id));}
+      await batch.commit();
+    });
+  }
+}
+// Recursive hierarchy REST integration, local emulator only. A deleted
+// parent must not hide an existing subcollection. Keep the fixture in its own
+// top-level collection and compare the pinned inventory with the current view.
+{
+  const root='projects/speed-test/databases/(default)/documents';
+  const base='http://127.0.0.1:8080/v1/';
+  const collection='fleet-hierarchy-fixture';
+  const parent=root+'/'+collection+'/present';
+  const missing=root+'/'+collection+'/missing';
+  const child=missing+'/history/old';
+  const later=missing+'/history/new';
+  const deep=child+'/details/leaf';
+  const names=[parent,child,deep,later];
+  let stage='seed',status=0,requests=0,diagnostic='none',trace=[],grpcClient;
+  // Only fixed classifications, never REST error text, document paths or page tokens.
+  const classify=message=>{
+    const m=String(message||'');
+    return [
+      ['page-token',/page.?token|pagination|cursor/i],
+      ['read-time',/read.?time|timestamp|snapshot|consistency/i],
+      ['show-missing',/show.?missing|missing documents/i],
+      ['ordering',/order.?by|ordering/i],
+      ['unsupported',/not supported|unimplemented|unsupported/i],
+      ['parent',/parent|collection/i]
+    ].filter(([,pattern])=>pattern.test(m)).map(([label])=>label).join(',')||'unclassified';
+  };
+  const record=(operation,q)=>{
+    trace.push({operation,root:q.parent===root,continuation:!!q.pageToken});
+    if(trace.length>12)trace.shift();
+  };
+  const rest=async(path,body)=>{
+    status=0;
+    const r=await fetch(base+path,{method:body===undefined?'GET':'POST',
+      headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+      redirect:'error',...(body===undefined?{}:{body:JSON.stringify(body)})});
+    status=r.status;
+    if(!r.ok){
+      const error=await r.json().catch(()=>null);
+      diagnostic=classify(error?.error?.message);
+      throw Error('emulator hierarchy HTTP '+status);
+    }
+    return r.json();
+  };
+  const write=writes=>rest(root+':commit',{writes});
+  const create=name=>({update:{name,fields:{fixture:{integerValue:'42'}}},currentDocument:{exists:false}});
+  const pin=async()=>{
+    const r=await rest(root+':batchGet',{documents:[parent]});
+    if(!r[0]?.readTime||r[0]?.found?.name!==parent)throw Error('missing fixture pin');
+    return r[0].readTime;
+  };
+  // The emulator's REST GET timestamp transcoding rejected the same pin
+  // accepted by batchGet/runQuery. Use a typed gRPC Timestamp for ListDocuments
+  // only; never retry the inventory at the current time or omit showMissing.
+  // Wire field numbers follow google/firestore/v1/firestore.proto and document.proto.
+  // This metadata-only test transport uses dependencies already used by the
+  // installed Firebase Node SDK; no production endpoint or credentials.
+  const makeGrpcList=()=>{
+    const require=createRequire(import.meta.url);
+    const sdkRequire=createRequire(require.resolve('@firebase/firestore'));
+    const grpc=sdkRequire('@grpc/grpc-js');
+    const loaderRequire=createRequire(sdkRequire.resolve('@grpc/proto-loader'));
+    const protobuf=loaderRequire('protobufjs');
+    const schema=protobuf.parse(`
+      syntax = "proto3";
+      message Timestamp { int64 seconds = 1; int32 nanos = 2; }
+      message ListRequest {
+        string parent = 1; string collection_id = 2; int32 page_size = 3;
+        string page_token = 4; Timestamp read_time = 10; bool show_missing = 12;
+      }
+      message Document {
+        string name = 1; map<string, bytes> fields = 2;
+        Timestamp create_time = 3; Timestamp update_time = 4;
+      }
+      message ListResponse { repeated Document documents = 1; string next_page_token = 2; }
+    `).root;
+    const request=schema.lookupType('ListRequest'),response=schema.lookupType('ListResponse');
+    const timestamp=iso=>{
+      const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(iso);
+      if(!match)throw Error('invalid hierarchy pin');
+      const seconds=Date.parse(match[1]+'Z')/1000;
+      if(!Number.isSafeInteger(seconds)||seconds<=0)throw Error('invalid hierarchy pin seconds');
+      return {seconds:String(seconds),nanos:Number((match[2]||'').padEnd(9,'0'))};
+    };
+    const iso=t=>{
+      const seconds=Number(t.seconds||0),nanos=t.nanos||0;
+      if(!Number.isSafeInteger(seconds)||!Number.isInteger(nanos)||nanos<0||nanos>=1e9)throw Error('invalid hierarchy metadata time');
+      return new Date(seconds*1000).toISOString().replace('.000Z','.'+String(nanos).padStart(9,'0')+'Z');
+    };
+    grpcClient=new grpc.Client('127.0.0.1:8080',grpc.credentials.createInsecure());
+    const metadata=new grpc.Metadata();
+    metadata.set('authorization','Bearer owner');
+    return q=>new Promise((resolve,reject)=>{
+      const body={parent:q.parent,collectionId:q.collectionId,pageSize:1,
+        ...(q.pageToken?{pageToken:q.pageToken}:{}),readTime:timestamp(q.readTime),showMissing:q.showMissing};
+      grpcClient.makeUnaryRequest('/google.firestore.v1.Firestore/ListDocuments',
+        v=>Buffer.from(request.encode(request.fromObject(v)).finish()),
+        b=>response.toObject(response.decode(b),{longs:String}),body,metadata,
+        {deadline:Date.now()+10000},(error,result)=>{
+          if(error){status=error.code;diagnostic=classify(error.details);reject(Error('emulator hierarchy gRPC '+status));return;}
+          try{
+            const documents=(result.documents||[]).map(d=>({
+              name:d.name,
+              ...(d.createTime?{createTime:iso(d.createTime)}:{}),
+              ...(d.updateTime?{updateTime:iso(d.updateTime)}:{}),
+              ...(Object.keys(d.fields||{}).length?{fields:{}}:{})
+            }));
+            resolve({documents,...(result.nextPageToken?{nextPageToken:result.nextPageToken}:{})});
+          }catch(e){reject(e);}
+        });
+    });
+  };
+  try{
+    stage='initialise loopback grpc';const grpcList=makeGrpcList();
+    await write([create(parent),create(child),create(deep)]);
+    stage='pin';const readTime=await pin();
+    let changed=false,allPinned=true,confirmedTombstones=0,partialTombstones=0;
+    const inventory=async(readTime,mutate)=>inventoryHierarchy({root,scope:[collection],readTime,
+      listCollectionIds:async q=>{
+        stage='listCollectionIds';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime;
+        const result=await rest(q.parent+':listCollectionIds',{readTime:q.readTime,pageSize:1,...(q.pageToken?{pageToken:q.pageToken}:{})});
+        Object.assign(trace[trace.length-1],{count:result.collectionIds?.length??0,next:!!result.nextPageToken,
+          repeatedToken:!!q.pageToken&&result.nextPageToken===q.pageToken});
+        return result;
+      },
+      listDocuments:async q=>{
+        stage='listDocuments grpc';requests++;record(stage,q);allPinned=allPinned&&q.readTime===readTime&&q.showMissing===true;
+        status=0;
+        const result=await grpcList(q);
+        const page=result.documents||[];
+        Object.assign(trace[trace.length-1],{
+          count:page.length,next:!!result.nextPageToken,
+          repeatedToken:!!q.pageToken&&result.nextPageToken===q.pageToken,
+          missingMetadata:page.filter(d=>!('createTime' in d)&&!('updateTime' in d)&&!('fields' in d)).length,
+          partialMetadata:page.filter(d=>('createTime' in d||'updateTime' in d||'fields' in d)&&!(d.createTime&&d.updateTime)).length
+        });
+        // Some emulator ListDocuments(showMissing) tombstones include a
+        // partial timestamp. Never infer absence from incomplete metadata:
+        // independently confirm the exact document is missing at the SAME pin.
+        // This normalization is restricted to this loopback fixture transport.
+        const pinKey=value=>{
+          const m=typeof value==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+          return m?m[1]+'.'+(m[2]||'').padEnd(9,'0')+'Z':null;
+        };
+        for(let i=0;i<page.length;i++){
+          const d=page[i];
+          const partial=('createTime' in d||'updateTime' in d||'fields' in d)&&!(d.createTime&&d.updateTime);
+          if(!partial)continue;
+          partialTombstones++;
+          // Only the known fixture paths may be requested; fail closed on
+          // malformed, unexpected or contradictory responses.
+          if(!names.includes(d.name)&&d.name!==missing)throw Error('invalid fixture tombstone confirmation');
+          stage='confirm partial hierarchy metadata';requests++;
+          const checked=await rest(root+':batchGet',{documents:[d.name],readTime:q.readTime});
+          if(!Array.isArray(checked)||checked.length!==1||checked[0].missing!==d.name||
+            Object.hasOwn(checked[0],'found')||!pinKey(checked[0].readTime)||
+            pinKey(checked[0].readTime)!==pinKey(q.readTime))throw Error('invalid fixture tombstone confirmation');
+          page[i]={name:d.name};confirmedTombstones++;
+        }
+        if(mutate&&!changed){
+          stage='concurrent fixture mutation';changed=true;
+          await write([create(later),{delete:child}]);
+        }
+        return result;
+      }
+    });
+    const before=await inventory(readTime,true);
+    t2('fleet hierarchy: pinned recursive inventory retains all original documents',
+      isDeepStrictEqual(before.documents,[parent,child,deep].sort())&&allPinned&&changed);
+    t2('fleet hierarchy: missing parent is reported and descendants are enumerated',
+      isDeepStrictEqual(before.missingParents,[missing])&&
+      before.collections.includes(missing+'/history')&&before.collections.includes(child+'/details'));
+    t2('fleet hierarchy: concurrent insert excluded, no document field values returned',
+      !before.documents.includes(later)&&!JSON.stringify(before).includes('integerValue'));
+    // Independently read typed top-level and descendant documents at the old
+    // pin, after the concurrent delete/insert. Loopback fixtures only.
+    const normalizedPin=value=>{
+      const m=typeof value==='string'&&/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+      return m?m[1]+'.'+(m[2]||'').padEnd(9,'0')+'Z':null;
+    };
+    const captureAt=async(inv)=>{
+      const scope=[collection], at=inv.readTime, key=normalizedPin(at);
+      if(!key)throw Error('invalid capture fixture pin');
+      const readPage=makePinnedQueryReader({root,scope,readTime:at,pageSize:1,
+        runQuery:async body=>{
+          stage='hierarchy capture query';
+          if(body.readTime!==at)throw Error('invalid capture fixture pin');
+          const rows=await rest(root+':runQuery',body);
+          if(!Array.isArray(rows)||rows.some(r=>normalizedPin(r.readTime)!==key))throw Error('invalid capture fixture pin');
+          return rows;
+        }});
+      const snapshot=await captureSnapshot({root,scope,readTime:at,readPage});
+      return captureHierarchyDocuments({snapshot,inventory:inv,readDocument:async q=>{
+        stage='hierarchy capture descendant';
+        if(q.readTime!==at||!names.includes(q.name))throw Error('invalid capture fixture pin');
+        const rows=await rest(root+':batchGet',{documents:[q.name],readTime:at});
+        if(!Array.isArray(rows)||rows.length!==1||normalizedPin(rows[0].readTime)!==key||
+          rows[0].found?.name!==q.name||Object.hasOwn(rows[0],'missing'))throw Error('invalid capture fixture response');
+        return rows[0].found;
+      }});
+    };
+    const capturedBefore=await captureAt(before);
+    t2('fleet hierarchy capture: all original typed documents retained at old pin',
+      isDeepStrictEqual(capturedBefore.documents.map(d=>d.name),[parent,child,deep].sort())&&
+      capturedBefore.documents.every(d=>d.fields?.fixture?.integerValue==='42'));
+    t2('fleet hierarchy capture: deleted parent not materialized, missing paths preserved',
+      isDeepStrictEqual(capturedBefore.missingParents,[missing])&&!capturedBefore.documents.some(d=>d.name===missing));
+    stage='current pin';const current=await inventory(await pin(),false);
+    t2('fleet hierarchy: current view confirms concurrent changes and newly missing parent',
+      isDeepStrictEqual(current.documents,[parent,later,deep].sort())&&
+      isDeepStrictEqual(current.missingParents,[missing,child].sort()));
+    const capturedNow=await captureAt(current);
+    t2('fleet hierarchy capture: newer pin reflects insert and delete without losing descendants',
+      isDeepStrictEqual(capturedNow.documents.map(d=>d.name),[parent,later,deep].sort())&&
+      capturedNow.documents.every(d=>d.fields?.fixture?.integerValue==='42'));
+    t2('fleet hierarchy capture: newer missing parents are not converted into documents',
+      isDeepStrictEqual(capturedNow.missingParents,[missing,child].sort())&&
+      !capturedNow.documents.some(d=>d.name===missing||d.name===child));
+    t2('fleet hierarchy: all pages use the requested pin and showMissing',allPinned&&requests>4);
+    t2('fleet hierarchy: partial tombstones independently confirmed or absent from transport',confirmedTombstones===partialTombstones&&current.missingParents.includes(child));
+    // Exercise authenticated recursive restoration exclusively in this isolated
+    // loopback collection. No real data, no administrative production adapter.
+    // Restore existing documents only; absent ancestors must remain absent.
+    stage='hierarchy encrypted fixture restore';
+    const restoreKey=randomBytes(32);
+    let plain,opened;
+    try{
+      plain=Buffer.from(JSON.stringify(capturedBefore));
+      const context='speed-test/recursive-hierarchy-restore-fixture';
+      opened=openSnapshot(sealSnapshot(plain,restoreKey,context),restoreKey,context);
+      const saved=JSON.parse(opened.toString('utf8'));
+      const expectedNames=[parent,child,deep].sort();
+      if(saved.root!==root||!isDeepStrictEqual(saved.scope,[collection])||
+        !isDeepStrictEqual(saved.documents.map(d=>d.name).sort(),expectedNames)||
+        !isDeepStrictEqual(saved.missingParents,[missing]))throw Error('invalid recursive restore fixture');
+      const writes=saved.documents.map(d=>({update:{name:d.name,fields:d.fields||{}},currentDocument:{exists:false}}));
+      const comparable=snap=>({scope:snap.scope,missingParents:[...snap.missingParents].sort(),
+        documents:snap.documents.map(d=>({name:d.name,fields:d.fields||{}})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)});
+      // A partially occupied destination must reject the whole atomic batch.
+      // In particular, the deleted child must NOT be recreated on conflict.
+      let conflict=false;
+      try{await write(writes);}catch{conflict=true;}
+      const afterConflict=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: occupied destination rejects entire batch',
+        conflict&&isDeepStrictEqual(comparable(capturedNow),comparable(afterConflict)));
+      // Only remove fixed synthetic fixture documents, never a collection or
+      // any real Fleet data. The missing parent is not a write target.
+      await write([parent,later,deep].map(name=>({delete:name})));
+      await write(writes);
+      const restored=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: authenticated restore retains all typed descendants',
+        isDeepStrictEqual(comparable(saved),comparable(restored)));
+      t2('fleet hierarchy restore: deleted ancestor remains missing after restore',
+        restored.missingParents.includes(missing)&&!restored.documents.some(d=>d.name===missing));
+      let retryRejected=false;
+      try{await write(writes);}catch{retryRejected=true;}
+      const afterRetry=await captureAt(await inventory(await pin(),false));
+      t2('fleet hierarchy restore: repeat refuses overwrite without changing content',
+        retryRejected&&isDeepStrictEqual(comparable(restored),comparable(afterRetry)));
+    }finally{
+      restoreKey.fill(0);plain?.fill(0);opened?.fill(0);
+    }
+
+  }catch(error){
+    // Record only known local invariant labels, never arbitrary exception text.
+    const known=new Set(['invalid hierarchy inventory configuration','hierarchy inventory budget or pagination failure',
+      'invalid hierarchy response','invalid or duplicate collection id','hierarchy depth exceeded',
+      'invalid or duplicate hierarchy document','incomplete hierarchy document metadata',
+      'missing parent without descendants','invalid hierarchy pin','invalid hierarchy pin seconds',
+      'invalid hierarchy metadata time','missing fixture pin','invalid fixture tombstone confirmation']);
+    const invariant=known.has(error?.message)?error.message:'unclassified';
+    t2('fleet hierarchy: recursive emulator integration failed',false,{stage,status,requests,diagnostic,invariant,trace});
+  }finally{
+    grpcClient?.close();
+    await env.withSecurityRulesDisabled(async ctx=>{
+      const db=ctx.firestore(),batch=db.batch();
+      for(const name of names)batch.delete(db.doc(name.slice(root.length+1)));
+      await batch.commit();
+    });
+  }
+}
 await env.withSecurityRulesDisabled(async c => {
   const d = c.firestore();
   await d.doc('admins/boss').set({ role: 'owner', active: true });
@@ -95,7 +1007,14 @@ await t('other user cannot read it', thief.doc('stmts/w_drv').get(), false);
 // --- Speed Fleet ---
 const fl = as('fl');
 await env.withSecurityRulesDisabled(c => c.firestore().doc('private/fl').set({ role: 'fleet', fleet: { fn: 'F' } }));
-await t('fleet owner registers (pending)', fl.doc('fleets/fl').set({ name: 'Taxi Abou', status: 'pending', vehicles: [] }), true);
+const registerFleetPair = (db, id, operational, account = {}) => { const b = db.batch(); b.set(db.doc('fleets/'+id), operational); b.set(db.doc('fleetaccounts/'+id), account); return b.commit(); };
+const newFleetFixture = { name: 'Taxi Abou', status: 'pending', vehicles: [] };
+await t('fleet registration: lone public create denied', fl.doc('fleets/fl').set(newFleetFixture), false);
+await t('fleet registration: lone private create denied', fl.doc('fleetaccounts/fl').set({}), false);
+await t('fleet registration: nonempty initial account denied', registerFleetPair(fl,'fl',newFleetFixture,{share:12}), false);
+await t('fleet owner registers (pending)', registerFleetPair(fl,'fl',newFleetFixture), true);
+await t('fleet registration: owner can read explicit empty account', fl.doc('fleetaccounts/fl').get(), true);
+await env.withSecurityRulesDisabled(async c => { const d = await c.firestore().doc('fleetaccounts/fl').get(); t2('fleet registration: private account exists and is empty', d.exists && Object.keys(d.data()).length===0); });
 await t('fleet owner cannot approve himself', fl.doc('fleets/fl').update({ status: 'approved' }), false);
 await t('pending fleet cannot create invite code', fl.doc('fleetcodes/ABC123').set({ fleet: 'fl', name: 'Taxi Abou' }), false);
 await t('admin approves fleet', boss.doc('fleets/fl').update({ status: 'approved' }), true);
@@ -104,8 +1023,30 @@ await t('driver cannot join a fleet with a wrong code', drv.doc('pros/drv').upda
 await t('driver joins with the code', drv.doc('pros/drv').update({ fleet: 'fl', fleetName: 'Taxi Abou', fleetCode: 'ABC123' }), true);
 await t('fleet assigns a vehicle', fl.doc('pros/drv').update({ fleetVeh: 'v1' }), true);
 await t('fleet cannot rename driver', fl.doc('pros/drv').update({ name: 'X' }), false);
-await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/o5').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi' }));
-await t('driver tags his trip with his fleet', drv.doc('orders/o5').update({ fleet: 'fl' }), true);
+await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await db.doc('orders/o5').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi', fleet: 'fl' }); await db.doc('orders/old-unassigned').set({ cid: 'cli', pid: 'drv', status: 3, total: 5, service: 'taxi' }); await db.doc('orders/old-assigned').set({ cid: 'cli', pid: 'drv', status: 3, total: 5, service: 'taxi', fleet: 'previous' }); });
+await t('driver cannot retroactively attach completed unassigned trip', drv.doc('orders/old-unassigned').update({ fleet: 'fl' }), false);
+await t('driver cannot move completed trip from previous fleet', drv.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
+await t('admin cannot move completed trip to a different fleet', boss.doc('orders/old-assigned').update({ fleet: 'fl' }), false);
+await t('admin cannot reopen completed trip to bypass historical attribution', boss.doc('orders/old-assigned').update({ status: 1 }), false);
+await t('admin can still annotate a completed trip without changing history', boss.doc('orders/old-assigned').update({ hist: [{ a: 'fixture' }] }), true);
+{
+  const cancelled='fleet-history-cancelled', active='fleet-transfer-active', legacy='fleet-legacy-accept';
+  await env.withSecurityRulesDisabled(async c => {
+    const db=c.firestore(), base={cid:'cli',pid:'drv',total:5,service:'taxi',fleet:'previous'};
+    await db.doc('orders/'+cancelled).set({...base,status:-1});
+    await db.doc('orders/'+active).set({...base,status:1});
+    await db.doc('orders/'+legacy).set({cid:'cli',status:0,total:5,service:'taxi',disp:{pid:'drv',until:Date.now()+60000}});
+  });
+  await t('admin cannot move cancelled historical trip',boss.doc('orders/'+cancelled).update({fleet:'fl'}),false);
+  await t('admin cannot reopen cancelled trip to bypass history',boss.doc('orders/'+cancelled).update({status:1}),false);
+  await t('driver cannot transfer active trip by rewriting fleet alone',drv.doc('orders/'+active).update({fleet:'fl'}),false);
+  await t('client cannot transfer active trip by rewriting fleet alone',cli.doc('orders/'+active).update({fleet:'fl'}),false);
+  await t('admin active transfer remains available pending audited workflow',boss.doc('orders/'+active).update({fleet:'fl'}),true);
+  await t('older driver client can accept without new fleet field',drv.doc('orders/'+legacy).update({status:1,pid:'drv',pname:'Legacy'}),true);
+  await t('older client cannot attach fleet after acceptance',drv.doc('orders/'+legacy).update({fleet:'fl'}),false);
+  await env.withSecurityRulesDisabled(async c => {const db=c.firestore();for(const id of [cancelled,active,legacy])await db.doc('orders/'+id).delete();});
+}
+await t('new fleet cannot read prior fleet trip', fl.doc('orders/old-assigned').get(), false);
 await t('driver cannot tag with another fleet', drv.doc('orders/o5').update({ fleet: 'other' }), false);
 await t('fleet reads its drivers trips', fl.doc('orders/o5').get(), true);
 await t('fleet cannot read other trips', fl.doc('orders/o1').get(), false);
@@ -125,9 +1066,13 @@ await t('new account: only its own role profile', thief.doc('private/thief').set
 { const f2 = as('fl2'), f3 = as('fl3'), D = { fn: 'Mounes', ln: 'Wahbi', co: 'Wissam Delivery', ph: '0998159914', nv: 9 };
   await t('fleet signup writes role', f2.doc('private/fl2').set({ role: 'fleet' }, { merge: true }), true);
   await t('fleet form saves private', f2.doc('private/fl2').set({ role: 'fleet', fleet: D }, { merge: true }), true);
-  await t('fleet form creates fleet', f2.doc('fleets/fl2').set({ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await t('fleet form creates fleet', registerFleetPair(f2,'fl2',{ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
   await t('fleet form saves private (no role yet)', f3.doc('private/fl3').set({ role: 'fleet', fleet: D }, { merge: true }), true);
-  await t('fleet form creates fleet (no role yet)', f3.doc('fleets/fl3').set({ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await t('fleet form creates fleet (no role yet)', registerFleetPair(f3,'fl3',{ name: D.co, owner: 'Mounes Wahbi', phone: D.ph, nv: D.nv, status: 'pending', vehicles: [], at: 5 }), true);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleetaccounts/fl3').delete());
+  await t('fleet registration: missing private account cannot be recreated alone', f3.doc('fleetaccounts/fl3').set({}), false);
+  await t('fleet registration: missing private account cannot be recreated by replaying signup', registerFleetPair(f3,'fl3',newFleetFixture), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleetaccounts/fl3').set({}));
   await t('fleet reads its own fleet doc', f2.doc('fleets/fl2').get(), true);
   await t('fleet watches its drivers', f2.collection('pros').where('fleet', '==', 'fl2').get(), true); }
 // --- contrôle de sécurité : commandes, envoi, offres ---
@@ -397,6 +1342,37 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet employee cannot join with more rights than invited', join(fs, 'fs', ['drivers', 'accounts']), false);
   await t('fleet employee joins with the code', join(fs, 'fs', ['drivers']), true);
   await t('a used fleet code cannot be reused', join(fx, 'fx', ['drivers']), false);
+  // A legacy invitation may already contain usedBy while still unused.
+  // Such a document must never authorize a standalone staff creation or replay.
+  {
+    const uid = 'fixture-fleet-legacy-invite', code = 'FLTLEG01', legacy = as(uid);
+    const dirty = { fleet:'fo', name:'Fixture', perms:['accounts'], used:false, usedBy:uid, at:1, until:Date.now()+86400000 };
+    const staff = { fleet:'fo', perms:['accounts'], name:'Fixture', code, at:1 };
+    await t('fleet invitation cannot prefill the consuming identity', fo.doc('fsinv/FLTLEG02').set(dirty), false);
+    await t('fleet invitation cannot prefill consumption date', fo.doc('fsinv/FLTLEG03').set({fleet:'fo',name:'Fixture',perms:['accounts'],used:false,usedAt:1,at:1,until:Date.now()+86400000}), false);
+    await env.withSecurityRulesDisabled(async c => {
+      const db=c.firestore();
+      await db.doc('fsinv/'+code).set(dirty);
+      await db.doc('private/'+uid).set({role:'fleet'});
+    });
+    try {
+      await t('legacy fleet invitation must be consumed atomically', legacy.doc('fstaff/'+uid).set(staff), false);
+      const b=legacy.batch();
+      b.set(legacy.doc('private/'+uid),{role:'fstaff',fstaff:{fleet:'fo'}},{merge:true});
+      b.set(legacy.doc('fstaff/'+uid),staff);
+      b.set(legacy.doc('fsinv/'+code),{used:true,usedBy:uid,usedAt:1},{merge:true});
+      await t('legacy fleet invitation remains usable in proper atomic join',b.commit(),true);
+      await t('owner revokes legacy invite employee',fo.doc('fstaff/'+uid).delete(),true);
+      await t('revoked employee cannot recreate membership from consumed legacy invitation',legacy.doc('fstaff/'+uid).set(staff),false);
+    } finally {
+      await env.withSecurityRulesDisabled(async c=>{
+        const db=c.firestore();
+        await db.doc('fstaff/'+uid).delete();
+        await db.doc('private/'+uid).delete();
+        await db.doc('fsinv/'+code).delete();
+      });
+    }
+  }
   await t('fleet employee cannot raise his own rights', fs.doc('fstaff/fs').update({ perms: ['drivers', 'accounts', 'map'] }), false);
   await t('fleet employee reads the fleet', fs.doc('fleets/fo').get(), true);
   await t('fleet employee (drivers) assigns a vehicle', fs.doc('pros/fd').update({ fleetVeh: 'v1' }), true);
@@ -413,6 +1389,284 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('owner reads the activity log', fo.collection('fleetlog').where('fleet', '==', 'fo').get(), true);
   await t('employee cannot read the activity log', fs.collection('fleetlog').where('fleet', '==', 'fo').get(), false);
   await t('outsider cannot write in the fleet log', fx.doc('fleetlog/000000000000003_abcd').set({ fleet: 'fo', by: 'fx', a: 'x', d: '', at: Date.now() }), false);
+  await env.withSecurityRulesDisabled(async c => { const db = c.firestore(); await db.doc('orders/fo-deleted-test').set({ cid:'cli', pid:'fd', fleet:'fo', status:3, total:5, service:'taxi' }); await db.doc('fleets/fo').delete(); });
+  await t('deleted fleet staff cannot read old orders', fs.doc('orders/fo-deleted-test').get(), false);
+  await t('deleted fleet staff cannot read driver position', fs.doc('pos/fd').get(), false);
+  await t('deleted fleet staff cannot assign vehicle', fs.doc('pros/fd').update({ fleetVeh:'v2' }), false);
+  await t('deleted fleet staff cannot create log', fs.doc('fleetlog/fo-deleted-test').set({fleet:'fo', by:'fs', bn:'Sami', a:'veh-set', d:'test', at:Date.now()}), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/fo').set({name:'F', status:'approved', vehicles:[]}));
+}
+
+// --- retrait définitif d'une flotte : marqueur atomique et historique conservé ---
+{
+  const uid = 'retired-fleet', staff = as('retired-staff'), owner = as(uid);
+  const oldOrder = { cid:'cli', pid:'retired-driver', fleet:uid, status:3, total:5, service:'taxi' };
+  const oldFinance = { share: 25, exp: [{ amt: 42 }] };
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/'+uid).set({name:'Test', status:'approved', vehicles:[]});
+    await db.doc('private/'+uid).set({role:'fleet'});
+    await db.doc('fstaff/retired-staff').set({fleet:uid, perms:['drivers','map','accounts','vehicles']});
+    await db.doc('fleetaccounts/'+uid).set(oldFinance);
+    await db.doc('orders/retired-order').set(oldOrder);
+  });
+  const retire = db => { const b = db.batch(); b.set(db.doc('deleted/'+uid), {at:1, by:'boss', fleetRetired:true}, {merge:true}); b.delete(db.doc('fleets/'+uid)); return b.commit(); };
+  await t('fleet retirement: staff has legitimate accounting access before deletion', staff.doc('fleetaccounts/'+uid).get(), true);
+  await t('fleet retirement: owner cannot delete directly', owner.doc('fleets/'+uid).delete(), false);
+  await t('fleet retirement: admin cannot delete without permanent marker', boss.doc('fleets/'+uid).delete(), false);
+  await t('fleet retirement: employee cannot retire fleet', retire(staff), false);
+  await t('fleet retirement: Speed owner atomically retires fleet', retire(boss), true);
+  await t('fleet retirement: owner cannot erase marker', boss.doc('deleted/'+uid).delete(), false);
+  await t('fleet retirement: owner cannot clear marker by overwrite', boss.doc('deleted/'+uid).set({at:2, by:'boss'}), false);
+  await t('fleet retirement: old staff cannot read accounting', staff.doc('fleetaccounts/'+uid).get(), false);
+  await t('fleet retirement: old staff cannot read historical order', staff.doc('orders/retired-order').get(), false);
+  await t('fleet retirement: same UID cannot recreate fleet', owner.doc('fleets/'+uid).set({name:'Test again',status:'pending'}), false);
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    t2('fleet retirement: originals preserved exactly', isDeepStrictEqual((await db.doc('fleetaccounts/'+uid).get()).data(), oldFinance) && isDeepStrictEqual((await db.doc('orders/retired-order').get()).data(), oldOrder));
+    await db.doc('fleets/'+uid).set({name:'Synthetic accidental restore',status:'approved'});
+  });
+  await t('fleet retirement: accidental privileged restore cannot revive old staff', staff.doc('fleets/'+uid).get(), false);
+  await t('fleet retirement: accidental privileged restore cannot revive old accounting access', staff.doc('fleetaccounts/'+uid).get(), false);
+  await t('fleet retirement: accidental privileged restore cannot revive old order access', staff.doc('orders/retired-order').get(), false);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleets/'+uid).delete());
+}
+// --- projection opérationnelle Fleet : accès conditionnel sur émulateur seulement ---
+{
+  const fid='ops-fixture', other='ops-other', oid='ops-order', oid2='ops-other-order';
+  const owner=as(fid), acc=as('ops-acc'), dr=as('ops-dr'), map=as('ops-map'),
+    veh=as('ops-veh'), out=as('ops-out'), boss=as('boss');
+  const op={id:oid,fleet:fid,pid:'ops-driver',status:1,service:'taxi',from:'soueida-centre',createdAt:10};
+  const get=(db,id=oid)=>db.doc('fleetorderops/'+id).get();
+  const query=(db,fleet=fid)=>db.collection('fleetorderops').where('fleet','==',fleet).get();
+  const setMarker=(path,value)=>env.withSecurityRulesDisabled(c=>c.firestore().doc('fleetPrivacy/'+path).set(value));
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    await db.doc('fleetPrivacy/state').delete();
+    await db.doc('fleetPrivacy/orderops').delete();
+    await db.doc('fleets/'+fid).set({status:'approved'});
+    await db.doc('fleets/'+other).set({status:'approved'});
+    for(const [u,f,p] of [['ops-acc',fid,'accounts'],['ops-dr',fid,'drivers'],['ops-map',fid,'map'],['ops-veh',fid,'vehicles'],['ops-out',other,'accounts']])
+      await db.doc('fstaff/'+u).set({fleet:f,perms:[p]});
+    await db.doc('orders/'+oid).set({fleet:fid,pid:'ops-driver',cid:'ops-customer',rid:'ops-restaurant',status:1,service:'taxi',from:'soueida-centre',createdAt:10,total:99,fee:8});
+    await db.doc('fleetorderops/'+oid).set(op);
+    await db.doc('fleetorderops/'+oid2).set({...op,id:oid2,fleet:other});
+  });
+  const rawOrder=db=>db.doc('orders/'+oid).get();
+  const rawQuery=db=>db.collection('orders').where('fleet','==',fid).get();
+  // The financial source never becomes readable by an operational role, even
+  // before projection activation or after rollback of the operational marker.
+  for(const [label,db,allowed] of [['owner',owner,true],['accounts',acc,true],['drivers',dr,false],['map',map,false],['vehicles',veh,false],['other fleet',out,false]]){
+    await t('fleet financial order before gates: '+label+' direct',rawOrder(db),allowed);
+    await t('fleet financial order before gates: '+label+' query',rawQuery(db),allowed);
+  }
+  for(const [label,uid] of [['driver','ops-driver'],['customer','ops-customer'],['restaurant','ops-restaurant']])
+    await t('fleet financial order: independent participant access '+label,rawOrder(as(uid)),true);
+  await t('fleet order ops: absent gates deny direct read',get(dr),false);
+  await t('fleet order ops: absent gates deny filtered query',query(dr),false);
+  await setMarker('state',{complete:true});
+  await t('fleet order ops: accounting migration alone never enables projections',get(dr),false);
+  await t('fleet order ops: even owner cannot set projection gate',owner.doc('fleetPrivacy/orderops').set({complete:true,schema:1}),false);
+  await t('fleet order ops: even Speed owner cannot set projection gate',boss.doc('fleetPrivacy/orderops').set({complete:true,schema:1}),false);
+  await setMarker('orderops',{complete:true,schema:2});
+  await t('fleet order ops: unknown schema stays closed',get(dr),false);
+  await setMarker('orderops',{complete:true,schema:1});
+  for(const [label,db] of [['owner',owner],['accounts',acc],['drivers',dr],['map',map],['vehicles',veh]]){
+    await t('fleet order ops: '+label+' direct read',get(db),true);
+    await t('fleet order ops: '+label+' filtered query',query(db),true);
+  }
+  await t('fleet financial order: activation does not expose source',rawOrder(dr),false);
+  await t('fleet financial order: accounts query still available after activation',rawQuery(acc),true);
+  await t('fleet order ops: other fleet denied direct read',get(out),false);
+  await t('fleet order ops: other fleet denied query',query(out),false);
+  await t('fleet order ops: member cannot read second fleet',get(dr,oid2),false);
+  await t('fleet order ops: unfiltered collection denied',dr.collection('fleetorderops').get(),false);
+  await t('fleet order ops: owner cannot create projection',owner.doc('fleetorderops/new-fixture').set(op),false);
+  await t('fleet order ops: accounts cannot add finances',acc.doc('fleetorderops/'+oid).update({total:99}),false);
+  await t('fleet order ops: drivers cannot change assignment',dr.doc('fleetorderops/'+oid).update({fleet:other}),false);
+  await t('fleet order ops: Speed owner client cannot write projection',boss.doc('fleetorderops/'+oid).update({status:2}),false);
+  await t('fleet order ops: owner cannot delete projection',owner.doc('fleetorderops/'+oid).delete(),false);
+  const projected=(await get(dr)).data();
+  t2('fleet order ops: projection returns only staged operational fields',isDeepStrictEqual(projected,op)&&!('total' in projected)&&!('fee' in projected));
+  await t('fleet order ops: accounts downgrade to drivers',owner.doc('fstaff/ops-acc').update({perms:['drivers']}),true);
+  await t('fleet order ops: legitimate operational read survives downgrade',query(acc),true);
+  await t('fleet financial order: downgrade denies direct source read',rawOrder(acc),false);
+  await t('fleet financial order: downgrade denies source query',rawQuery(acc),false);
+  await t('fleet order ops: owner revokes membership',owner.doc('fstaff/ops-acc').delete(),true);
+  await t('fleet order ops: revoked employee denied direct read',get(acc),false);
+  await t('fleet order ops: revoked employee denied query',query(acc),false);
+  await t('fleet financial order: revoked employee denied source read',rawOrder(acc),false);
+  await setMarker('orderops',{complete:false,schema:1});
+  await t('fleet order ops: closing gate denies existing members',get(dr),false);
+  await t('fleet order ops: closing gate denies filtered query',query(dr),false);
+  await t('fleet financial order: closing gate never reopens source',rawOrder(dr),false);
+  await t('fleet financial order: closing gate never reopens source query',rawQuery(dr),false);
+  await t('fleet financial order: owner remains authorized after closing gate',rawQuery(owner),true);
+  await env.withSecurityRulesDisabled(async c=>{
+    const db=c.firestore();
+    t2('fleet order ops: financial source never changed',(await db.doc('orders/'+oid).get()).data().total===99&&(await db.doc('orders/'+oid).get()).data().fee===8);
+    await db.doc('fleetPrivacy/orderops').delete();
+    await db.doc('fleetPrivacy/state').delete();
+    for(const p of ['fleetorderops/'+oid,'fleetorderops/'+oid2,'orders/'+oid,'fleets/'+fid,'fleets/'+other,'fstaff/ops-dr','fstaff/ops-map','fstaff/ops-veh','fstaff/ops-out'])
+      await db.doc(p).delete();
+  });
+}
+// --- confidentialité du document financier Fleet : données entièrement fictives ---
+{
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/fp-owner').set({ name: 'F Privacy', status: 'approved', vehicles: [], exp: [{ amt: 42 }], share: 0, shares: {}, hmax: 8, contracts: { d: { t: 'sal', v: 900 } } });
+    await db.doc('fleets/fp-other').set({ name: 'Other', status: 'approved', vehicles: [] });
+    for (const [u, fleet, perms] of [['fp-dr', 'fp-owner', ['drivers']], ['fp-map', 'fp-owner', ['map']], ['fp-veh', 'fp-owner', ['vehicles']], ['fp-acc', 'fp-owner', ['accounts']], ['fp-out', 'fp-other', ['accounts']]]) {
+      await db.doc('fstaff/' + u).set({ fleet, perms });
+    }
+    await db.doc('admins/fp-admin-dr').set({ role: 'staff', active: true, perms: { drivers: true } });
+    await db.doc('admins/fp-auditor').set({ role: 'staff', active: true, perms: { audit: true } });
+    await db.doc('admins/fp-fin-only').set({ role: 'staff', active: true, perms: { finance: true } });
+  });
+  const owner = as('fp-owner'), acc = as('fp-acc'), dr = as('fp-dr'), map = as('fp-map'), veh = as('fp-veh'), out = as('fp-out'), adm = as('fp-admin-dr');
+  const publicDoc = d => d.doc('fleets/fp-owner'), privateDoc = d => d.doc('fleetaccounts/fp-owner');
+  for (const d of [dr, map, veh, out, adm]) await t('fleet privacy: legacy financial document denied', publicDoc(d).get(), false);
+  await t('fleet privacy: owner can read legacy', publicDoc(owner).get(), true);
+  await t('fleet privacy: accounts can read legacy', publicDoc(acc).get(), true);
+  await t('fleet privacy: old client cannot change legacy share', publicDoc(owner).update({ share: 20 }), false);
+  await t('fleet privacy: cannot create split finance while legacy remains', privateDoc(acc).set({ share: 20 }), false);
+  await t('fleet privacy: drivers admin cannot list before migration', adm.collection('fleets').get(), false);
+  await t('fleet privacy: no client can mark migration complete', owner.doc('fleetPrivacy/state').set({ complete: true }), false);
+  // Prototype de migration : uniquement dans l'émulateur explicitement initialisé en début de fichier.
+  // Aucun export, aucune connexion à la production, aucun changement de soldes.
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore(), keys = ['exp', 'share', 'shares', 'hmax', 'contracts'];
+    const split = (id, interrupt = false) => db.runTransaction(async tx => {
+      const pub = db.doc('fleets/' + id), priv = db.doc('fleetaccounts/' + id);
+      const a = await tx.get(pub), b = await tx.get(priv);
+      if (!a.exists) { if (b.exists) throw new Error('orphan private document'); return 'missing'; }
+      const original = a.data(), privatePart = {}, operational = { ...original };
+      for (const k of keys) if (Object.prototype.hasOwnProperty.call(original, k)) {
+        privatePart[k] = original[k]; delete operational[k];
+      }
+      if (!Object.keys(privatePart).length) return 'clean';
+      if (b.exists && !isDeepStrictEqual(b.data(), privatePart)) throw new Error('conflicting private document');
+      // Both versions were read in the transaction; concurrent edits cause retry, never a partial move.
+      tx.set(priv, privatePart); tx.set(pub, operational);
+      if (interrupt) throw new Error('simulated interruption');
+      return 'moved';
+    });
+    const before = (await publicDoc(db).get()).data();
+    const expected = Object.fromEntries(keys.map(k => [k, before[k]]));
+    t2('fleet migration: atomic move', await split('fp-owner') === 'moved');
+    const after = (await publicDoc(db).get()).data(), financial = (await privateDoc(db).get()).data();
+    t2('fleet migration: exact financial values preserved', isDeepStrictEqual(financial, expected));
+    t2('fleet migration: no finance in public; other fields identical', !keys.some(k => k in after) && isDeepStrictEqual({ ...after, ...financial }, before));
+    t2('fleet migration: idempotent second run', await split('fp-owner') === 'clean');
+    t2('fleet migration: no private data for clean empty fleet', await split('fp-other') === 'clean' && !(await db.doc('fleetaccounts/fp-other').get()).exists);
+    t2('fleet migration: missing fleet safely skipped', await split('fp-absent') === 'missing');
+    // Une destination orpheline n'est jamais effacée ni déclarée migrée.
+    await db.doc('fleetaccounts/fp-orphan').set({ share: 0, contracts: {} });
+    let orphanRejected = false;
+    try { await split('fp-orphan'); } catch (e) { orphanRejected = e.message === 'orphan private document'; }
+    t2('fleet migration: orphan destination requires operator reconciliation', orphanRejected && !(await db.doc('fleets/fp-orphan').get()).exists && isDeepStrictEqual((await db.doc('fleetaccounts/fp-orphan').get()).data(), { share: 0, contracts: {} }));
+    // Interruption après les deux écritures préparées mais avant commit : aucun déplacement partiel.
+    const interrupted = { status: 'approved', share: 0, hmax: null, exp: [{ amt: 0, note: '' }], contracts: {} };
+    await db.doc('fleets/fp-interrupt').set(interrupted);
+    let interruptionRejected = false;
+    try { await split('fp-interrupt', true); } catch (e) { interruptionRejected = e.message === 'simulated interruption'; }
+    t2('fleet migration: interrupted transaction leaves source intact and no destination', interruptionRejected && isDeepStrictEqual((await db.doc('fleets/fp-interrupt').get()).data(), interrupted) && !(await db.doc('fleetaccounts/fp-interrupt').get()).exists);
+    t2('fleet migration: safe retry after interruption', await split('fp-interrupt') === 'moved' && isDeepStrictEqual((await db.doc('fleets/fp-interrupt').get()).data(), { status: 'approved' }) && isDeepStrictEqual((await db.doc('fleetaccounts/fp-interrupt').get()).data(), { share: 0, hmax: null, exp: interrupted.exp, contracts: {} }));
+    const collision = { status: 'approved', share: 0, exp: [{ amt: 0, note: null }], contracts: { d: { v: 0, t: 'com' } } };
+    await db.doc('fleets/fp-collision').set(collision);
+    await db.doc('fleetaccounts/fp-collision').set({ share: 88 });
+    let refused = false;
+    try { await split('fp-collision'); } catch (e) { refused = e.message === 'conflicting private document'; }
+    t2('fleet migration: conflicting destination stops without changes', refused && isDeepStrictEqual((await db.doc('fleets/fp-collision').get()).data(), collision) && isDeepStrictEqual((await db.doc('fleetaccounts/fp-collision').get()).data(), { share: 88 }));
+    await db.doc('fleetaccounts/fp-collision').set({ share: 0, exp: collision.exp, contracts: collision.contracts });
+    t2('fleet migration: identical pre-existing destination is safe', await split('fp-collision') === 'moved' && isDeepStrictEqual((await db.doc('fleetaccounts/fp-collision').get()).data(), { share: 0, exp: collision.exp, contracts: collision.contracts }));
+    const concurrent = { status: 'approved', shares: { a: 12, b: 0 }, hmax: 0, exp: [] };
+    await db.doc('fleets/fp-race').set(concurrent);
+    const outcomes = await Promise.all([split('fp-race'), split('fp-race')]);
+    t2('fleet migration: concurrent runs do not duplicate or lose values', outcomes.includes('moved') && outcomes.includes('clean') && isDeepStrictEqual((await db.doc('fleetaccounts/fp-race').get()).data(), { shares: concurrent.shares, hmax: 0, exp: [] }) && isDeepStrictEqual((await db.doc('fleets/fp-race').get()).data(), { status: 'approved' }));
+  });
+  for (const d of [dr, map, veh, adm]) await t('fleet privacy: clean operational document allowed', publicDoc(d).get(), true);
+  for (const d of [dr, map, veh, out, adm]) {
+    await t('fleet privacy: private read denied', privateDoc(d).get(), false);
+    await t('fleet privacy: private write denied', privateDoc(d).update({ share: 77 }), false);
+  }
+  await t('fleet privacy: other fleet public read denied', publicDoc(out).get(), false);
+  await t('fleet privacy: owner reads split finance', privateDoc(owner).get(), true);
+  await t('fleet privacy: accounts reads split finance', privateDoc(acc).get(), true);
+  await t('fleet privacy: accounts updates split finance', privateDoc(acc).update({ share: 12 }), true);
+  await t('fleet privacy: owner updates split finance', privateDoc(owner).update({ hmax: 9 }), true);
+  await t('fleet privacy: cannot put arbitrary fields in finance', privateDoc(acc).update({ name: 'X' }), false);
+  await t('fleet privacy: owner cannot reintroduce finance in public', publicDoc(owner).update({ exp: [] }), false);
+  await t('fleet privacy: accounts cannot reintroduce finance in public', publicDoc(acc).update({ contracts: {} }), false);
+  await t('fleet privacy: vehicles permission still works', publicDoc(veh).update({ vehicles: [{ id: 'v' }] }), true);
+  await t('fleet privacy: owner changes employee permission', owner.doc('fstaff/fp-acc').update({ perms: ['drivers'] }), true);
+  await t('fleet privacy: revoked accounts read denied', privateDoc(acc).get(), false);
+  await t('fleet privacy: revoked accounts write denied', privateDoc(acc).update({ share: 1 }), false);
+  await t('fleet privacy: revoked accounts operational read remains', publicDoc(acc).get(), true);
+  await t('fleet privacy: owner removes employee', owner.doc('fstaff/fp-acc').delete(), true);
+  await t('fleet privacy: removed employee operational read denied', publicDoc(acc).get(), false);
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('fleetPrivacy/state').set({ complete: true }); });
+  await t('fleet privacy: drivers admin list after verified migration', adm.collection('fleets').get(), true);
+  await t('fleet privacy: drivers admin still cannot list finance', adm.collection('fleetaccounts').get(), false);
+  // Collection queries must be tested separately from direct document reads.
+  const auditor = as('fp-auditor'), finOnly = as('fp-fin-only');
+  for (const [label, client] of [['driver', dr], ['map', map], ['vehicles', veh], ['other fleet', out], ['removed employee', acc], ['finance-only admin', finOnly]]) {
+    await t('fleet privacy: ' + label + ' cannot query private collection', client.collection('fleetaccounts').get(), false);
+    await t('fleet privacy: ' + label + ' cannot query a private document by id', client.collection('fleetaccounts').where('__name__', '==', 'fp-owner').get(), false);
+  }
+  await t('fleet privacy: finance-only admin cannot directly read private fleet', privateDoc(finOnly).get(), false);
+  await t('fleet privacy: read-only audit can read a private fleet for backup', privateDoc(auditor).get(), true);
+  await t('fleet privacy: read-only audit can list private fleets for backup', auditor.collection('fleetaccounts').get(), true);
+  await t('fleet privacy: audit cannot alter private fleet balances or shares', privateDoc(auditor).update({ share: 11 }), false);
+  await t('fleet privacy: even owner cannot delete private accounting history', privateDoc(owner).delete(), false);
+  await t('fleet privacy: even audit cannot delete private accounting history', privateDoc(auditor).delete(), false);
+
+  // Journaux : anciens événements non classés privés ; le propriétaire conserve tout l'historique.
+  const event = (by, a, scope) => ({ fleet: 'fp-owner', by, bn: 'Test', a, d: 'synthetic', at: Date.now(), ...(scope ? { scope } : {}) });
+  const ld = (db, id) => db.doc('fleetlog/' + id);
+  await t('fleet log: operational staff can add an operational event', ld(dr, 'fp-ops').set(event('fp-dr', 'veh-set', 'ops')), true);
+  await t('fleet log: driver manager can record a Taxi / Repas authorization change', ld(dr, 'fp-svc').set(event('fp-dr', 'svc', 'ops')), true);
+  await t('fleet log: owner can record a Taxi / Repas authorization change', ld(owner, 'fp-svc-owner').set(event('fp-owner', 'svc', 'ops')), true);
+  await t('fleet log: map-only staff cannot record a Taxi / Repas authorization change', ld(map, 'fp-svc-map').set(event('fp-map', 'svc', 'ops')), false);
+  await t('fleet log: service authorization event cannot be classified as finance', ld(dr, 'fp-svc-wrong').set(event('fp-dr', 'svc', 'finance')), false);
+  await t('fleet log: operational staff cannot add financial event', ld(dr, 'fp-forged').set(event('fp-dr', 'share', 'finance')), false);
+  await t('fleet log: owner cannot misclassify a financial event', ld(owner, 'fp-forged').set(event('fp-owner', 'contract', 'ops')), false);
+  await t('fleet log: owner can add a financial event', ld(owner, 'fp-fin').set(event('fp-owner', 'contract', 'finance')), true);
+  await t('fleet log: old client can add a private unclassified event', ld(owner, 'fp-old').set(event('fp-owner', 'share')), true);
+  await t('fleet log: drivers admin cannot read raw operational event', ld(adm, 'fp-ops').get(), false);
+  await t('fleet log: drivers admin cannot read financial event', ld(adm, 'fp-fin').get(), false);
+  await t('fleet log: drivers admin cannot read unclassified historical event', ld(adm, 'fp-old').get(), false);
+  await t('fleet log: drivers admin cannot query raw operational scope', adm.collection('fleetlog').where('scope','==','ops').get(), false);
+  await t('fleet log: drivers admin unrestricted query denied', adm.collection('fleetlog').get(), false);
+  await t('fleet log: owner retains full history', owner.collection('fleetlog').where('fleet','==','fp-owner').get(), true);
+  await t('fleet log: other fleet cannot read financial event', ld(out, 'fp-fin').get(), false);
+  await t('fleet log: other fleet cannot read operational event', ld(out, 'fp-ops').get(), false);
+  await t('fleet log: immutable classification', ld(owner, 'fp-fin').update({ scope: 'ops' }), false);
+  // An operational label cannot make free text safe to disclose.
+  await t('fleet log: preserve raw historical-style operational text', ld(owner, 'fp-raw-text').set({...event('fp-owner','veh-add','ops'), d:'synthetic amount 123', bn:'synthetic private label'}), true);
+  await t('fleet log: drivers admin cannot get raw operational free text', ld(adm, 'fp-raw-text').get(), false);
+  await t('fleet log: drivers admin cannot query raw text by fleet and scope', adm.collection('fleetlog').where('fleet','==','fp-owner').where('scope','==','ops').get(), false);
+  await t('fleet log: owner retains raw operational text', ld(owner, 'fp-raw-text').get(), true);
+  await t('fleet log: authorized auditor retains backup read', ld(auditor, 'fp-raw-text').get(), true);
+  await t('fleet log: authorized auditor retains backup list', auditor.collection('fleetlog').get(), true);
+  await t('fleet log: finance-only admin cannot read raw operational text', ld(finOnly, 'fp-raw-text').get(), false);
+  await t('fleet log: map staff cannot read raw operational text', ld(map, 'fp-raw-text').get(), false);
+  // Log creation must follow the actual operation's current permission.
+  await t('fleet log: vehicles staff records vehicle addition', ld(veh, 'fp-veh-add').set(event('fp-veh', 'veh-add', 'ops')), true);
+  await t('fleet log: vehicles staff records vehicle removal in old client', ld(veh, 'fp-veh-del-old').set(event('fp-veh', 'veh-del')), true);
+  await t('fleet log: drivers staff cannot claim vehicle addition', ld(dr, 'fp-dr-veh-add').set(event('fp-dr', 'veh-add', 'ops')), false);
+  await t('fleet log: vehicles staff cannot claim driver assignment', ld(veh, 'fp-veh-assignment').set(event('fp-veh', 'veh-set', 'ops')), false);
+  await t('fleet log: map-only cannot claim assignment in old client', ld(map, 'fp-map-assignment').set(event('fp-map', 'veh-set')), false);
+  await t('fleet log: drivers staff cannot claim driver removal', ld(dr, 'fp-dr-removal').set(event('fp-dr', 'drv-rm', 'ops')), false);
+  await t('fleet log: drivers staff cannot claim staff permission changes', ld(dr, 'fp-dr-staff-perm').set(event('fp-dr', 'staff-perm', 'ops')), false);
+  await t('fleet log: owner retains driver removal events', ld(owner, 'fp-owner-removal').set(event('fp-owner', 'drv-rm', 'ops')), true);
+  await t('fleet log: owner retains invitation events', ld(owner, 'fp-owner-inv').set(event('fp-owner', 'inv')), true);
+  await t('fleet log: removed accounts employee cannot create financial event', ld(acc, 'fp-removed-fin').set(event('fp-acc', 'share', 'finance')), false);
+  await t('fleet log: another fleet employee cannot create operational event', ld(out, 'fp-other-ops').set(event('fp-out', 'veh-set', 'ops')), false);
+  await t('fleet log: owner revokes driver permission for fixture', owner.doc('fstaff/fp-dr').update({perms:['map']}), true);
+  await t('fleet log: revoked driver permission blocks later assignment event', ld(dr, 'fp-revoked-assignment').set(event('fp-dr', 'veh-set', 'ops')), false);
+  await t('fleet log: restore fixture permission', owner.doc('fstaff/fp-dr').update({perms:['drivers']}), true);
 }
 
 // --- villes, tarifs par ville, maintenance ---
@@ -437,6 +1691,33 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('professional cannot change the price with the date', drv.doc('orders/sp1').update({ appt: 1900000600000, apptBy: 'p', total: 99 }), false);
   await t('another account cannot move the appointment', thief.doc('orders/sp1').update({ appt: 1900000700000, apptBy: 'p' }), false);
   await t('professional documents stay private', thief.doc('ids/drv/photos/cert').get(), false);
+}
+
+// --- Attribution Fleet au choix du devis : fixtures isolées, aucun historique réel ---
+{
+  const owner = as('quote-fleet'), stranger = as('quote-other'), provider = as('quote-pro');
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await db.doc('fleets/quote-fleet').set({status:'approved'});
+    await db.doc('fleets/quote-other').set({status:'approved'});
+    await db.doc('pros/quote-pro').set({status:'approved', fleet:'quote-fleet'});
+    for (const id of ['quote-new','quote-old','quote-plain']) {
+      const pid = id === 'quote-plain' ? 'quote-independent' : 'quote-pro';
+      await db.doc('orders/'+id).set({cid:'cli', status:0, service:'plumb', total:10});
+      await db.doc('offers/'+id).set({oid:id, cid:'cli', pid, price:12});
+    }
+    await db.doc('pros/quote-independent').set({status:'approved'});
+  });
+  const choose = (id, fields={}, pid='quote-pro') => cli.doc('orders/'+id).update({status:1,pid,pname:'P',total:12,offer:id,...fields});
+  await t('quote: client cannot invent another fleet', choose('quote-new',{fleet:'quote-other'}), false);
+  await t('quote: explicit empty fleet cannot hide the actual fleet', choose('quote-new',{fleet:''}), false);
+  await t('quote: verified fleet written at assignment', choose('quote-new',{fleet:'quote-fleet'}), true);
+  await t('quote: owning fleet sees attributed mission', owner.doc('orders/quote-new').get(), true);
+  await t('quote: unrelated fleet cannot see attributed mission', stranger.doc('orders/quote-new').get(), false);
+  await t('quote: client cannot retag later', cli.doc('orders/quote-new').update({fleet:'quote-other'}), false);
+  await t('quote: provider cannot retag later', provider.doc('orders/quote-new').update({fleet:'quote-other'}), false);
+  await t('quote: older client can accept without fleet field', choose('quote-old'), true);
+  await t('quote: independent provider accepted with empty fleet', choose('quote-plain',{fleet:''},'quote-independent'), true);
 }
 
 // --- bannières marketing ---
@@ -1148,6 +2429,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
   await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true);
+  await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-16').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- contrats électroniques (v29) ----------

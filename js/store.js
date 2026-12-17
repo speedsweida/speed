@@ -13,6 +13,61 @@ import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
+// Adapter for restricted Fleet streams. This does not erase IndexedDB or
+// replace Firestore authorization.
+// A consumer must clear its data on unavailable and independently verify its
+// identity, fleet and permission before subscribing and rendering.
+// A malformed snapshot must invalidate previously displayed restricted data,
+// never be treated as an authoritative empty result or leave stale rows visible.
+const serverVerified = snap => snap?.metadata?.fromCache === false &&
+  snap.metadata.hasPendingWrites === false;
+const verifiedRow = doc => {
+  if (!doc || typeof doc.id !== 'string' || !doc.id || typeof doc.data !== 'function')
+    throw new Error('invalid verified document');
+  const data = doc.data();
+  if (!data || typeof data !== 'object' ||
+      (Object.getPrototypeOf(data) !== Object.prototype && Object.getPrototypeOf(data) !== null))
+    throw new Error('invalid verified document data');
+  return { ...data, id: doc.id };
+};
+export function verifiedQueryRows(snap) {
+  try {
+    if (!serverVerified(snap) || !Array.isArray(snap.docs)) return null;
+    const ids = new Set(), rows = [];
+    for (const doc of snap.docs) {
+      const row = verifiedRow(doc);
+      if (ids.has(row.id)) return null;
+      ids.add(row.id); rows.push(row);
+    }
+    return rows;
+  } catch (e) { return null; }
+}
+// Distinguish a verified absence from an invalid/unavailable response.
+export function verifiedDocResult(snap, expectedId) {
+  try {
+    if (!serverVerified(snap) || snap.id !== expectedId ||
+        typeof snap.exists !== 'function') return null;
+    const exists = snap.exists();
+    if (exists === false) return { data: null };
+    if (exists !== true) return null;
+    return { data: verifiedRow(snap) };
+  } catch (e) { return null; }
+}
+export function verifiedQueryListener(subscribe, cb, unavailable) {
+  let active = true;
+  const stop = subscribe(snap => {
+    if (!active) return;
+    const rows = verifiedQueryRows(snap);
+    if (rows === null) { unavailable(); return; }
+    cb(rows);
+  }, () => {
+    if (!active) return;
+    active = false;
+    unavailable();
+  });
+  return () => { active = false; stop(); };
+}
+
 export async function createStore() {
   if (FIREBASE.apiKey) {
     try { return await firebaseStore(); }
@@ -39,6 +94,9 @@ async function firebaseStore() {
   if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); } catch (e) {} }
   return {
     mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
+    // Live Firebase identity, unlike the boot-time uid. No extra Firestore reads.
+    currentUid() { return auth.currentUser?.uid || null; },
+    watchAuthUid(cb) { return A.onAuthStateChanged(auth, u => cb(u?.uid || null)); },
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
     async token() { return auth.currentUser ? auth.currentUser.getIdToken() : ''; },
     curEmail() { return (auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.email) || ''; },
@@ -70,15 +128,48 @@ async function firebaseStore() {
       finally { await A.signOut(a2).catch(() => {}); }
     },
     async changePassword(pw) { await A.updatePassword(auth.currentUser, pw); },
-    watch(c, filters, cb, lim, onErr) {
+    watch(c, filters, cb, lim, onErr, withMetadata = false) {
       let q = F.collection(db, c);
       if (filters && filters.length) q = F.query(q, ...filters.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
       else q = F.query(q, F.limit(lim || 300));
-      return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
+      const next = s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} const rows = s.docs.map(d => ({ id: d.id, ...d.data() })); if (withMetadata) cb(rows, !s.metadata.fromCache && !s.metadata.hasPendingWrites); else cb(rows); };
+      const error = e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} };
+      // Opt-in metadata only for consumers that need to distinguish cache from server.
+      return withMetadata ? F.onSnapshot(q, { includeMetadataChanges: true }, next, error) : F.onSnapshot(q, next, error);
+    },
+    // Never present a cached or optimistic query as verified. An empty server
+    // result is distinct from an unavailable query.
+    watchVerifiedQuery(c, filters, cb, lim, unavailable) {
+      const q = F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
+      return verifiedQueryListener((next, error) => F.onSnapshot(q, { includeMetadataChanges: true }, next, error), cb, unavailable);
     },
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
+    // Initial registration only: create both documents atomically. Never reset an existing fleet.
+    async registerFleet(id, operational) {
+      if (id !== auth.currentUser?.uid) throw new Error('fleet identity changed');
+      const fleet = F.doc(db, 'fleets', id), account = F.doc(db, 'fleetaccounts', id);
+      return F.runTransaction(db, async tx => {
+        if (id !== auth.currentUser?.uid) throw new Error('fleet identity changed');
+        if ((await tx.get(fleet)).exists()) throw new Error('fleet already exists');
+        // Rules require both documents to be new and the private record to be empty.
+        tx.set(fleet, operational); tx.set(account, {});
+      });
+    },
+    // Owner-only retirement: the permanent revocation marker and fleet deletion commit together.
+    // No write is made to accounting or historical orders.
+    async retireFleet(id, by) {
+      const fleet = F.doc(db, 'fleets', id), deleted = F.doc(db, 'deleted', id);
+      return F.runTransaction(db, async tx => {
+        const snap = await tx.get(fleet);
+        if (!snap.exists()) return false;
+        if (['exp', 'share', 'shares', 'hmax', 'contracts'].some(k => k in snap.data())) throw new Error('fleet migration required');
+        tx.set(deleted, { at: Date.now(), by, fleetRetired: true }, { merge: true });
+        tx.delete(fleet);
+        return true;
+      });
+    },
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
@@ -86,10 +177,20 @@ async function firebaseStore() {
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
     // pagination par identifiant (égalités seulement + ordre des identifiants : aucun index composite à créer)
     async pageId(c, filters, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(F.documentId()), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
+    async pageIdVerified(c, filters, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(F.documentId()), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const rows = verifiedQueryRows(await F.getDocsFromServer(F.query(F.collection(db, c), ...q))); if (rows === null) throw new Error('unverified page'); return rows; },
     async page(c, filters, field, dir, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(field, dir || 'desc'), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // lecture unique (pas d'écoute) : on paie seulement les documents renvoyés, une fois
     async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     watchDoc(c, id, cb, onErr) { return F.onSnapshot(F.doc(db, c, id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn(c, e.code); if (onErr) onErr(e); }); },
+    // Restricted documents: never present cached or optimistic snapshots as server-authorized.
+    // The consumer clears its local data on unavailable(), including when offline.
+    watchVerifiedDoc(c, id, cb, unavailable) {
+      return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, snap => {
+        const result = verifiedDocResult(snap, id);
+        if (result === null) { unavailable(); return; }
+        cb(result.data);
+      }, () => unavailable());
+    },
     // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur
     // Firebase avec la commande elle-même ; les règles vérifient « ancien + 1 » et le lien compteur ↔ commande : jamais deux fois le même.
     async seqBatch(key, field, ops, i) {
@@ -181,13 +282,25 @@ function demoStore() {
       return true;
     },
     async signOut() { try { sessionStorage.removeItem('osgo-demo-admin'); } catch (e) {} },
-    watch(c, f, cb) { const s = { c, f, cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
+    watch(c, f, cb, lim, onErr, withMetadata = false) { const s = { c, f, cb: withMetadata ? rows => cb(rows, true) : cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
+    // Simulation only: the demo store has no Firestore server or security rules.
+    watchVerifiedDoc(c, id, cb, unavailable) { return this.watchDoc(c, id, cb); },
+    watchVerifiedQuery(c, filters, cb, lim, unavailable) { return this.watch(c, filters, cb, lim); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
+    async registerFleet(id, operational) {
+      fresh();
+      if (id !== this.uid || data.fleets?.[id] || data.fleetaccounts?.[id] || data.deleted?.[id]) throw new Error('fleet already exists or unavailable');
+      data.fleets = data.fleets || {}; data.fleetaccounts = data.fleetaccounts || {};
+      data.fleets[id] = operational; data.fleetaccounts[id] = {}; M.w += 2; save();
+    },
+    async retireFleet(id, by) { fresh(); const fleet = data.fleets && data.fleets[id]; if (!fleet) return false; if (['exp', 'share', 'shares', 'hmax', 'contracts'].some(k => k in fleet)) throw new Error('fleet migration required'); data.deleted = data.deleted || {}; data.deleted[id] = { ...(data.deleted[id] || {}), at: Date.now(), by, fleetRetired: true }; delete data.fleets[id]; M.w++; M.d++; save(); return true; },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
+    // Demo only; does not emulate server authorization.
+    async pageIdVerified(c, filters, lim, after) { return this.pageId(c, filters, lim, after); },
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async query(c, filters, lim) { fresh(); const L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).slice(0, lim || 50); mr(c, Math.max(1, L.length)); L.forEach(d => { M.b += JSON.stringify(d).length; }); return L; },
     async get(c, id) { mr(c, 1); { const x = data[c] && data[c][id]; if (x) M.b += JSON.stringify(x).length; } fresh(); const d = data[c] && data[c][id]; return d ? { id, ...d } : null; },
