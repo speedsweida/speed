@@ -23,7 +23,7 @@ seed={'config':{'connect':{'on':True,'hidePh':True,'max':MAX}},
   'pros':{'drvX':{'name':'Kamal K','status':'approved','skills':['food','taxi'],'veh':1,'at':'soueida-centre','rad':10}},
   'restos':{'resX':{'name':'Chez Sami','phone':'0933000111','branches':[{'id':'b1','at':'shahba','ph':'0933000222','on':True}],'status':'approved','open':True,'at':'soueida-centre','cui':'grill','menu':[{'id':'m1','n':'Shawarma','p':2,'av':True}]}},
   'contacts':{'o1':{'cid':'cliX','cphone':'0991234567','rid':'resX'}},
-  'orders':{'o1':{'service':'food','cid':'cliX','cname':'Lina','pid':'drvX','pname':'Kamal K','rid':'resX','rname':'Chez Sami','rstatus':'ready','status':1,'from':'soueida-centre','to':'shahba','total':6,'sub':4,'fee':2,'createdAt':now-600000,'no':'201','items':[{'n':'Shawarma','q':2,'p':2}],'cphone':'0991234567','pphone':'0990000001'},
+  'orders':{'o1':{'service':'food','cid':'cliX','cname':'Lina','pid':'drvX','pname':'Kamal K','rid':'resX','rname':'Chez Sami','rstatus':'ready','status':1,'from':'soueida-centre','to':'shahba','total':6,'sub':4,'fee':2,'createdAt':max(now-600000,now-now%86400000+1000),'no':'201','items':[{'n':'Shawarma','q':2,'p':2}],'cphone':'0991234567','pphone':'0990000001'},
             'o2':{'service':'taxi','cid':'cliX','cname':'Lina','pid':'drvX','pname':'Kamal K','status':3,'from':'soueida-centre','to':'shahba','total':4,'createdAt':now-86400000,'doneAt':now-80000000,'no':'202'}}}
 db=lambda pg: json.loads(pg.evaluate("localStorage.getItem('osgo-demo-db')"))
 errs=[]
