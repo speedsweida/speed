@@ -54,7 +54,9 @@ jobs:
           U=https://final.speed-essai.pages.dev; sleep 15
           for p in / /support /index.html /driver/ '/?app=go'; do S=$(curl -sL -o /tmp/p.html -w '%{http_code}' "$U$p"); echo "$p $S"; [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $p"; exit 1; }; grep -q 'data-app\|js/app.js' /tmp/p.html && exit 1 || true; done
           ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - name: Les sept applis en ligne (bandeau, ouverture, production injoignable)
         run: |
-          python3 -m pip install -q --break-system-packages playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
-          python3 essai/controle.py https://final.speed-essai.pages.dev
+          pip install -q playwright==1.63.0 && python -m playwright install --with-deps chromium > /dev/null
+          python essai/controle.py https://final.speed-essai.pages.dev
