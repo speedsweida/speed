@@ -1,15 +1,19 @@
 // Speed Fleet : vue de travail d'un EMPLOYÉ de flotte qui n'a pas le droit « Comptes et rapports ».
 // Firebase rend toujours un document entier : une fiche flotte (parts, contrats, dépenses) ou une commande (prix, commission, client) ne peut
 // donc pas être montrée « en partie ». Ce service vérifie le compte, lit la base et ne renvoie que la liste de champs ci-dessous, jamais un montant,
-// un nom ou un numéro de client, une adresse précise, ni les données d'une autre flotte. Rien n'est écrit, copié ni déplacé dans la base.
+// un nom ou un numéro de client, une adresse précise, ni les données d'une autre flotte.
+// Seule écriture : { veh: { op, v } } — UN véhicule ajouté, retiré ou modifié par un employé « Véhicules », sur la fiche relue (précondition Firebase).
 // Les règles Firebase v30 refusent à ces employés la lecture directe des documents d'origine.
 import { idt, gtoken, PROJECT } from '../security/core.js';
 import { dec } from '../push/push.js';
+import { vehApply } from '../../js/priv.js';
 
 const V = ['id', 'plate', 'model', 'type', 'ins', 'reg'], O = ['fleet', 'pid', 'status', 'service', 'from', 'to', 'km', 'createdAt', 'doneAt'];
-const pick = (o, K) => Object.fromEntries(K.filter(k => o[k] !== undefined && o[k] !== null).map(k => [k, o[k]]));
+const okv = x => typeof x === 'number' ? Number.isFinite(x) : typeof x === 'boolean' || (typeof x === 'string' && x.length <= 80); // valeurs simples et courtes : jamais un objet ni un long texte
+const pick = (o, K) => Object.fromEntries(K.filter(k => okv(o[k])).map(k => [k, o[k]]));
+const place = (o, K) => Object.fromEntries(K.filter(k => typeof o[k] === 'string' && /^[a-z0-9_-]{1,40}$/i.test(o[k])).map(k => [k, o[k]])); // identifiant de village, jamais une adresse
 export const opsFleet = (id, f) => ({ id, name: String(f.name || ''), status: f.status || '', vehicles: (Array.isArray(f.vehicles) ? f.vehicles : []).map(v => pick(v || {}, V)) });
-export const opsOrder = o => ({ ...pick(o, ['id', 'fleet', 'pid', 'status', 'service', 'createdAt', 'doneAt']), km: typeof o.km === 'number' ? o.km : 0, ...([1, 2].includes(o.status) ? pick(o, ['from', 'to']) : {}) }); // trajet : seulement pendant la course, et au village près
+export const opsOrder = o => ({ ...pick(o, ['id', 'fleet', 'pid', 'status', 'service', 'createdAt', 'doneAt']), km: typeof o.km === 'number' ? o.km : 0, ...([1, 2].includes(o.status) ? place(o, ['from', 'to']) : {}) }); // trajet : seulement pendant la course, et au village près
 
 /** POST /f/ops { full, ids } : full = toutes les courses de la flotte ; sinon les courses en cours et celles demandées (ids, 30 au plus). */
 export async function fleetOps(env, deps, tok, b = {}) {
@@ -21,10 +25,30 @@ export async function fleetOps(env, deps, tok, b = {}) {
   const me = u.localId, s = (await many(['fstaff/' + me]))['fstaff/' + me], fl = s && typeof s.fleet === 'string' ? s.fleet : '', perms = s && Array.isArray(s.perms) ? s.perms : [];
   if (!fl || !perms.some(p => ['drivers', 'map', 'vehicles', 'accounts'].includes(p))) return [403, 'non autorisé'];
   const M = await many(['fleets/' + fl, 'deleted/' + fl]), F = M['fleets/' + fl]; if (!F || M['deleted/' + fl]) return [403, 'non autorisé'];
-  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return [200, { ...out, orders: [] }];
+  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return b.veh ? [403, 'flotte suspendue'] : [200, { ...out, full: true, orders: [] }];
+  if (b.veh) return perms.includes('vehicles') ? vehWrite(f, base, root, H, fl, b.veh) : [403, 'non autorisé'];
   if (b.full) return [200, { ...out, full: true, orders: (await query([['fleet', 'EQUAL', eq]], 1500)).map(opsOrder) }];
   const L = await query([['fleet', 'EQUAL', eq], ['status', 'IN', { arrayValue: { values: [{ integerValue: '1' }, { integerValue: '2' }] } }]], 300), have = new Set(L.map(o => o.id));
   const ids = [...new Set(Array.isArray(b.ids) ? b.ids : [])].filter(i => /^[A-Za-z0-9_-]{1,64}$/.test(String(i)) && !have.has(i)).slice(0, 30);
   if (ids.length) Object.values(await many(ids.map(i => 'orders/' + i), O)).forEach(o => { if (o.fleet === fl) L.push(o); }); // une commande d'une autre flotte n'est jamais renvoyée
   return [200, { ...out, orders: L.map(opsOrder) }];
+}
+
+/** écriture ciblée : liste relue, un seul véhicule changé, types Firebase des autres véhicules conservés ; refusée et reprise si la fiche a changé entre-temps */
+async function vehWrite(f, base, root, H, fl, w) {
+  const v = (w && w.v) || {}, id = String(v.id || ''); if (!['add', 'del', 'set'].includes(w.op) || !/^[A-Za-z0-9_-]{1,40}$/.test(id)) return [400, 'demande invalide'];
+  const S = (x, n) => String(x ?? '').trim().slice(0, n), date = x => /^(\d{4}-\d{2}-\d{2})?$/.test(String(x)), n = { id };
+  if (w.op === 'add') { Object.assign(n, { plate: S(v.plate, 20), model: S(v.model, 40), type: Math.max(0, Math.min(9, Math.trunc(+v.type) || 0)) }); if (!n.plate) return [400, 'plaque manquante']; }
+  if (w.op === 'set') { for (const k of ['ins', 'reg']) if (k in v) { if (!date(v[k])) return [400, 'date invalide']; n[k] = String(v[k]); } if (Object.keys(n).length < 2) return [400, 'demande invalide']; }
+  const en = x => typeof x === 'number' ? { integerValue: String(x) } : { stringValue: x };
+  for (let i = 0; i < 4; i++) {
+    const r = await f(`${base}/fleets/${fl}?mask.fieldPaths=vehicles&mask.fieldPaths=status`, { headers: H }); if (!r.ok) throw new Error('lecture ' + r.status); const d = await r.json();
+    if (((d.fields || {}).status || {}).stringValue !== 'approved') return [403, 'flotte suspendue'];
+    const raw = (((d.fields || {}).vehicles || {}).arrayValue || {}).values || [], L = raw.map((x, k) => ({ id: (((x.mapValue || {}).fields || {}).id || {}).stringValue, k })); let N;
+    try { N = vehApply(L, w.op, w.op === 'del' ? { id } : { ...n, nv: 1 }); } catch (e) { return [409, e.message]; }
+    const F = Object.fromEntries(Object.entries(n).map(([k, x]) => [k, en(x)])), values = N.map(x => x.k === undefined ? { mapValue: { fields: F } } : x.nv ? { mapValue: { fields: { ...raw[x.k].mapValue.fields, ...F } } } : raw[x.k]);
+    const c = await f(base + ':commit', { method: 'POST', headers: H, body: JSON.stringify({ writes: [{ update: { name: `${root}/fleets/${fl}`, fields: { vehicles: { arrayValue: { values } } } }, updateMask: { fieldPaths: ['vehicles'] }, currentDocument: { updateTime: d.updateTime } }] }) });
+    if (c.ok) return [200, { done: true }]; if (![400, 409, 412].includes(c.status)) throw new Error('écriture ' + c.status);
+  }
+  return [409, 'réessayez'];
 }

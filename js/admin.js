@@ -1,7 +1,7 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
-import { join, putPriv, tidy, left } from './priv.js?v=__V__';
+import { join, putPriv, tidy, untidy, retireFleet, left } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
 import { cashDue, speedPart, oldGaps, paused, split, rateAt, rateLog } from './money.js?v=__V__';
@@ -113,9 +113,10 @@ export function initAdmin(ctx) {
   // le compte est marqué « supprimé » (deleted/{uid}) : il ne peut plus se réinscrire ni commander. Les commandes passées restent pour la comptabilité.
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
-    await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('fleetx', uid), st.del('ids', uid),
-      ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
+    // flotte : archivée (véhicules, contrats, comptes) et retirée en une opération ; en cas d'erreur, rien d'autre n'est effacé
+    const fleet = await retireFleet(st, uid, ctx.uid()); if (!fleet) await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }, 'set');
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('ids', uid),
+      ...(fleet ? ['id', 'other'] : ['id', 'shop', 'lic', 'creg', 'vehs', 'other']).map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
   const DELO = { ar: 'حذف الطلب', fr: 'Supprimer la commande', en: 'Delete order' };
@@ -211,7 +212,7 @@ export function initAdmin(ctx) {
   function tech() {
     const M = (S.conf && S.conf.maint) || {}, m = window.__fsm || null, apps = [['all', t('tc_all')], ['go', 'Speed Go'], ['driver', 'Speed Driver'], ['store', 'Speed Store'], ['fleet', 'Speed Fleet']];
     const E = (window.__errs || []).slice(-30).reverse(), n = k => (ctx[k] ? ctx[k]() : []).length;
-    return bugsHtml() + `<section class="apanel"><h3>🛠️ ${esc(t('tc_mt'))}</h3><p class="note">${esc(t('tc_ms'))}</p>
+    return bugsHtml() + untidyBox() + `<section class="apanel"><h3>🛠️ ${esc(t('tc_mt'))}</h3><p class="note">${esc(t('tc_ms'))}</p>
         <div class="fperms">${apps.map(([k, l]) => `<label class="chk"><input type="checkbox" data-mnt="${k}" ${M[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
         <label><span>${esc(t('tc_msg'))}</span><input id="mntmsg" maxlength="160" value="${esc(M.msg || '')}"></label><button class="pri" data-aa="mnt-save">${esc(t('save'))}</button><p class="note" id="mntok"></p></section>
       ${costHtml()}
@@ -434,7 +435,7 @@ export function initAdmin(ctx) {
   // services d'un chauffeur (qualifications, flotte, préférence) pour la fiche et l'attribution manuelle
   const dSvc = p => svcState({ skills: p.skills, fleet: p.fleet, pref: p.pref }, p.fleet ? (S.fperm || {})[p.fleet] : null, null);
   function fleets() {
-    if (!S.fleets.length) return `<div class="empty">${esc(t('fl_none'))}</div>`;
+    if (!S.fleets.length) return `<div class="empty">${esc(S.fleetNo ? (TDY2[lang()] || TDY2.fr)[6] : t('fl_none'))}</div>`;
     const done = ctx.orders().filter(o => o.status === 3);
     return S.fleets.slice().sort((a, b) => (a.status === 'pending' ? -1 : 1) - (b.status === 'pending' ? -1 : 1)).map(x => {
       const dr = S.allPros.filter(p => p.fleet === x.id), ord = done.filter(o => o.fleet === x.id);
@@ -550,7 +551,12 @@ export function initAdmin(ctx) {
   // Propriétaire, règles v30 en ligne : données privées encore dans les anciennes fiches (js/priv.js). Déplacées seulement quand il le demande ;
   // valeurs copiées telles quelles, aucun montant recalculé. Sans ce rangement, tout fonctionne : les deux emplacements sont lus.
   const TDY = { ar: ['بيانات خاصة في بطاقات قديمة', n => `${n} بطاقة ما زالت تحتوي على بيانات خاصة (حسابات الأسطول، وثائق وحد النقد للسائق). نقلها يخفيها عن الحسابات الأخرى دون تغيير أي قيمة.`, 'نقلها إلى المكان الخاص', 'نقل البيانات الخاصة الآن؟ لا تتغيّر أي قيمة.'], fr: ['Données privées dans d’anciennes fiches', n => `${n} fiche(s) contiennent encore des données privées (comptes de flotte, documents et limite d’espèces des chauffeurs). Les déplacer les cache aux autres comptes, sans changer une valeur.`, 'Les déplacer à l’abri', 'Déplacer les données privées maintenant ? Aucune valeur ne change.'], en: ['Private data in old records', n => `${n} record(s) still hold private data (fleet accounts, driver documents and cash limit). Moving it hides it from other accounts without changing any value.`, 'Move it to the private place', 'Move the private data now? No value changes.'] };
-  const oldRec = () => isOwner() && S.pxOk && store().move ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
+  const TDY2 = { ar: [l => 'قيم مختلفة بين المكانين القديم والخاص:\n' + l + '\n\nلم يُحذف شيء. هل تريد الاحتفاظ بالأحدث (المكان الخاص) وأرشفة القديمة؟', '✓ تم نقل كل البيانات الخاصة والتحقق منها.', 'لم يتغيّر شيء:', 'التراجع عن نقل بيانات الأساطيل', 'إعادة نسخ حسابات الأساطيل إلى المكان القديم (فقط عند الرجوع إلى نسخة قديمة من الموقع)؟ لا يُحذف شيء، وتبقى محجوبة عن الموظفين.', n => `تمت إعادة ${n} بطاقة.`, 'قائمة الأساطيل متاحة بعد أن ينقل المالك البيانات الخاصة القديمة.'],
+    fr: [l => 'Valeurs différentes entre l’ancien et le nouvel emplacement :\n' + l + '\n\nRien n’a été effacé. Garder la plus récente (emplacement privé) et archiver l’ancienne ?', '✓ Toutes les données privées sont rangées et vérifiées.', 'Rien n’a changé :', 'Annuler le rangement des flottes', 'Recopier les comptes des flottes à l’ancien emplacement (seulement pour revenir à une ancienne version du site) ? Rien n’est effacé, et les employés ne les voient toujours pas.', n => `${n} fiche(s) recopiée(s).`, 'La liste des flottes s’ouvrira quand le propriétaire aura rangé les anciennes données privées.'],
+    en: [l => 'Different values in the old and private places:\n' + l + '\n\nNothing was erased. Keep the newest (private place) and archive the old one?', '✓ All private data is moved and checked.', 'Nothing changed:', 'Undo the fleet data move', 'Copy fleet accounts back to the old place (only to return to an older version of the site)? Nothing is erased and employees still cannot see them.', n => `${n} record(s) copied back.`, 'The fleet list opens once the owner has moved the old private data.'] };
+  const oldRec = () => isOwner() && S.pxOk && store().txn ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
+  const tidyGo = async (b, keep) => { b.disabled = true; const x = TDY2[lang()] || TDY2.fr; try { const R = [await tidy(store(), 'fleets', { keep }), await tidy(store(), 'pros', { keep })], bad = R.flatMap(r => r.bad); if (bad.length) { if (!keep && confirm(x[0](bad.slice(0, 10).join('\n')))) return tidyGo(b, true); } else if (!R.some(r => r.rest)) alert(x[1]); } catch (e) { alert(x[2] + ' ' + (e.message || e)); } render(); };
+  const untidyBox = () => isOwner() && S.pvs && S.pvs.done ? `<details class="apanel" id="auntidy"><summary>🔒 ${esc((TDY2[lang()] || TDY2.fr)[3])}</summary><p class="note">${esc((TDY2[lang()] || TDY2.fr)[4])}</p><button data-aa="untidy">${esc((TDY2[lang()] || TDY2.fr)[3])}</button></details>` : '';
   const tidyBox = () => { const [A, B] = oldRec(), n = A.length + B.length, x = TDY[lang()] || TDY.fr; return n ? `<section class="apanel" id="atidy"><h3>🔒 ${esc(x[0])}</h3><p class="note">${esc(x[1](n))}</p><button data-aa="tidy">${esc(x[2])}</button></section>` : ''; };
   // ---------- espèces : encaissé par chaque chauffeur, dû à Speed, versements (ajout seulement), limite ----------
   function cashData() {
@@ -802,7 +808,8 @@ export function initAdmin(ctx) {
       await ctx.put('cashset', 'rv_' + id, { orig: id, who: x.who, kind: x.kind, name: x.name || '', amt: -x.amt, why: w, st: 'reversal', by: ctx.uid(), byName: (adm() || {}).name || '', at: Date.now() }, 'set'); render(); return; }
     if (a === 'c-open') { S.cp = S.cp && S.cp.who === id ? null : { who: id }; render(); return; }
     if (a === 'c-grp') { const g = GB[lang()] || GB.fr; if (!isOwner() || grpFrom() || !confirm(g.q)) return; const at = Date.now(); await ctx.put('config', 'cash', { grpFrom: at, at }, 'set'); render(); return; }
-    if (a === 'tidy') { if (!isOwner() || !confirm((TDY[lang()] || TDY.fr)[3])) return; b.disabled = true; const [A, B] = oldRec(); try { await tidy(store(), 'pros', A); await tidy(store(), 'fleets', B); } catch (x) { alert(x.message || x); } render(); return; }
+    if (a === 'tidy') { if (!isOwner() || !confirm((TDY[lang()] || TDY.fr)[3])) return; await tidyGo(b); return; }
+    if (a === 'untidy') { const x = TDY2[lang()] || TDY2.fr; if (!isOwner() || !confirm(x[4])) return; b.disabled = true; try { alert(x[5](await untidy(store()))); } catch (e) { alert(x[2] + ' ' + (e.message || e)); } render(); return; }
     if (a === 'c-grpsw') { const g = GB[lang()] || GB.fr, P = grpP(); if (!isOwner() || !P.from || !confirm(paused(P) ? g.reQ : g.paQ)) return; const at = Date.now(); await ctx.put('config', 'cash', { grpSw: [...P.sw, at], at }, 'set'); render(); return; }
     if (a === 'c-glim') { const v = Math.max(0, Math.round(+$('#cglim').value || 0)); await ctx.put('config', 'cash', { cashMax: v, at: Date.now() }, 'set'); S.cmsg = '✓'; render(); return; }
     if (a === 'c-save') { const amt = Math.round(+String($('#camt').value).replace(',', '.') * 100) / 100, ref = ($('#cref').value || '').trim().slice(0, 80), exp = +b.dataset.e || 0; if (!(amt > 0)) return;
@@ -834,7 +841,7 @@ export function initAdmin(ctx) {
     if (a === 'tk-close') ctx.put('tickets', id, { st: 'closed', upd: Date.now() }, true);
     if (a === 'sos-done') ctx.put('sos', id, { done: true, by: ctx.uid ? ctx.uid() : '' }, true);
     if (a === 'del-ask') { S.confirm = 'del' + id; ctx.rerender(); }
-    if (a === 'del-go') { S.confirm = null; await delAccount(id); ctx.rerender(); }
+    if (a === 'del-go') { S.confirm = null; await delAccount(id).catch(e => alert(e.message || e)); ctx.rerender(); }
     if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(() => {}); }
     if (a === 'd-st' || a === 'r-st') ctx.put(a === 'd-st' ? 'pros' : 'restos', id, { status: b.dataset.s, ...(b.dataset.s !== 'approved' ? (a === 'd-st' ? { online: false } : { open: false }) : {}) }, true);
     if (a === 'ctr-go') { S.sec = 'contracts'; S.open = null; KA.openFor(id); render(); window.scrollTo(0, 0); return; }
@@ -911,7 +918,7 @@ export function initAdmin(ctx) {
       const [pv, vc, ...ph] = await Promise.all([st.get('private', id).catch(() => null), a === 'd-file' ? st.get('vcard', id).catch(() => null) : null, ...kinds.map(k => st.get('ids/' + id + '/photos', k).catch(() => null))]);
       S.open = { id, priv: pv, vc, chkAt: x.chkAt, photos: kinds.map((k, i) => [k, ph[i] && ph[i].img]) }; render(); return;
     }
-    if (a === 'd-del' || a === 'r-del' || a === 'c-del' || a === 'f-del') { S.confirm = null; await delAccount(id); render(); }
+    if (a === 'd-del' || a === 'r-del' || a === 'c-del' || a === 'f-del') { S.confirm = null; await delAccount(id).catch(e => alert(e.message || e)); render(); }
 
     if (a === 'csv') {
       const rows = [['date', 'service', 'client', 'telephone_client', 'prestataire', 'restaurant', 'depart', 'arrivee', 'total_usd', 'repas_usd', 'livraison_usd', 'commission_usd', 'note']]
@@ -977,7 +984,8 @@ export function initAdmin(ctx) {
       posSync = sync; document.addEventListener('visibilitychange', sync); sync(); }
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
-    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); });
+    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; S.fleetNo = false; ctx.rerender(); }, undefined, () => { S.fleets = []; S.fleetNo = true; ctx.rerender(); });
+    if (isOwner()) st.watchDoc('privstate', 'fleets', d => { S.pvs = d; ctx.rerender(); }, () => {});
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)

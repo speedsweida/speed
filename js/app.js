@@ -1240,7 +1240,7 @@ function sendPos(now) {
   if (POSOK !== false || now - posTry > 20e3) { posTry = now;
     const d = { lat: +L.lat.toFixed(6), lon: +L.lon.toFixed(6), hd: myHd, at: now, on: true, veh: +me.veh || 0, fleet: me.fleet || '', vis, ...(WST && !posMin ? { svc: WST.on } : {}) };
     const ok = () => { const was = POSOK; POSOK = true; if (was === false) renderPro(); }, ko = e => { console.warn('pos', e); POSOK = false; renderPro(); };
-    store.put('pos', UID, d, 'set').then(ok).catch(e => { if (!('svc' in d)) return ko(e); // règles plus anciennes que l'appli : même position, sans le champ ajouté depuis
+    store.put('pos', UID, d, 'set').then(ok).catch(e => { if (d.fleet) { d.fleet = ''; return store.put('pos', UID, d, 'set').then(ok).catch(ko); } if (!('svc' in d)) return ko(e); // règles plus anciennes que l'appli : même position, sans le champ ajouté depuis
       const { svc: _, ...m } = d; return store.put('pos', UID, m, 'set').then(() => { posMin = true; ok(); }).catch(ko); }); }
   // secours (« pos » refusé) : position aussi dans la fiche du chauffeur, seulement pendant une course
   // pros : position approchée (≈ 400 m) au plus une fois par minute, ou signe de vie toutes les 2 min
@@ -2755,8 +2755,8 @@ route_();
   // Sans « app » (page d'accueil, administration, liens #…) : tout comme avant. Économise ~15 lectures à chaque ouverture de Speed Go.
   const NEED = { fleet: !APP || APP === 'fleet', resto: !APP || APP === 'store', pro: !APP || APP === 'driver' || APP === 'pro', stm: !APP || APP !== 'go' };
   if (NEED.fleet) { fleetStartId = FST ? FST.fleet : UID; FLEET.start(fleetStartId); }
-  if (FST || acctRole() === 'fstaff') store.watchDoc('fstaff', UID, d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} alert(t('sjGone')); location.reload(); } return; }
-    const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (ch) location.reload(); });
+  if (FST || acctRole() === 'fstaff') store.watchLive('fstaff', UID, async d => { if (!d) { if (FST) { FST = null; try { localStorage.removeItem('osgo-fstaff'); } catch (e) {} if (FLEET && FLEET.lock) FLEET.lock(); await store.wipe(); alert(t('sjGone')); location.reload(); } return; }
+    const n = { fleet: d.fleet, perms: d.perms || [], name: d.name || '' }, ch = !FST || FST.fleet !== n.fleet || (FST.perms || []).join() !== n.perms.join(), less = FST && (FST.fleet !== n.fleet || (FST.perms || []).some(p => !n.perms.includes(p))); FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); if (less) { if (FLEET && FLEET.lock) FLEET.lock(); await store.wipe(); } if (ch) location.reload(); });
   if (NEED.stm) STM.watch(UID, !!(store.isAdmin && ADMIN.can('finance')));
   if (NEED.pro || NEED.resto) store.watchDoc('chreq', UID, d => { chreq = d; if (isReg('pro')) lockBox('pro'); if (isReg('resto')) lockBox('resto'); });
   // limite d'espèces personnelle : document privé (ancien emplacement lu avant les règles v30)

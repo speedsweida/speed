@@ -29,6 +29,9 @@ service cloud.firestore {
     // règlements des chauffeurs : « setok » vérifie et approuve, « setpay » confirme le virement fait à la main ; droits donnés un par un par le propriétaire
     function setR() { return canR('finance') || can('setok') || can('setpay'); }
     function dsetOn() { return exists(/databases/$(db)/documents/config/dset) && get(/databases/$(db)/documents/config/dset).data.get('on', false) == true; }
+    // flotte suspendue : plus aucun accès de travail (carte, chauffeurs, véhicules) ; les comptes et archives restent lisibles par qui en a le droit
+    function fleetOn(fl) { return fl != '' && get(/databases/$(db)/documents/fleets/$(fl)).data.get('status', '') == 'approved' && !exists(/databases/$(db)/documents/deleted/$(fl)); }
+    function fop(fl, p) { return fstf(fl, p) && fleetOn(fl); }
     // lecture seule pour l'auditeur (aucune écriture)
     function canR(p) { return can(p) || can('audit'); }
     function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
@@ -166,7 +169,7 @@ service cloud.firestore {
             && (!('rrtxt' in request.resource.data) || (request.resource.data.rrtxt is string && request.resource.data.rrtxt.size() <= 120)) && (request.resource.data.status == resource.data.status || (request.resource.data.status == -1 && resource.data.status in [0, 1]))
             // commande annulée : son état côté restaurant ne change plus (pas de « remise au livreur » après une annulation)
             && (resource.data.status != -1 || request.resource.data.get('rstatus', '') == resource.data.get('rstatus', ''))
-            && request.resource.data.get('prep', 0) <= 45)
+            && request.resource.data.get('prep', 0) <= 90)
         // le restaurant (ou son employé « orders ») envoie la commande acceptée au livreur le plus proche (comme l'appli du client)
         || (authed() && (resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')) && resource.data.status == 0
             && resource.data.get('rstatus', '') in ['accepted', 'ready'] && changes(['disp', 'tried'])
@@ -250,8 +253,10 @@ service cloud.firestore {
     // Compte supprimé par l'équipe : marque définitive (la personne la lit pour savoir que son compte n'existe plus)
     match /deleted/{uid} {
       allow read: if authed() && (uid == me() || isOwner());
-      allow create, update: if isOwner();
-      allow delete: if isOwner();
+      // flotte : supprimée seulement avec son archive (fleetRetired, définitif) : ses anciens accès ne peuvent pas revenir
+      allow create, update: if isOwner() && (!exists(/databases/$(db)/documents/fleets/$(uid)) || request.resource.data.get('fleetRetired', false) == true)
+                    && (resource == null || resource.data.get('fleetRetired', false) == false || request.resource.data.get('fleetRetired', false) == true);
+      allow delete: if isOwner() && resource.data.get('fleetRetired', false) == false;
     }
     // Partage du trajet en direct (lien secret, 6 h) : créé par le client de la course ; lisible par le lien seulement
     match /shares/{id} {
@@ -510,12 +515,21 @@ service cloud.firestore {
     // Profil public du chauffeur. Il ne peut pas se valider lui-même : seul l'admin (droit « drivers ») change « status ».
     // Position précise du chauffeur : lui-même, le client de sa course en cours (liste « vis »), le propriétaire de sa flotte, l'équipe
     match /pos/{uid} {
-      allow read: if authed() && (uid == me() || me() in resource.data.get('vis', []) || resource.data.get('fleet', '') == me() || canR('drivers') || canR('orders') || fstf(resource.data.get('fleet', ''), 'map'));
-      // (aucune lecture supplémentaire dans la règle : une écriture de position ne coûte qu'une écriture)
-      allow write: if authed() && uid == me()
+      allow read: if authed() && (uid == me() || me() in resource.data.get('vis', []) || canR('drivers') || canR('orders')
+                    || (resource.data.get('fleet', '') == me() && fleetOn(me())) || fop(resource.data.get('fleet', ''), 'map'));
+      function posFleet() { return request.resource.data.get('fleet', ''); }
+      function oldFleet() { return resource == null ? '' : resource.data.get('fleet', ''); }
+      // lecture supplémentaire (fiche du chauffeur) seulement quand la flotte change : une position ordinaire ne coûte qu'une écriture.
+      // Un téléphone resté sur une ancienne flotte ne peut pas lui rendre l'accès.
+      allow create, update: if authed() && uid == me()
                     && request.resource.data.keys().hasOnly(['lat', 'lon', 'hd', 'at', 'on', 'veh', 'fleet', 'vis', 'svc'])
                     && (!('svc' in request.resource.data) || wsList(request.resource.data.svc))
-                    && request.resource.data.get('vis', []) is list && request.resource.data.get('vis', []).size() <= 6;
+                    && request.resource.data.get('vis', []) is list && request.resource.data.get('vis', []).size() <= 6
+                    && (posFleet() == '' || posFleet() == oldFleet() || posFleet() == get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', ''));
+      // chauffeur retiré par sa flotte (ou ancienne affiliation corrigée par le propriétaire de Speed) : seulement l'affiliation, vers « aucune »
+      allow create, update: if authed() && posFleet() == '' && (resource == null ? request.resource.data.keys().hasOnly(['fleet']) : changes(['fleet']))
+                    && (isOwner() || (oldFleet() in ['', me()] && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == me()));
+      allow delete: if authed() && uid == me();
     }
     // Fiche d'un chauffeur : lue par les clients et restaurants pour trouver le plus proche → seulement ce qui sert à l'attribution.
     // Dates des documents, domicile, limite d'espèces, contrôle selfie, code de flotte, heures et position précise : refusés ici (prosx, proswk, pos).
@@ -535,12 +549,13 @@ service cloud.firestore {
       allow delete: if can('drivers');
     }
     match /proswk/{uid} {
-      allow read: if authed() && (uid == me() || resource.data.fleet == me() || canR('drivers') || fstf(resource.data.fleet, 'drivers') || fstf(resource.data.fleet, 'accounts'));
+      allow read: if authed() && (uid == me() || resource.data.fleet == me() || canR('drivers') || fop(resource.data.fleet, 'drivers') || fstf(resource.data.fleet, 'accounts'));
       allow create, update: if (isOwner() && request.resource.data.keys().hasOnly(['fleet', 'wk']))
                     || (authed() && uid == me() && request.resource.data.keys().hasOnly(['fleet', 'wk']) && request.resource.data.get('wk', {}) is map && request.resource.data.get('wk', {}).size() <= 60
-                        && request.resource.data.fleet == get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', ''));
-      // chauffeur retiré de la flotte : elle ne voit plus ses heures
-      allow update: if authed() && resource.data.fleet != '' && resource.data.fleet == me() && changes(['fleet']) && request.resource.data.fleet == '';
+                        && request.resource.data.fleet == getAfter(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', ''));
+      // chauffeur retiré de la flotte : elle ne voit plus ses heures (conservées pour lui)
+      allow create, update: if authed() && request.resource.data.fleet == '' && (resource == null ? request.resource.data.keys().hasOnly(['fleet']) : changes(['fleet']))
+                    && ((resource != null && resource.data.fleet == me()) || get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == me());
       allow delete: if can('drivers');
     }
     match /pros/{uid} {
@@ -551,8 +566,11 @@ service cloud.firestore {
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
                                    || get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet; }
       function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
+      // quitter ou changer de flotte : la position GPS et les heures lui sont retirées dans la même opération, sinon tout est refusé
+      function freed(c) { return !existsAfter(/databases/$(db)/documents/$(c)/$(uid)) || getAfter(/databases/$(db)/documents/$(c)/$(uid)).data.get('fleet', '') != resource.data.fleet; }
+      function cut() { return resource.data.get('fleet', '') == '' || request.resource.data.get('fleet', '') == resource.data.fleet || (freed('pos') && freed('proswk')); }
       // limite d'espèces propre à un chauffeur : propriétaire seulement
-      allow update: if without(drvPriv()) && ((can('drivers') && ctrGate(spx()) && (isOwner() || request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))) || (authed() && uid == me() && request.resource.data.status == resource.data.status
+      allow update: if without(drvPriv()) && cut() && ((can('drivers') && ctrGate(spx()) && (isOwner() || request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null))) || (authed() && uid == me() && request.resource.data.status == resource.data.status
                         // un chauffeur ne peut pas se faire passer pour un compte Speed Pro (dispensé de contrat)
                         && request.resource.data.get('kind', '') == resource.data.get('kind', '')
                         && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
@@ -565,7 +583,7 @@ service cloud.firestore {
                     || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetVeh'])
                         && request.resource.data.get('fleet', '') in ['', me()])
                     // employé de la flotte (droit « drivers ») : seulement le véhicule attribué
-                    || (fstf(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh'])));
+                    || (fop(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh'])));
       allow delete: if can('drivers');
     }
     // Taxi / Repas, niveau 1 : services autorisés pour une flotte, décidés par Speed Admin (le propriétaire de la flotte ne peut jamais les changer)
@@ -575,7 +593,7 @@ service cloud.firestore {
     }
     // Taxi / Repas, niveau 2 : services autorisés par la flotte pour un de ses chauffeurs (jamais par le chauffeur lui-même)
     match /fdsvc/{uid} {
-      function fdOwn(f) { return authed() && f != '' && (f == me() || fstf(f, 'drivers')) && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == f; }
+      function fdOwn(f) { return authed() && f != '' && (f == me() || fop(f, 'drivers')) && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == f; }
       allow read: if authed() && (uid == me() || resource.data.get('fleet', '') == me() || canR('drivers') || fsm(resource.data.get('fleet', '')));
       allow create, update: if (can('drivers') || (fdOwn(request.resource.data.get('fleet', '')) && uid != me()))
                     && request.resource.data.keys().hasOnly(['fleet', 'svc', 'at', 'by']) && wsList(request.resource.data.svc);
@@ -587,19 +605,44 @@ service cloud.firestore {
       allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || canR('finance'));
       allow list: if canR('finance');
       allow create, update: if request.resource.data.keys().hasOnly(fleetFin()) && (isOwner() || fstf(uid, 'accounts') || (authed() && uid == me() && exists(/databases/$(db)/documents/fleets/$(uid))));
-      allow delete: if can('drivers');
+      allow delete: if false; // archive comptable : conservée même quand la flotte est supprimée
+    }
+    // déplacement des anciennes données privées (js/priv.js) : valeurs d'origine conservées (propriétaire seul), jamais effacées ; « done » : plus aucune ancienne finance dans « fleets »
+    match /migr/{id} {
+      allow read: if isOwner() || can('audit');
+      allow create: if isOwner() && request.resource.data.hist is list && request.resource.data.hist.size() == 1;
+      allow update: if isOwner() && request.resource.data.hist.size() == resource.data.hist.size() + 1 && request.resource.data.hist[0:resource.data.hist.size()] == resource.data.hist;
+      allow delete: if false;
+    }
+    match /privstate/{id} {
+      allow read: if isOwner() || canR('drivers');
+      allow create, update: if isOwner() && request.resource.data.keys().hasOnly(['done', 'at', 'n']) && request.resource.data.done is bool;
+      allow delete: if false;
+    }
+    // flotte supprimée : fiche complète (véhicules, contrats, anciennes finances) archivée dans la même opération ; jamais modifiée ni effacée
+    match /fleetarch/{uid} {
+      allow read: if canR('finance');
+      allow create: if isOwner() && exists(/databases/$(db)/documents/fleets/$(uid)) && !existsAfter(/databases/$(db)/documents/fleets/$(uid)) && request.resource.data.f == get(/databases/$(db)/documents/fleets/$(uid)).data;
+      allow update, delete: if false;
     }
     match /fleets/{uid} {
-      // ancien emplacement des finances, tant que les fiches ne sont pas rangées (js/priv.js) : propriétaire et employés « Comptes » ; les autres passent par le serveur
-      allow read: if authed() && (uid == me() || canR('drivers') || fstf(uid, 'accounts'));
-      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && !request.resource.data.keys().hasAny(fleetFin())
+      // Firebase rend toujours un document entier : une ancienne fiche qui contient encore des finances n'est jamais donnée à un compte sans droit « Comptes » / « Finances »,
+      // même avant le rangement (js/priv.js). Les employés sans « Comptes » passent par le serveur (workers/fleet/ops.js).
+      function clean(d) { return !d.keys().hasAny(fleetFin()); }
+      function ready() { return exists(/databases/$(db)/documents/privstate/fleets) && get(/databases/$(db)/documents/privstate/fleets).data.done == true; }
+      function finAdm() { return canR('drivers') && canR('finance'); }
+      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && canR('drivers')));
+      allow list: if finAdm() || (canR('drivers') && ready()); // équipe sans « Finances » : liste ouverte quand toutes les fiches sont rangées
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && clean(request.resource.data) && !exists(/databases/$(db)/documents/deleted/$(uid))
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
-      // finances : seulement dans fleetx ; employés : véhicules (droit « vehicles ») ; jamais le nom, le statut ni le code
-      allow update: if without(fleetFin()) && ((can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)
-                    || (fstf(uid, 'vehicles') && changes(['vehicles'])));
-      allow delete: if can('drivers');
+      // finances : seulement dans fleetx. Anciennes valeurs : ni ajoutées, ni changées, ni retirées ici, sauf rangement (ou retour arrière) par le propriétaire de Speed,
+      // dans une opération qui garde aussi les valeurs d'origine (migr). Véhicules des employés : par le serveur, véhicule par véhicule.
+      function fin() { return request.resource.data.diff(resource.data).affectedKeys().hasAny(fleetFin()); }
+      allow update: if (!fin() && ((can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)))
+                    || (fin() && isOwner() && changes(fleetFin()) && existsAfter(/databases/$(db)/documents/migr/$('fleets_' + uid))
+                        && (clean(request.resource.data) || !existsAfter(/databases/$(db)/documents/privstate/fleets) || getAfter(/databases/$(db)/documents/privstate/fleets).data.done == false));
+      allow delete: if isOwner() && existsAfter(/databases/$(db)/documents/fleetarch/$(uid)) && getAfter(/databases/$(db)/documents/deleted/$(uid)).data.get('fleetRetired', false) == true;
     }
-    // invitations d'employés de flotte : créées par la flotte validée, à usage unique, 8 jours maximum
     match /fsinv/{code} {
       allow get: if authed();
       allow list: if authed() && resource.data.fleet == me();
@@ -621,16 +664,17 @@ service cloud.firestore {
                     && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.until > request.time.toMillis()
                     && request.resource.data.fleet == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.fleet
                     && request.resource.data.perms == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.perms
-                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == true && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me(); // invitation réellement consommée : jamais réutilisable
+                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == true && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me() // invitation réellement consommée : jamais réutilisable
+                    && exists(/databases/$(db)/documents/fleets/$(request.resource.data.fleet)) && !exists(/databases/$(db)/documents/deleted/$(request.resource.data.fleet));
       allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
       allow delete: if authed() && (resource.data.fleet == me() || uid == me() || can('drivers'));
     }
     // journal d'activité de la flotte : ajout seulement (propriétaire ou employé), jamais modifié ni effacé
     match /fleetlog/{id} {
       // un employé n'inscrit que les actions que ses droits lui permettent
-      function logOk(fl, a) { return fl == me() || (a in ['veh-add', 'veh-del'] && fstf(fl, 'vehicles')) || (a in ['veh-set', 'svc'] && fstf(fl, 'drivers'))
+      function logOk(fl, a) { return fl == me() || (a in ['veh-add', 'veh-del'] && fop(fl, 'vehicles')) || (a in ['veh-set', 'svc'] && fop(fl, 'drivers'))
                                   || (a in ['hmax', 'share', 'exp-add', 'exp-del', 'contract'] && fstf(fl, 'accounts')); }
-      allow read: if authed() && (resource.data.fleet == me() || canR('drivers'));
+      allow read: if authed() && (resource.data.fleet == me() || (canR('drivers') && canR('finance'))); // texte libre : peut contenir des montants
       allow create: if authed() && request.resource.data.by == me() && logOk(request.resource.data.fleet, request.resource.data.a)
                     && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at'])
                     && request.resource.data.a is string && request.resource.data.a.size() <= 20
