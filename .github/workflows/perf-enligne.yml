@@ -1,0 +1,31 @@
+# Le site EN LIGNE vu comme la surveillance (lecture seule, Firebase bloqué, aucune donnée de production) : quel fichier retarde « load » ?
+name: Mesurer le site en ligne
+on:
+  push:
+    branches: ['perf/**']
+    paths: ['tests/perf/enligne.mjs', '.github/workflows/perf-enligne.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: perf-enligne
+  cancel-in-progress: true
+jobs:
+  enligne:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { machine: [1, 2, 3], mode: [normal, sans-http3] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - working-directory: tests
+        env: { SANSQUIC: "${{ matrix.mode == 'sans-http3' && '1' || '' }}", APPS: "Driver,Store,Fleet", N: "12" }
+        run: |
+          npm install --no-save playwright@1.49.1 --no-audit --no-fund > /dev/null
+          npx playwright install --with-deps chromium > /dev/null
+          node perf/enligne.mjs https://speedsweida.com
+          echo "--- speedsweida.pages.dev"
+          node perf/enligne.mjs https://speedsweida.pages.dev

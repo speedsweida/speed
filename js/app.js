@@ -764,7 +764,8 @@ function banHtml() {
   const L = BAN.filter(b => (!b.from || b.from <= now) && (!b.to || b.to >= now) && (!b.city || b.city === city)).slice(0, 5);
   return L.length ? `<div class="cban">${L.map(b => `<button type="button" class="cbn ${esc(b.col || 'cyan')}" ${b.svc && SV[b.svc] ? `data-s="${esc(b.svc)}"` : ''}><b>${esc(b.title)}</b>${b.txt ? `<span>${esc(b.txt)}</span>` : ''}</button>`).join('')}</div>` : '';
 }
-function renderHome() { GH.home(); }
+// accueil de Speed Go (grandes images des services) : jamais dessiné dans les autres applis, où il était caché mais téléchargé quand même
+function renderHome() { if (APP && APP !== 'go') return; GH.home(); }
 function info(o, noNo) {
   const x = [];
   if (o.no && !noNo) x.push('<b>' + esc(t('orderNo', o.no)) + '</b>');
