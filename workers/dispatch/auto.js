@@ -109,14 +109,14 @@ export async function assign(env, deps, list, cfg, again = 0) {
     const due = dueAt(o, now, lead); if (due === null) { stop(id, 'resto'); continue; }
     if (due > now) { W.push(q(id, due, 'wait')); out[id] = { act: 'wait', at: due }; continue; }
     if (!place(o, 'from')) { stop(id, 'place'); continue; }
-    const tried = new Set(o.tried || []); if (o.disp && o.disp.pid) tried.add(o.disp.pid); // offre restée sans réponse : ce chauffeur est passé pour ce tour
-    T.push({ id, o, tried, age: now - Math.max(+o.createdAt || now, +o.sched ? o.sched - 15 * 60e3 : 0, o.prepAt && o.prep ? o.prepAt + (o.prep - lead) * 60e3 : 0) });
+    const neu = !!(deps.round && deps.round.has(id)), tried = new Set(neu ? [] : o.tried || []); if (o.disp && o.disp.pid) tried.add(o.disp.pid); // offre restée sans réponse : ce chauffeur est passé pour ce tour
+    T.push({ id, o, tried, neu, age: now - Math.max(+o.createdAt || now, +o.sched ? o.sched - 15 * 60e3 : 0, o.prepAt && o.prep ? o.prepAt + (o.prep - lead) * 60e3 : 0) });
   }
   if (T.length) {
     // candidats : les plus proches de chaque commande, sans ceux qui ont déjà une offre en cours ; 15 chauffeurs au plus par vérification groupée
-    let [[pros, live], held] = await Promise.all([online(db, now), locked(db, now)]); const seen = new Set(), used = new Set(), M = new Map(), G = p => M.get(p) || null;
-    // deps.free : fiche, relue à l'instant, du chauffeur qui vient de se libérer ou de se connecter (ses courses en cours sont vérifiées plus bas)
-    const tour = () => { const V = deps.free ? [deps.free, ...pros.filter(p => p.id !== deps.free.id)] : pros; T.forEach(x => { x.L = rank(x.o, V, now).filter(c => !x.tried.has(c.id) && (!held(c.id) || (x.o.disp && x.o.disp.pid === c.id))); }); }; tour();
+    let [[pros, live], held] = deps.free ? [[[deps.free], true], () => false] : await Promise.all([online(db, now), locked(db, now)]); const seen = new Set(), used = new Set(), M = new Map(), G = p => M.get(p) || null;
+    // deps.free : fiche, relue à l'instant, du chauffeur qui vient de se libérer, de se connecter ou de refuser : lui seul est examiné (verrou et courses en cours vérifiés plus bas)
+    const tour = () => { T.forEach(x => { x.L = rank(x.o, pros, now).filter(c => !x.tried.has(c.id) && (!held(c.id) || (x.o.disp && x.o.disp.pid === c.id))); }); }; tour();
     if (!live && now - POS.at > 3e3 && T.some(x => !x.L.length)) { [pros, live] = await online(db, now, true); tour(); } // personne avec les fiches gardées en mémoire : relecture avant de conclure
     for (let turn = 0; turn < 3; turn++) {
       const N = T.filter(x => !x.best), U = new Map(), want = new Map(), per = Math.max(2, Math.min(4, Math.floor(15 / Math.max(1, N.length)))); if (turn && deps.room && !deps.room(12)) break;
@@ -147,10 +147,11 @@ export async function assign(env, deps, list, cfg, again = 0) {
       if (best) { const until = now + AUTO.offerSec * 1000; offers.push({ x, pid: best.id, until, cnt, W: [
         db.up('orders/' + id, { disp: { pid: best.id, until, srv: 1 }, tried: [...x.tried], ...dm }, { updateTime: o._ut }), db.up('dlock/' + best.id, { oid: id, until }, best.l ? { updateTime: best.l._ut } : { exists: false }),
         q(id, until + 1500, 'offer')] }); continue; } // notification envoyée une seule fois : avec cette écriture, qui ne peut réussir qu'une fois (« srv »)
+      if (deps.free) { out[id] = { act: 'none' }; continue; } // la commande garde son heure de passage : rien n'est écrit
       const wait = retryIn(x.age); if (!wait) { stop(id, 'old'); continue; }
-      // d'autres chauffeurs proches pas encore vérifiés : on les essaie au passage suivant ; tous sont passés : nouveau tour dans une minute (jamais bloquée)
-      const more = x.L.some(c => !seen.has(c.id)), round = more ? now + 5e3 : x.tried.size && !o.disp ? now + 60e3 : now + wait, set = x.tried.size && !more;
-      offers.push({ x, none: round, cnt, W: [q(id, round, 'none', { since: +o.createdAt || now }), ...(set || cnt ? [db.up('orders/' + id, { ...(set ? { disp: null, tried: o.disp ? [...x.tried] : [] } : {}), ...dm }, { updateTime: o._ut })] : [])] });
+      // d'autres chauffeurs proches pas encore vérifiés : on les essaie au passage suivant ; tous sont passés : nouveau tour dans une minute, puis toutes les 3 minutes (un chauffeur qui se libère ou se connecte la reçoit, lui, tout de suite)
+      const more = x.L.some(c => !seen.has(c.id)), tour = x.tried.size && !more, round = more ? now + 5e3 : tour ? now + (x.age < 5 * 60e3 ? 60e3 : 180e3) : now + wait, set = o.disp || x.neu;
+      offers.push({ x, none: round, cnt, W: [q(id, round, tour ? 'round' : 'none', { since: +o.createdAt || now }), ...(set || cnt ? [db.up('orders/' + id, { ...(set ? { disp: null, tried: [...x.tried] } : {}), ...dm }, { updateTime: o._ut })] : [])] });
     }
     const count = L => { const C = {}; L.forEach(b => { if (b.cnt) C[b.cnt] = (C[b.cnt] || 0) + 1; }); return Object.entries(C).map(([p, n]) => db.inc(p, 'n', n)); }, won = [];
     // cas normal : tout part en une écriture ; si une commande a changé entre-temps (acceptée, annulée, chauffeur pris), chacune est réessayée seule
@@ -169,6 +170,13 @@ export async function assign(env, deps, list, cfg, again = 0) {
 export async function autoOne(env, deps, oid, opt = {}) {
   const db = rest(env, deps.fetch || fetch), cfg = await conf(db, deps.now || Date.now()); if (!isAuto(cfg)) return { act: 'off' };
   const o = opt.o && opt.o._ut ? { ...opt.o, id: oid } : await db.get('orders/' + oid); return (await assign(env, deps, [[oid, o]], cfg))[oid];
+}
+
+/** Refus : le verrou de 60 s posé avec l'offre ne sert plus si la commande n'est plus proposée à ce chauffeur ; il redevient disponible tout de suite. */
+export async function release(env, deps, pid) {
+  const db = rest(env, deps.fetch || fetch), now = deps.now || Date.now(), l = await db.get('dlock/' + pid); if (!l || l.until <= now) return false;
+  const o = await db.get('orders/' + l.oid); if (o && o.status === 0 && o.disp && o.disp.pid === pid && o.disp.until > now) return false; // offre toujours en cours : rien ne change
+  LCK.m.delete(pid); return db.commit([{ ...db.rm('dlock/' + pid), currentDocument: { updateTime: l._ut } }]);
 }
 
 /** Attribution éteinte : la demande réelle est quand même comptée une fois par commande (taxi et repas séparés), pour les statistiques. */
@@ -193,11 +201,12 @@ export async function autoTick(env, deps = {}) {
     // la plus ancienne d'abord, et seulement celles qu'il peut prendre. Personne n'attend : 1 lecture, fin.
     const W = await db.query('dq', [['since', 'GREATER_THAN', 0]], 8, ['since']); if (!W.length) return out;
     const G = await db.many(['pros/' + deps.free, ...W.map(x => 'orders/' + x.id)]), p = G('pros/' + deps.free), me = p && { ...p, busy: false }; if (!me) return out;
-    const L = W.map(x => [x.id, G('orders/' + x.id)]).filter(([, o]) => !o || o.status !== 0 || (SVC.includes(o.service) && place(o, 'from') && !(o.tried || []).includes(me.id) && rank(o, [me], now).length)).slice(0, max); if (!L.length) return out;
+    const L = W.map(x => [x.id, G('orders/' + x.id)]).filter(([, o]) => !o || o.status !== 0 || (SVC.includes(o.service) && place(o, 'from') && !(o.tried || []).includes(me.id) && rank(o, [me], now).length)).slice(0, max); // jamais une commande qu'il a déjà refusée dans ce tour
+    if (!L.length) return out;
     const r = await assign(env, { ...d, free: me }, L, cfg); out.done = Object.keys(r).length; out.offers = Object.values(r).filter(x => x.act === 'offer').length; return out;
   }
   const L = deps.sweep ? await db.query('dq', [['at', 'LESS_THAN_OR_EQUAL', now]], max) : Q; if (!L.length) return out;
-  const G = await db.many(L.map(x => 'orders/' + x.id)), r = await assign(env, d, L.map(x => [x.id, G('orders/' + x.id)]), cfg); out.done = Object.keys(r).length; out.offers = Object.values(r).filter(x => x.act === 'offer').length; return out;
+  const G = await db.many(L.map(x => 'orders/' + x.id)), r = await assign(env, { ...d, round: new Set(L.filter(x => x.why === 'round').map(x => x.id)) }, L.map(x => [x.id, G('orders/' + x.id)]), cfg); out.done = Object.keys(r).length; out.offers = Object.values(r).filter(x => x.act === 'offer').length; return out;
 }
 /** Commandes ouvertes absentes de la file : remises dans la file. Heure de pointe : seulement si au moins 3 commandes attendent vraiment depuis plus de 90 s. */
 export async function sweep(db, now, on = async () => true) {

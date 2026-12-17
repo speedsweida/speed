@@ -924,7 +924,7 @@ function etaOf(grp, here) {
 }
 // offres de Smart Dispatch V2 (serveur) : écran et boutons dans offer2.js
 let OF2 = null; const of2 = () => OF2 || (OF2 = initOffer2({ esc, t, lang: () => lang, net, eur, kmf, readyLeft: o => readyLeft(o), place: o => placeLabel(o, 'from'), stops: L => stopsOf(L), tasks: (L, h) => buildTasks(L, h), vil: g => ofVil(g), orders: () => orders, uid: () => UID, me: () => me, av: () => myAv, store: () => store,
-  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); } }));
+  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); } }));
 function offerHtml(inc, here, grp) {
   grp = grp && grp.length ? grp : [inc]; if (isV2(inc)) return of2().html(inc, here, grp);
   const sec = Math.max(0, Math.ceil((inc.disp.until - Date.now()) / 1000)), stk = !!(inc.disp && inc.disp.stack && grp.length === 1);
@@ -2019,6 +2019,8 @@ const sync = (on, k) => { syncOn = on; syncState = k; syncTxt(); };
 function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncOn)); $$('.stx').forEach(s => s.textContent = t(syncState)); }
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
 let srvAt = 0, srvNo = false; // dernière réponse de l'attribution automatique du serveur
+// après un refus : ce chauffeur est libre, une autre commande en attente peut lui être proposée tout de suite (calcul séparé de celui du refus)
+const freeEv = () => setTimeout(() => pushEv('free', UID), 1200);
 function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j || !j.ok) return; if (j.auto && j.auto !== 'off') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off' || j.auto === undefined) srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
 // ---------- numéros de commande ----------
 // Repas : compteur propre à chaque restaurant (0001, 0002…) ; taxi : compteur propre aux courses de taxi. Attribués dans la même
@@ -2162,7 +2164,7 @@ document.addEventListener('click', async e => {
     if (ls.get('osgo-nav') === 'gmaps') { const P = o.status === 1 ? pt(o, 'from') : (o.to && (o.to !== o.from || o.toPos) ? pt(o, 'to') : pt(o, 'from')); if (P) { location.href = `https://www.google.com/maps/dir/?api=1&destination=${P.lat},${P.lon}&travelmode=driving`; return; } }
     navStart(o); return; }
   if (a === 'navq') { navOn = null; renderNav(); renderPro(); return; }
-  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); renderPro(); }
+  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); renderPro(); }
   if (a === 'retry') put('orders', id, { disp: null, tried: [] }, true);
   if (a === 'cxcall') { const o = orders.find(x => x.id === id); if (o) cxStart({ oid: id, with: b.dataset.w, name: (t('cxWho') || {})[b.dataset.w] + (o.no ? ' · ' + NO() + ' ' + o.no : '') }); return; }
   if (a === 'cxmsg') { const o = orders.find(x => x.id === id); if (!o) return; const x = cxChat(o, b.dataset.w); if (x.pid) CHAT.open({ o, ...x, w: b.dataset.w }); return; }

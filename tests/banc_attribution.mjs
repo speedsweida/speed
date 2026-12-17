@@ -38,7 +38,7 @@ async function service(root) {
 const busyMs = p => { const M = new Map(p.nodes.map(n => [n.id, n.callFrame.functionName])), dt = p.timeDeltas; let t = 0; p.samples.forEach((id, i) => { if (!['(idle)', '(root)'].includes(M.get(id))) t += Math.min(dt[i], 1000); }); return t / 1000; };
 const OUT = [], K = +process.env.K || 30;
 for (const a of process.argv.slice(2)) { const [name, root] = a.split('='), S = await service(root);
-  const ev = async i => { const r = await S.mf.dispatchFetch('https://w/push/ev', { method: 'POST', headers: { Origin: 'https://speedsweida.com', Authorization: 'Bearer c' + i, 'Content-Type': 'application/json', 'CF-Connecting-IP': '9.9.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) }, body: JSON.stringify({ type: 'order', id: 'o' + i }) }); if (r.status !== 200) throw new Error(name + ' ' + r.status + ' ' + await r.text()); await r.text(); };
+  const ev = async (i, who = 'c' + i) => { const r = await S.mf.dispatchFetch('https://w/push/ev', { method: 'POST', headers: { Origin: 'https://speedsweida.com', Authorization: 'Bearer ' + who, 'Content-Type': 'application/json', 'CF-Connecting-IP': '9.9.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250) }, body: JSON.stringify(who === i ? { type: 'free', id: i } : { type: 'order', id: 'o' + i }) }); if (r.status !== 200) throw new Error(name + ' ' + r.status + ' ' + await r.text()); await r.text(); };
   const bench = async (kind, N, prep, run) => { for (let i = 0; i < 12; i++) { await prep(); await run(); } let mx = 0, c = 0, code = 0; const t0 = { ...T }; await S.cmd('Profiler.start'); for (let i = 0; i < K; i++) { await prep(); const a0 = T.calls, p0 = S.proc(); await run(); c += S.proc() - p0; mx = Math.max(mx, T.calls - a0); } const pr = await S.cmd('Profiler.stop'); code = busyMs(pr.profile);
     const r = { version: name, quoi: kind, commandes: N, code_ms: +(code / K).toFixed(2), processus_ms: +(c / K).toFixed(1), requetes_max: mx, lectures: +((T.reads - t0.reads) / K).toFixed(1), ecritures: +((T.writes - t0.writes) / K).toFixed(1), offres: +((T.push - t0.push) / K).toFixed(1) }; OUT.push(r); console.log(JSON.stringify(r)); };
   const main = S.crons.includes('* * * * *') ? '* * * * *' : S.crons[0], fill = N => { for (let i = 0; i < N; i++) set('dq/o' + i, { at: Date.now() - 1000 + i, why: 'x' }); };
@@ -46,6 +46,8 @@ for (const a of process.argv.slice(2)) { const [name, root] = a.split('='), S = 
     if (N) await bench('événement', N, () => world(N), () => ev(0));
     await bench('minuteur', N, async () => { await world(N); fill(N); }, () => S.wk.scheduled({ cron: main, scheduledTime: new Date(60e3) }));
     if (S.crons.length > 1) await bench('autres tâches', N, async () => { await world(N); fill(N); }, () => S.wk.scheduled({ cron: '*/2 * * * *', scheduledTime: new Date(120e3) }));
+    // refus alors que d'autres commandes attendent : le chauffeur qui refuse demande une autre commande
+    if (N > 1 && S.crons.includes('0-58 * * * *')) await bench('chauffeur libre, commandes en attente', N, async () => { await world(N); for (let i = 1; i < N; i++) set('dq/o' + i, { at: Date.now() + 6e4, why: 'none', since: 1 + i }); set('orders/o0', { ...D.get('orders/o0').o, disp: null, tried: ['d5'] }); set('dlock/d5', { oid: 'o0', until: Date.now() + 4e4 }); }, () => ev('d5', 'd5'));
     if (S.crons.includes('0-58 * * * *')) await bench('contrôle des oublis', N, () => world(N), () => S.wk.scheduled({ cron: '0-58 * * * *', scheduledTime: new Date(60e3) }));
   }
   await S.mf.dispose(); }

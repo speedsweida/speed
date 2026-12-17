@@ -7,7 +7,7 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
-import { autoOne, autoTick, countDemand } from '../dispatch/auto.js';
+import { autoOne, autoTick, countDemand, release } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -145,8 +145,8 @@ export async function pushEvent(env, deps, tok, b) {
     if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
     return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto }];
   } else if (type === 'free') {
-    // un chauffeur passe en ligne : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
-    if (id !== me) return [403, 'non autorisé']; let r = {}; try { r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
+    // un chauffeur passe en ligne, ou vient de refuser : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
+    if (id !== me) return [403, 'non autorisé']; let r = {}; try { await release(env, deps, me); r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
     return [200, { sent: 0, offers: r.offers || 0 }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
