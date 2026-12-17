@@ -41,7 +41,7 @@ export function tracker(map) {
   const casing = L.polyline([], { color: '#063b4c', weight: 10, opacity: .55, lineCap: 'round', lineJoin: 'round' }).addTo(g);
   const line = L.polyline([], { color: '#00c2ff', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(g);
   const next = L.polyline([], { color: '#00c2ff', weight: 4, opacity: .45, dashArray: '2 9', lineCap: 'round' }).addTo(g);
-  let rest = null, dest = null, car = null, shown = null, anim = 0, angle = null, R = null, R2 = null, busy = false, lastFetch = 0, offN = 0, key = '', fitK = '', userAt = 0, onChange = null, lastPos = null, failAt = 0;
+  let rest = null, dest = null, car = null, shown = null, anim = 0, angle = null, R = null, R2 = null, busy = false, lastFetch = 0, offN = 0, key = '', fitK = '', userAt = 0, onChange = null, lastPos = null, failAt = 0, padB = 46;
   // la personne touche la carte (glisser, pincer, molette) : on arrête de la recadrer pendant 30 s
   ['mousedown', 'touchstart', 'wheel'].forEach(ev => m.getContainer().addEventListener(ev, () => { userAt = Date.now(); }, { passive: true }));
 
@@ -76,8 +76,9 @@ export function tracker(map) {
   function fit(pts, force) {
     if (!pts.length) return;
     if (!force && Date.now() - userAt < 30000) return; // la personne déplace la carte : on ne la reprend pas
-    if (force) m.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lon])), { padding: [46, 46], maxZoom: 16 });
-    else if (shown && !m.getBounds().pad(-.12).contains([shown.lat, shown.lon])) m.panTo([shown.lat, shown.lon], { animate: true });
+    if (force) m.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lon])), { paddingTopLeft: [46, 46], paddingBottomRight: [46, padB], maxZoom: 16 });
+    // la voiture reste dans la partie visible de la carte (au-dessus de la fiche du chauffeur)
+    else if (shown) { const z = m.getSize(), c = m.latLngToContainerPoint([shown.lat, shown.lon]); if (c.x < z.x * .12 || c.x > z.x * .88 || c.y < z.y * .12 || c.y > z.y - Math.max(padB, z.y * .12)) m.panBy([c.x - z.x / 2, c.y - (z.y - padB) / 2], { animate: true }); }
   }
 
   return {
@@ -86,7 +87,7 @@ export function tracker(map) {
      * renvoie { km, min, real, at } (km / min : null tant que l'itinéraire réel n'est pas connu)
      */
     update(s, cb) {
-      onChange = cb || onChange;
+      onChange = cb || onChange; padB = +s.padB || 46;
       rest = mk(rest, s.rest, placeIcon(s.rest && s.rest.label, 'a'), 300);
       dest = mk(dest, s.dest, placeIcon(s.dest && s.dest.label, 'b'), 310);
       const k = s.id + '|' + s.phase + '|' + s.target.lat.toFixed(5) + ',' + s.target.lon.toFixed(5);

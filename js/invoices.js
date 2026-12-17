@@ -5,6 +5,7 @@
 // • Chaque changement est inscrit dans « invlog » (jamais modifié ni effacé) ; une facture payée ne se modifie plus (règles Firebase).
 // • PDF généré dans le navigateur (bibliothèques hébergées avec Speed) à partir de la facture figée : coordonnées, logo, taux
 //   et montants enregistrés dans la facture, empreinte SHA-256 du document payé : identique à chaque téléchargement, sans stockage payant.
+import { noW } from './num.js?v=__V__';
 import { computeInvoice, verify, weekStart, nextSettle, invId, rateFn, prevOf, fingerprint, sellerOf, SELK, shareOf, cashDueOf, netOf, C, NEXT, DAY, TZ } from './invcalc.js?v=__V__';
 const TX = {
   fr: { sec: 'Facturation hebdomadaire', inv: 'Facture', no: 'N° de facture', per: 'Période', from: (a, b) => `du ${a} au ${b}`, rst: 'Restaurant', seller: 'Émetteur', buyer: 'Client (restaurant)',
@@ -317,7 +318,7 @@ export function initInvoices(ctx) {
       ${ro ? '' : `<div class="ivform"><label><span>${esc(s('rpOrd'))}</span><input data-ivf="rpNo" maxlength="12" value="${esc(F.rpNo || '')}"></label><label><span>${esc(s('rpAmt'))}</span><input type="number" step="any" data-ivf="rpAmt" value="${esc(F.rpAmt || '')}"></label>
         <label><span>${esc(s('rpWho'))}</span><select data-ivf="rpWho">${['speed', 'resto', 'driver'].map(k => `<option value="${k}" ${(F.rpWho || 'speed') === k ? 'selected' : ''}>${esc(L().rpB[k])}</option>`).join('')}</select></label>
         <label><span>${esc(s('rpWhy'))}</span><input data-ivf="rpWhy" maxlength="200" value="${esc(F.rpWhy || '')}"></label><button class="pri" data-iv="rp">${esc(s('rpGo'))}</button>${rpMsg ? `<p class="note" aria-live="polite">${esc(rpMsg)}</p>` : ''}</div>`}
-      ${R.map(x => `<div class="note">n° ${esc(x.no || x.oid)} · <b>${esc(m(x.amtC))}</b> · ${esc(L().rpB[x.bearer])} · ${esc(x.why)}${x.bearer === 'resto' ? ' · ' + esc(x.inv ? s('rpDone', (INV().find(v => v.id === x.inv) || {}).no || x.inv) : s('rpPend')) : ''}</div>`).join('')}</details>`;
+      ${R.map(x => `<div class="note">${noW()} ${esc(x.no || x.oid)} · <b>${esc(m(x.amtC))}</b> · ${esc(L().rpB[x.bearer])} · ${esc(x.why)}${x.bearer === 'resto' ? ' · ' + esc(x.inv ? s('rpDone', (INV().find(v => v.id === x.inv) || {}).no || x.inv) : s('rpPend')) : ''}</div>`).join('')}</details>`;
   }
   function adminHtml() {
     watchAdmin();

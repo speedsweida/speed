@@ -32,7 +32,7 @@ export function initConnect(ctx) {
       const o = b.oid ? await s.get('orders', b.oid) : null; if (b.oid && (!o || ![0, 1, 2].includes(o.status))) return { ok: false, err: 'commande terminée' };
       const to = b.sup ? ((await s.get('sup', b.sup)) || {})[me === ((await s.get('sup', b.sup)) || {}).uid ? 'asg' : 'uid'] : b.with === 'c' ? o.cid : b.with === 'p' ? o.pid : o.rid;
       if (!to) return { ok: false, err: 'aucun agent' };
-      await s.put('vcall', id, { from: me, to, tos: [to], oid: b.oid || '', sup: b.sup || '', kind: b.with || 's', fr: b.sup ? (me === ((await s.get('sup', b.sup)) || {}).uid ? 'c' : 's') : (o.cid === me ? 'c' : o.pid === me ? 'p' : 'r'), label: o && o.no ? 'n° ' + o.no : '', st: 'ring', at: now, max }); return { ok: true, id, max }; }
+      await s.put('vcall', id, { from: me, to, tos: [to], oid: b.oid || '', sup: b.sup || '', kind: b.with || 's', fr: b.sup ? (me === ((await s.get('sup', b.sup)) || {}).uid ? 'c' : 's') : (o.cid === me ? 'c' : o.pid === me ? 'p' : 'r'), label: o && o.no ? '#' + o.no : '', st: 'ring', at: now, max }); return { ok: true, id, max }; }
     const c = await s.get('vcall', b.id); if (!c) return { ok: false, err: 'appel introuvable' };
     if (p === '/c/answer') { if (c.st !== 'ring') return { ok: false, err: 'appel terminé' }; await s.put('vcall', b.id, { st: 'live', startAt: now }, true); return { ok: true, startAt: now, max: c.max }; }
     if (p === '/c/ice') { const left = Math.floor((c.max * 1000 - (now - c.startAt)) / 1000); return left > 2 ? { ok: true, iceServers: [], left, startAt: c.startAt, max: c.max, demo: true } : { ok: false, err: 'durée dépassée' }; }

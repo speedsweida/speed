@@ -1,10 +1,13 @@
 // Speed Support — poste de travail des employés (support.speedsweida.com) : Live Chat avec les clients, chauffeurs,
 // restaurants et flottes. Conversations nouvelles / en cours / non lues / urgentes, employés disponibles, attribution,
 // fiche complète de la commande (client, chauffeur, restaurant, paiement, historique, suivi GPS en direct), notes internes.
-import { keepCaret } from './typing.js?v=__V__';
+import { stateText } from './ordstate.js?v=__V__';
+import { noW } from './num.js?v=__V__';
+import { morph, typingIn } from './morph.js?v=__V__';
 import { makeMap, carIcon, placeIcon } from './maps.js?v=__V__';
 import { shrinkImage } from './livechat.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
+import { TARIFS } from './config.js?v=__V__';
 /* global L */
 const PL = Object.fromEntries(PLD.map(([id, fr, ar, lat, lon]) => [id, { fr, ar, lat, lon }]));
 const TX = {
@@ -67,16 +70,18 @@ export function initDesk(root, ctx) {
     try { if ((document.hidden || title) && 'Notification' in window && Notification.permission === 'granted') new Notification('Speed Support · ' + (title || T('newMsg')), { body: ((c.last || {}).txt || '').slice(0, 120), tag: 'sup' + c.id }); } catch (e) {}
   }
   function select(id) {
-    selStops.forEach(f => { try { f(); } catch (e) {} }); selStops = []; S.sel = id; S.msgs = []; S.notes = []; S.order = null; S.pos = null; S.user = null; S.dsim = null; map = null; carM = null;
+    selStops.forEach(f => { try { f(); } catch (e) {} }); selStops = []; S.sel = id; S.msgs = []; S.notes = []; S.order = null; S.posW = ''; S.posX = null; S.pos = null; S.user = null; S.dsim = null; map = null; carM = null;
     const c = conv(); S.pend = !c; if (!c) return draw(); // pas encore reçue : sélectionnée dès son arrivée
     selStops.push(st().watch('sup/' + id + '/m', [], d => { S.msgs = (d || []).sort((a, b) => a.at - b.at); scrub(id); draw(); }, 500));
     selStops.push(st().watch('sup/' + id + '/notes', [], d => { S.notes = (d || []).sort((a, b) => a.at - b.at); draw(); }));
     st().get('private', c.uid).then(p => { S.user = p; draw(); }).catch(() => {});
     if (c.oid) {
-      selStops.push(st().watchDoc('orders', c.oid, o => { S.order = o; if (o && o.pid && !S.posW) { S.posW = 1; selStops.push(st().watchDoc('pos', o.pid, p => { S.pos = p; drawGps(); }, () => {})); } draw(); }));
+      selStops.push(st().watchDoc('orders', c.oid, o => { S.order = o;
+        // position suivie : celle du chauffeur ACTUEL (avant : on restait sur le premier chauffeur après une réattribution)
+        const pid = (o && [1, 2].includes(o.status) && o.pid) || ''; if (pid !== S.posW) { if (S.posX) { try { S.posX(); } catch (e) {} S.posX = null; } S.posW = pid; S.pos = null; if (pid) { S.posX = st().watchDoc('pos', pid, p => { S.pos = p; drawGps(); }, () => {}); selStops.push(() => S.posX && S.posX()); } } draw(); }));
       st().get('dsim', c.oid).then(x => { S.dsim = x; draw(); }).catch(() => {});
     }
-    S.posW = 0; markRead(); draw();
+    markRead(); draw();
   }
   // anciennes données : un nom d'agent qui contient une adresse e-mail est remplacé par le nom public (conversation et messages)
   function scrub(id) {
@@ -93,7 +98,8 @@ export function initDesk(root, ctx) {
     const c = conv(); txt = String(txt || '').trim().slice(0, 2000); if (!c || (!txt && !att)) return;
     const now = Date.now(), m = { by: 'a', txt, at: now, aname: meName(), aid: ctx.uid(), ...(att ? { att } : {}) };
     S.msgs.push({ id: 'tmp', ...m }); draw();
-    await st().put('sup/' + c.id + '/m', nid('m'), m);
+    try { await st().put('sup/' + c.id + '/m', nid('m'), m); } catch (x) { // refusé : le texte revient dans le champ, rien n'est perdu
+      console.warn('support', x); S.msgs = S.msgs.filter(y => y.id !== 'tmp'); draw(); const i = root.querySelector('#dkin'); if (i && txt) i.value = i.value ? txt + ' ' + i.value : txt; return; }
     const cA = Math.max(c.cA || 0, S.cA[c.id] || 0) + 1; S.cA[c.id] = cA;
     await st().put('sup', c.id, { last: { txt: txt || '📎', by: 'a', at: now }, upd: now, cA, st: 'open', asg: c.asg || ctx.uid(), aname: c.asg && c.asg !== ctx.uid() ? (safeName(c.aname) || meName()) : meName(), tA: 0, rA: c.cU || 0, rAt: now }, true);
     if (ctx.push) ctx.push('sup', c.id); // notification au client, même appli fermée
@@ -124,14 +130,17 @@ export function initDesk(root, ctx) {
     if (!d) return `<div class="note">${esc(T(a.kind === 'img' ? 'photo' : a.kind === 'voice' ? 'voice' : 'doc'))}…</div>`;
     return a.kind === 'img' ? `<a href="${esc(d)}" target="_blank" rel="noopener"><img class="dkimg" src="${esc(d)}" alt=""></a>` : a.kind === 'voice' ? `<audio controls src="${esc(d)}"></audio>` : `<a class="dkdoc" href="${esc(d)}" download="${esc(a.name || 'speed')}">📄 ${esc(a.name || T('doc'))}</a>`;
   }
+  // même monnaie et même taux que dans les autres applis (avant : dollars ici, livres syriennes chez le client)
+  let tar = null; const money = v => { if (!tar) { tar = { cur: TARIFS.cur, rate: TARIFS.rate }; st().get('config', 'tarifs').then(x => { if (x) { tar = { cur: x.cur || tar.cur, rate: +x.rate || tar.rate }; draw(); } }).catch(() => {}); }
+    return tar.cur === 'SYP' ? Math.round((+v || 0) * tar.rate * 100).toLocaleString('fr-FR') + ' ' + (ctx.lang() === 'ar' ? 'ل.س' : 'SYP') : (+v || 0).toFixed(2) + ' $'; };
   function orderHtml() {
     const o = S.order, c = conv(); if (!c) return '';
     const u = S.user || {}, cl = { ...(ctx.who ? ctx.who(c.uid) : {}), ...(u.client || u.pro || u.resto || u.fleet || {}) }, who = [cl.fn, cl.ln].filter(Boolean).join(' ') || cl.rn || cl.co || cl.name || c.name || '';
     let h = `<section class="dkcard"><h4>👤 ${esc(T('user'))}</h4><b>${esc(who)}</b><span class="note">${esc((T('role') || {})[c.role] || c.role || '')} · ${esc(T('app'))} : ${esc(c.app || '')}</span>${cl.ph ? `<a href="tel:${esc(cl.ph)}">${esc(cl.ph)}</a>` : ''}${cl.em ? `<span class="note" dir="ltr">${esc(cl.em)}</span>` : ''}</section>`;
     if (!o) return h;
     const hist = (o.hist || []).slice(-20).reverse(), d = S.dsim;
-    h += `<section class="dkcard"><h4>🧾 ${esc(T('order'))} n° ${esc(o.no || '')}</h4><span>${esc(o.service)} · ${esc(pn(o.from))} → ${esc(pn(o.to))}</span><span class="note">${esc(T('ordSt'))} : <b>${esc((T('ost') || {})[o.status] || '')}${o.rstatus ? ' · ' + esc(o.rstatus) : ''}</b> · ${esc(T('when'))} : ${esc(new Date(o.createdAt || 0).toLocaleString())}</span>${o.note ? `<span class="note">📍 ${esc(o.note)}</span>` : ''}
-      <span class="note">${esc(T('pay'))} : <b>${esc((+o.total || 0).toFixed(2))} $</b> · ${esc(o.paid === 'wallet' || o.pay === 'wallet' ? T('wallet') : T('cash'))}</span>
+    h += `<section class="dkcard"><h4>🧾 ${esc(T('order'))} ${noW()} ${esc(o.no || '')}</h4><span>${esc(o.service)} · ${esc(pn(o.from))} → ${esc(pn(o.to))}</span><span class="note">${esc(T('ordSt'))} : <b>${esc(stateText(o, ctx.lang()) ?? ((T('ost') || {})[o.status] || ''))}</b> · ${esc(T('when'))} : ${esc(new Date(o.createdAt || 0).toLocaleString())}</span>${o.note ? `<span class="note">📍 ${esc(o.note)}</span>` : ''}
+      <span class="note">${esc(T('pay'))} : <b>${esc(money(o.total))}</b> · ${esc(o.paid === 'wallet' || o.pay === 'wallet' ? T('wallet') : T('cash'))}</span>
       ${(o.items || []).length ? `<span class="note">${esc(T('items'))} : ${esc((o.items || []).map(i => (i.q || 1) + '× ' + i.n).join(', '))}</span>` : ''}
       <div class="dkppl"><div><small>${esc(T('client'))}</small><b>${esc(o.cname || '')}</b></div><div><small>${esc(T('driver'))}</small><b>${esc(o.pname || '—')}</b></div>${o.rid ? `<div><small>${esc(T('resto'))}</small><b>${esc(o.rname || '')}</b><span class="note">${esc(o.rstatus || '')}</span></div>` : ''}</div>
       ${d ? `<span class="note">🧠 ${esc(T('disp'))} : ${esc(d.action || '')}${(d.reasons || []).length ? ' · ' + esc(d.reasons.join(' · ')) : ''}</span>` : ''}</section>
@@ -148,10 +157,9 @@ export function initDesk(root, ctx) {
     if (live) { if (!carM) carM = L.marker([p.lat, p.lon], { icon: carIcon(p.veh || 0, p.hd || 0), zIndexOffset: 900 }).addTo(map.m); else carM.setLatLng([p.lat, p.lon]); }
     setTimeout(() => map && map.m.invalidateSize(), 0);
   }
-  function draw() { keepCaret(root, draw0); } // le curseur reste à sa place pendant la mise à jour de l'écran
-  function draw0() {
+  function draw() {
     { const a = document.activeElement; if (a && a.tagName === 'SELECT' && root.contains(a)) { S.later = true; return; } } S.later = false;
-    const c = conv(), me = (S.agents || []).find(a => a.id === ctx.uid()) || {}, keep = (root.querySelector('#dkin') || {}).value || '', nkeep = (root.querySelector('#dknote') || {}).value || '';
+    const c = conv(), me = (S.agents || []).find(a => a.id === ctx.uid()) || {}, keep = (root.querySelector('#dkin') || {}).value || '', nkeep = (root.querySelector('#dknote') || {}).value || '', foc = document.activeElement && document.activeElement.id;
     const cnt = f => S.convs.filter(x => FL[f](x) && (S.app === 'all' || appOf(x) === S.app)).length;
     const L1 = S.convs.filter(match), on = S.agents.filter(isOn);
     root.dir = ctx.lang() === 'ar' ? 'rtl' : 'ltr';
@@ -159,24 +167,26 @@ export function initDesk(root, ctx) {
     const keepMap = root.querySelector('#dkmap'), sc = (root.querySelector('.dkconvs') || {}).scrollTop || 0;
     const stl = x => (T('st') || {})[x.st] || x.st, app = x => (T('apps') || {})[appOf(x)] || appOf(x);
     const ags = team();
-    root.innerHTML = `<aside class="dklist"><div class="dkme"><label class="chk"><input type="checkbox" data-dk="avail" ${me.on ? 'checked' : ''}> ${esc(me.on ? T('avail') : T('unavail'))}</label></div>
+    const typ = typingIn(root), box0 = root.querySelector('#dkmsgs'), bot = !box0 || box0.dataset.c !== S.sel || box0.scrollTop + box0.clientHeight >= box0.scrollHeight - 40, top0 = box0 ? box0.scrollTop : 0;
+    morph(root, `<aside class="dklist"><div class="dkme"><label class="chk"><input type="checkbox" data-dk="avail" ${me.on ? 'checked' : ''}> ${esc(me.on ? T('avail') : T('unavail'))}</label></div>
       <input id="dkq" class="dkq" type="search" autocomplete="off" placeholder="${esc(T('q'))}" value="${esc(S.q)}">
       <div class="dkf" role="tablist">${['inbox', 'unread', 'new', 'me', 'open', 'urg', 'res', 'closed', 'bot'].map(f => { const n = cnt(f); return `<button role="tab" aria-selected="${S.f === f}" data-dkf="${f}" class="${S.f === f ? 'on' : ''} ${f === 'unread' && n ? 'hot' : ''}">${esc(T('f_' + f))} <i>${n}</i></button>`; }).join('')}</div>
       <div class="dkf dkapps">${['all', 'go', 'driver', 'store', 'fleet', 'pro'].map(a => `<button data-dka="${a}" class="${S.app === a ? 'on' : ''}">${esc((T('apps') || {})[a] || a)}</button>`).join('')}</div>
-      <div class="dkconvs">${L1.length ? L1.map(x => { const w = who(x); return `<button class="dkc ${x.id === S.sel ? 'sel' : ''} ${x.pri === 'h' ? 'urg' : ''} ${unread(x) ? 'unr' : ''}" data-dkc="${esc(x.id)}"><span class="dktop"><b>${x.pri === 'h' ? '🔴 ' : ''}${esc(x.name || w.name || x.uid.slice(0, 6))}</b><span class="dkapp a-${esc(appOf(x))}">${esc(app(x))}</span></span>${x.ono ? `<span class="dkno">n° ${esc(x.ono)}</span>` : ''}<span class="note">${esc(((x.last || {}).by === 'a' ? '↩ ' : '') + ((x.last || {}).txt || '').slice(0, 60))}</span><small>${esc(stl(x))} · ${esc(ago(x.upd || x.at))}${x.asg ? ' · 👤 ' + esc(safeName(x.aname) || T('team')) : ''}</small>${unread(x) ? `<i class="dkbadge">${unread(x)}</i>` : ''}</button>`; }).join('') : `<p class="note">${esc(T('none'))}</p>`}</div>
+      <div class="dkconvs">${L1.length ? L1.map(x => { const w = who(x); return `<button class="dkc ${x.id === S.sel ? 'sel' : ''} ${x.pri === 'h' ? 'urg' : ''} ${unread(x) ? 'unr' : ''}" data-dkc="${esc(x.id)}"><span class="dktop"><b>${x.pri === 'h' ? '🔴 ' : ''}${esc(x.name || w.name || x.uid.slice(0, 6))}</b><span class="dkapp a-${esc(appOf(x))}">${esc(app(x))}</span></span>${x.ono ? `<span class="dkno">${noW()} ${esc(x.ono)}</span>` : ''}<span class="note">${esc(((x.last || {}).by === 'a' ? '↩ ' : '') + ((x.last || {}).txt || '').slice(0, 60))}</span><small>${esc(stl(x))} · ${esc(ago(x.upd || x.at))}${x.asg ? ' · 👤 ' + esc(safeName(x.aname) || T('team')) : ''}</small>${unread(x) ? `<i class="dkbadge">${unread(x)}</i>` : ''}</button>`; }).join('') : `<p class="note">${esc(T('none'))}</p>`}</div>
       <div class="dkagents"><b>👥 ${esc(T('agents'))}</b>${on.map(a => `<span>🟢 ${esc(safeName(a.name) || T('team'))} · ${S.convs.filter(x => x.asg === a.id && act(x)).length}</span>`).join('') || '<span class="note">—</span>'}</div></aside>
-      ${S.toast ? `<div class="dktoast" role="status">🔔 ${esc(S.toast)}</div>` : ''}<main class="dkchat">${!c ? `<p class="note dkempty">${esc(T('pick'))}</p>` : `<header class="dkhead"><button class="dkback" data-dk="back" aria-label="${esc(T('back'))}">←</button><div class="dkwho"><b>${esc(c.name || who(c).name || '')}</b> <span class="dkapp a-${esc(appOf(c))}">${esc(app(c))}</span><span class="note">${esc((T('role') || {})[c.role] || '')}${c.ono ? ' · n° ' + esc(c.ono) : ''} · <b class="dkst ${esc(c.st)}">${esc(stl(c))}</b></span><span class="dkresp">👤 ${esc(T('asgTo'))} : <b>${c.asg ? esc(safeName(c.aname) || T('team')) : esc(T('nobody'))}</b></span></div>
+      ${S.toast ? `<div class="dktoast" role="status">🔔 ${esc(S.toast)}</div>` : ''}<main class="dkchat">${!c ? `<p class="note dkempty">${esc(T('pick'))}</p>` : `<header class="dkhead"><button class="dkback" data-dk="back" aria-label="${esc(T('back'))}">←</button><div class="dkwho"><b>${esc(c.name || who(c).name || '')}</b> <span class="dkapp a-${esc(appOf(c))}">${esc(app(c))}</span><span class="note">${esc((T('role') || {})[c.role] || '')}${c.ono ? ' · ' + noW() + ' ' + esc(c.ono) : ''} · <b class="dkst ${esc(c.st)}">${esc(stl(c))}</b></span><span class="dkresp">👤 ${esc(T('asgTo'))} : <b>${c.asg ? esc(safeName(c.aname) || T('team')) : esc(T('nobody'))}</b></span></div>
         <div class="dkacts">${ctx.call && ctx.canCall && ctx.canCall() && c.st !== 'closed' ? `<button class="dkcall" data-dk="call" aria-label="📞">📞</button>` : ''}<button class="dkinfo" data-dk="info">ℹ️ ${esc(T('info'))}</button>${c.asg !== ctx.uid() ? `<button class="pri" data-dk="take">${esc(c.asg ? T('takeBack') : T('take'))}</button>` : ''}<span class="dktr"><select id="dkasg" data-dk="assign" aria-label="${esc(T('assign'))}"><option value="">${esc(T('assign'))}</option>${ags.filter(a => a.id !== c.asg).map(a => `<option value="${esc(a.id)}" ${S.asgPick === a.id ? 'selected' : ''}>${a.on ? '🟢' : '⚪'} ${esc(a.name)}</option>`).join('')}</select><button data-dk="assign2" ${S.asgPick ? '' : 'disabled'}>↪ ${esc(T('transfer'))}</button></span>
         <label class="chk"><input type="checkbox" data-dk="urg" ${c.pri === 'h' ? 'checked' : ''}> ${esc(T('urgent'))}</label>${c.st === 'closed' || c.st === 'res' ? `<button data-dk="reopen">↺ ${esc(T('reopen'))}</button>` : `<button data-dk="res">✓ ${esc(T('resolve'))}</button><button data-dk="close">${esc(T('close'))}</button>`}</div></header>
-        <div class="dkmsgs" id="dkmsgs" aria-live="polite">${S.msgs.map(m => m.by === 'sys' ? `<div class="dksys">${esc(m.txt)}</div>` : `<div class="dkm ${m.by}"><small>${esc(m.by === 'a' ? safeName(m.aname) || T('team') : m.by === 'bot' ? '🤖' : c.name || '')} · ${esc(new Date(m.at).toLocaleString(ctx.lang() === 'ar' ? 'ar-SY' : ctx.lang(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}${m.by === 'a' && m.id !== 'tmp' ? ((c.rUt || 0) >= m.at ? ' · ✓✓ ' + esc(T('read')) : ' · ✓') : ''}</small>${attHtml(c, m)}${m.txt ? `<p>${esc(m.txt)}</p>` : ''}</div>`).join('')}
+        <div class="dkmsgs" id="dkmsgs" data-c="${esc(S.sel || '')}" aria-live="polite">${S.msgs.map(m => m.by === 'sys' ? `<div class="dksys">${esc(m.txt)}</div>` : `<div class="dkm ${m.by}"><small>${esc(m.by === 'a' ? safeName(m.aname) || T('team') : m.by === 'bot' ? '🤖' : c.name || '')} · ${esc(new Date(m.at).toLocaleString(ctx.lang() === 'ar' ? 'ar-SY' : ctx.lang(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}${m.by === 'a' && m.id !== 'tmp' ? ((c.rUt || 0) >= m.at ? ' · ✓✓ ' + esc(T('read')) : ' · ✓') : ''}</small>${attHtml(c, m)}${m.txt ? `<p dir="auto">${esc(m.txt)}</p>` : ''}</div>`).join('')}
         ${c.tU && Date.now() - c.tU < 6000 ? `<div class="dktyping">${esc(c.name || '')} ${esc(T('typing'))}</div>` : ''}</div>
         <div class="dkquick">${T('quick').map((q, i) => `<button data-dkq="${i}">${esc(q.slice(0, 34))}…</button>`).join('')}</div>
-        <div class="dkfoot"><label class="dkbtn" aria-label="${esc(T('photo'))}">📎<input type="file" data-dk="file" hidden accept="image/*,application/pdf,.doc,.docx,.txt"></label><textarea id="dkin" rows="2" maxlength="2000" placeholder="${esc(T('reply'))}">${esc(keep)}</textarea><button class="pri" data-dk="send">${esc(T('send'))}</button></div>`}</main>
-      <aside class="dkside">${c ? `<button class="dkback dkinfo-x" data-dk="info">← ${esc(T('back'))}</button>` + orderHtml() + `<section class="dkcard"><h4>🔒 ${esc(T('notes'))}</h4>${S.notes.map(n => `<p class="dknote"><small>${esc(n.bn || '')} · ${esc(new Date(n.at).toLocaleString())}</small>${esc(n.txt)}</p>`).join('')}<textarea id="dknote" rows="2" maxlength="1000">${esc(nkeep)}</textarea><button data-dk="note">${esc(T('noteAdd'))}</button></section>` : ''}</aside>`;
+        <div class="dkfoot"><label class="dkbtn" aria-label="${esc(T('photo'))}">📎<input type="file" data-dk="file" hidden accept="image/*,application/pdf,.doc,.docx,.txt"></label><textarea id="dkin" rows="2" dir="auto" maxlength="2000" placeholder="${esc(T('reply'))}">${esc(keep)}</textarea><button class="pri" data-dk="send">${esc(T('send'))}</button></div>`}</main>
+      <aside class="dkside">${c ? `<button class="dkback dkinfo-x" data-dk="info">← ${esc(T('back'))}</button>` + orderHtml() + `<section class="dkcard"><h4>🔒 ${esc(T('notes'))}</h4>${S.notes.map(n => `<p class="dknote"><small>${esc(n.bn || '')} · ${esc(new Date(n.at).toLocaleString())}</small>${esc(n.txt)}</p>`).join('')}<textarea id="dknote" rows="2" dir="auto" maxlength="1000">${esc(nkeep)}</textarea><button data-dk="note">${esc(T('noteAdd'))}</button></section>` : ''}</aside>`);
     // la carte du suivi GPS est gardée telle quelle d'un affichage à l'autre (pas de rechargement à chaque message)
     { const ph = root.querySelector('#dkmap'); if (keepMap && ph && map && map.el === keepMap) ph.replaceWith(keepMap); }
     { const l = root.querySelector('.dkconvs'); if (l) l.scrollTop = sc; }
-    const b = root.querySelector('#dkmsgs'); if (b) b.scrollTop = b.scrollHeight;
+    const b = root.querySelector('#dkmsgs'); if (b) b.scrollTop = bot ? b.scrollHeight : top0;
+    if (foc && !typ) { const x = root.querySelector('#' + foc); if (x) { x.focus(); try { x.setSelectionRange(x.value.length, x.value.length); } catch (e) {} } }
     if (S.order) drawGps();
   }
 
@@ -205,7 +215,9 @@ export function initDesk(root, ctx) {
     else if (k === 'file' && b.files && b.files[0]) { await attach(b.files[0]); b.value = ''; }
   });
   root.addEventListener('focusout', e => { if (e.target.tagName === 'SELECT' && S.later) setTimeout(draw, 0); });
-  root.addEventListener('keydown', e => { if (e.target.id === 'dkin' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const v = e.target.value; e.target.value = ''; send(v); } });
+  // toucher « envoyer » ne retire pas le champ : le clavier du téléphone reste ouvert pour le message suivant
+  for (const ev of ['pointerdown', 'mousedown']) root.addEventListener(ev, e => { if (e.target.closest('[data-dk="send"]')) e.preventDefault(); });
+  root.addEventListener('keydown', e => { if (e.target.id === 'dkin' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const v = e.target.value; e.target.value = ''; send(v); } });
   root.addEventListener('input', e => { if (e.target.id === 'dkq') { S.q = e.target.value; loadPh(); draw(); return; } if (e.target.id === 'dkin') { const c = conv(), now = Date.now(); if (c && now - lastTyping > 3000) { lastTyping = now; st().put('sup', c.id, { tA: now }, true).catch(() => {}); } } });
   // présence de l'employé (toutes les minutes) et rafraîchissement des indicateurs « écrit… »
   setInterval(() => { const me = (S.agents || []).find(a => a.id === ctx.uid()); if (me && me.on && !document.hidden) st().put('agents', ctx.uid(), { seen: Date.now() }, 'set').catch(() => {}); }, 60000);

@@ -18,7 +18,7 @@ export function ticketLines(o, x) {
   L.push({ t: x.shop || 'Speed', s: 2, b: 1, a: 'c' });
   if (x.branch) L.push({ t: x.branch, a: 'c' });
   L.push({ hr: 1 });
-  L.push({ t: (o.no ? 'n° ' + o.no : '') + (x.test ? ' · TEST' : ''), s: 2, b: 1, a: 'c' });
+  L.push({ t: (o.no ? (String(x.loc || 'ar').startsWith('ar') ? 'رقم ' : 'n° ') + o.no : '') + (x.test ? ' · TEST' : ''), s: 2, b: 1, a: 'c' });
   L.push({ t: d.toLocaleString(x.loc || 'ar-SY', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), a: 'c' });
   if (o.sched) L.push({ t: '⏰ ' + new Date(o.sched).toLocaleString(x.loc || 'ar-SY', { weekday: 'short', hour: '2-digit', minute: '2-digit' }), b: 1, a: 'c' });
   L.push({ hr: 1 });
