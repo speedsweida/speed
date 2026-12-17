@@ -1,11 +1,11 @@
 # Publication de la version finale (PR #71)
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, la confidentialité prévue par #41 et #65, et le nouveau design de Speed Go (#75, déjà fusionné le 17/12).
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, la confidentialité prévue par #41 et #65, et ce qui a été fusionné entre-temps : nouveau design de Speed Go (#75), nouveau design de Speed Driver et fin du retrait manuel (#73, #74).
 
 **État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
 ## Avant
-- Aucune autre session ne fusionne sur `main` (#73 et #74 sont ouvertes : les laisser de côté).
+- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `cb978fc`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #69, #70, #72, #76, #77 ou #78 : même contenu.
 - Ne pas changer de commission entre les étapes 3 et 7.
 
 ## Ordre exact
@@ -36,7 +36,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent | 1 min |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant | 1 min |
 | Règles | Console › Règles, recoller la copie de l'étape 2, Publier. **En premier** si l'on revient aussi à l'ancien site | 2 min |
-| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`6d75cb3f` si #75 est en ligne, sinon `bb3e3790`) | 5 min |
+| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`cb978fcc` ou plus récent) | 5 min |
 | Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
 | Tout | dans l'ordre : règles, site, serveur | 10 min |
 

@@ -23,7 +23,7 @@ with sync_playwright() as p:
     R.click('#rboard [data-rf="cur"], [data-rf="cur"]') if R.query_selector('[data-rf="cur"]') else None; R.wait_for_timeout(400)
     R.click('[data-a="rprep"][data-id="o2"][data-d="10"]'); R.wait_for_timeout(600)
     o=db()['orders']['o2']; print(o.get('prep'), o.get('ts')); assert o['prep']>=24 and o['ts'].get('pc') and o['ts'].get('pc0')==15, 'temps modifié après acceptation'
-    cd=R.query_selector('#rcur .cdn'); assert cd and ':' in cd.inner_text(), 'compte à rebours du chauffeur'
+    R.wait_for_timeout(1200); cd=R.query_selector('#rcur .cdn'); assert cd and ':' in cd.inner_text(), 'compte à rebours du chauffeur'
     R.screenshot(path='/tmp/prep-store.png')
     R.click('[data-a="rready"][data-id="o2"]'); R.wait_for_timeout(600)
     o=db()['orders']['o2']; assert o['rstatus']=='ready' and o['ts'].get('rdy'), 'prête plus tôt (heure enregistrée)'
