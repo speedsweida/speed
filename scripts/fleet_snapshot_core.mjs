@@ -1192,7 +1192,7 @@ async function selfTest() {
   if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==19)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==54)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==13)throw Error('hierarchy write plan fixture count mismatch');
