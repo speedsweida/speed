@@ -1,4 +1,5 @@
 // Speed — application principale (client, chauffeur/prestataire, administration)
+import { split, cashDue as dueOf, rateAt, rateLog, restoRate } from './money.js?v=__V__';
 import './clock.js?v=__V__';
 import { stateText, foodN } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
@@ -887,7 +888,10 @@ function proRate() { const r = orders.filter(o => o.pid === UID && o.rating); re
 const stackPct = () => Math.min(100, Math.max(10, +cfg.stackPct || 50));
 const stackF = o => o.stack ? (+o.stackPct || stackPct()) / 100 : (o.disp && o.disp.stack && o.status === 0) ? (+o.disp.sp || stackPct()) / 100 : 1;
 const tipOf = o => Math.max(0, +o.tip || 0), ofBase = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) + (+o.cdisc || 0) - tipOf(o);
-const net = o => ofBase(o) * (1 - comm / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
+const net = o => ofBase(o) * (1 - cAt(o) / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
+// espèces à reverser à Speed : formule unique (js/money.js), la même dans Speed Admin, Speed Fleet et les relevés
+const cAt = o => rateAt(o, comm, cfg.commH), rcAt = o => restoRate(o, restos.find(x => x.id === o.rid), cfg, comm); // commissions (chauffeur, restaurant) au moment de la commande
+const cashDue = o => dueOf(o, cAt(o), { from: +cfg.grpFrom || 0, sw: cfg.grpSw || [] }, stackPct()); // anciennes commandes : ancien montant de Speed Driver, inchangé
 // Redessine une zone sans perdre ce que la personne est en train de taper (prix, message…)
 function setKeep(el, html) {
   // rien n'a changé : on ne redessine pas (évite le clignotement) ; pendant un glissement, on attend la fin du geste
@@ -1221,7 +1225,7 @@ const ARR = {};
 let lastPros = null, SHR = [], shrStop = null, POSOK = null;
 // espèces : commission due à Speed sur les courses payées en espèces, moins les versements enregistrés par l'équipe ; au-delà de la limite, plus de nouvelles courses
 let CASHS = [], RESP = [], myCashMax = null;
-function cashState() { const due = orders.filter(o => o.pid === UID && o.status === 3 && o.paid !== 'wallet').reduce((a, o) => a + ofBase(o) * comm / 100 * stackF(o), 0), paid = CASHS.reduce((a, x) => a + (+x.amt || 0), 0) - RESP.reduce((a, x) => a + (+x.amtC || 0) / 100, 0), lim = myCashMax != null ? myCashMax : +(cfg.cashMax || 0), bal = due - paid; return { bal, lim, over: lim > 0 && bal > lim }; }
+function cashState() { const due = orders.filter(o => o.pid === UID).reduce((a, o) => a + cashDue(o), 0), paid = CASHS.reduce((a, x) => a + (+x.amt || 0), 0) - RESP.reduce((a, x) => a + (+x.amtC || 0) / 100, 0), lim = myCashMax != null ? myCashMax : +(cfg.cashMax || 0), bal = due - paid; return { bal, lim, over: lim > 0 && bal > lim }; }
 function sendPos(now) {
   const L = live; if (!L) return;
   const act = orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)), vis = [...new Set([...act.map(o => o.cid), ...act.map(o => o.rid && o.status === 1 ? o.rid : null)].filter(Boolean))].slice(0, 6); // les clients d'abord
@@ -1403,7 +1407,7 @@ function renderRStats(mine) {
   const top = Object.entries(dishes).sort((a, b) => b[1].q - a[1].q).slice(0, 6), mx = top.length ? top[0][1].q : 1;
   const hrs = Array.from({ length: 24 }, (_, h) => L.filter(o => new Date(o.createdAt).getHours() === h).length), hm = Math.max(1, ...hrs);
   $$('#rsper [data-rp]').forEach(b => b.classList.toggle('on', +b.dataset.rp === rPer));
-  setKeep($('#rstats'), `<div class="rkpi">${[[t('rkSales'), eur(sales)], [t('rkOrders'), String(L.length)], [t('rkAvg'), L.length ? eur(sales / L.length) : '—'], [t('rkCom'), eur(L.reduce((a, o) => a + (+o.sub || 0) * rcomm(o.rid) / 100, 0))]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+  setKeep($('#rstats'), `<div class="rkpi">${[[t('rkSales'), eur(sales)], [t('rkOrders'), String(L.length)], [t('rkAvg'), L.length ? eur(sales / L.length) : '—'], [t('rkCom'), eur(L.reduce((a, o) => a + (+o.sub || 0) * rcAt(o) / 100, 0))]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
     <section class="rbox"><h3>${esc(t('rTop'))}</h3>${top.length ? top.map(([n, d]) => `<div class="rbar"><span>${esc(n)}</span><i style="width:${Math.round(d.q / mx * 100)}%"></i><b>${d.q}×</b></div>`).join('') : `<p class="note">${esc(t('rNoData'))}</p>`}</section>
     <section class="rbox"><h3>${esc(t('rHours'))}</h3><div class="rhrs">${hrs.map((v, h) => `<span title="${h}h" style="height:${Math.max(3, Math.round(v / hm * 100))}%"></span>`).join('')}</div><div class="dax"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div></section>`);
 }
@@ -1629,7 +1633,7 @@ const GH = initGoHome({ lang: () => lang, esc, eur: x => eur(x), restos: () => r
   toast: m => GUIDE && GUIDE.toast(m) });
 const eurH = n => { const [a, b] = eur2(n).split(' · '); return esc(a) + (b ? `<small class="usd">${esc(b)}</small>` : ''); };
 let SH = { render: () => {} };
-const loadSH = () => lazyMod('sh', () => import('./storehome.js?v=__V__'), m => { SH = m.initStoreHome({ itemHtml: i => ING.itemHtml(i), extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), view: () => view(), loc: () => LOC[lang],
+const loadSH = () => lazyMod('sh', () => import('./storehome.js?v=__V__'), m => { SH = m.initStoreHome({ itemHtml: i => ING.itemHtml(i), extra: () => INVC.events(), lang: () => lang, esc, eur: x => eur(x), rid: () => rid0(), orders: () => orders, rcomm: () => rcomm(rid0()), rcommOf: o => rcAt(o), view: () => view(), loc: () => LOC[lang],
   resto: () => ({ ...(restos.find(r => r.id === rid0()) || {}), ...rme }), rmenu: () => rme.menu, status: () => restoSt, announce: () => ANNC, mImg: m => mImg(m),
   owner: () => (acct && acct.resto && acct.resto.fn) || '', toLocal: p => (+p || 0) * R(), go: id => goRTab(id),
   setPrice: (id, v) => { if (STF && !sp('menu')) return; const m = rme.menu.find(x => x.id === id); if (!m || !(v > 0)) return; m.p = +(v / R()).toFixed(4); saveResto(); renderResto(); },
@@ -1826,13 +1830,13 @@ function renderPartner() {
 }
 // ---------- portail d'administration ----------
 let ADMIN = { can: () => false, canR: () => false, people: () => [], render: () => {}, watch: () => {} };
-const loadAdmin = () => lazyMod('admin', () => Promise.all([import('./admin.js?v=__V__'), import('./admin-i18n.js?v=__V__'), loadInvc()]).then(([m, A]) => { Object.assign(T.fr, A.ADM.fr); Object.assign(T.ar, A.ADM.ar); Object.assign(T.en, A.ADM.en); $$('#v-admin [data-i]').forEach(e => e.textContent = t(e.dataset.i)); $$('#v-admin [data-ip]').forEach(e => e.placeholder = t(e.dataset.ip)); return m; }), m => { ADMIN = m.initAdmin({ inv: () => INVC, connect: () => ({ on: () => CXON(), call: (id, name) => CX && CX.call({ sup: id, name }), cfg: () => CXC }), cfg: () => cfg, uid: () => UID, $, $$, esc, t, eur, nm, T, P, SV, SKS, lang: () => lang, store: () => store, comm: () => comm, rcomm, stm: () => STM, orders: () => orders, pros: () => pros, restos: () => restos, put, rerender: () => { if (view() === 'admin') renderAdmin(); } }); if (SESSION) ADMIN.watch(store); });
-const WAL = initWallet({ $, esc, eur2: n => eur2(n), lang: () => lang, store: () => store, comm: () => comm, rcomm, isSample: r => isSample(r), orders: () => orders, SUP: () => SUP, view: () => view(),
+const loadAdmin = () => lazyMod('admin', () => Promise.all([import('./admin.js?v=__V__'), import('./admin-i18n.js?v=__V__'), loadInvc()]).then(([m, A]) => { Object.assign(T.fr, A.ADM.fr); Object.assign(T.ar, A.ADM.ar); Object.assign(T.en, A.ADM.en); $$('#v-admin [data-i]').forEach(e => e.textContent = t(e.dataset.i)); $$('#v-admin [data-ip]').forEach(e => e.placeholder = t(e.dataset.ip)); return m; }), m => { ADMIN = m.initAdmin({ inv: () => INVC, connect: () => ({ on: () => CXON(), call: (id, name) => CX && CX.call({ sup: id, name }), cfg: () => CXC }), cfg: () => cfg, uid: () => UID, $, $$, esc, t, eur, nm, T, P, SV, SKS, lang: () => lang, store: () => store, comm: () => comm, rcomm, rcommOf: o => rcAt(o), stm: () => STM, orders: () => orders, pros: () => pros, restos: () => restos, put, rerender: () => { if (view() === 'admin') renderAdmin(); } }); if (SESSION) ADMIN.watch(store); });
+const WAL = initWallet({ $, esc, eur2: n => eur2(n), lang: () => lang, store: () => store, comm: () => comm, commOf: o => cAt(o), rcommOf: o => rcAt(o), isSample: r => isSample(r), orders: () => orders, SUP: () => SUP, view: () => view(),
   clientName: () => { const c = (acct && acct.client) || {}; return ((c.fn || '') + ' ' + (c.ln || '')).trim() || (lockedId('pro') || lockedId('resto') || {}).name || ''; },
   clientPhone: () => ((acct && acct.client) || {}).ph || (lockedId('pro') || lockedId('resto') || {}).phone || (store && store.email && store.email.endsWith(TELDOM) ? '0' + store.email.slice(0, -TELDOM.length) : (store && store.email) || ''),
   myName: () => (view() === 'resto' ? (lockedId('resto') || {}).name : (lockedId('pro') || {}).name) || '', rerender: () => { if (['client', 'pro', 'resto'].includes(view())) render(); } });
 // carte du solde : redessinée seulement si le solde ou les retraits changent (garde la saisie et l'état ouvert)
-const STM = initStatements({ restoComm: uid => { const r = restos.find(x => x.id === uid); return r && r.comm != null && r.comm !== '' ? +r.comm : null; }, esc, lang: () => lang, store: () => store, comm: () => comm, rcomm, orders: () => orders, money: n => eur2(n), svName: k => ((T[lang] || T.fr).svc || {})[k] || k,
+const STM = initStatements({ esc, lang: () => lang, store: () => store, comm: () => comm, commOf: o => cAt(o), rcommOf: o => rcAt(o), rcomm, orders: () => orders, money: n => eur2(n), svName: k => ((T[lang] || T.fr).svc || {})[k] || k,
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, canFreeze: () => store && store.isAdmin && ADMIN.can('finance'), people: () => ADMIN.people(),
   info: (uid, role, fz) => fz && fz.name ? { name: fz.name, phone: fz.phone } : uid === UID && lockedId(role) ? lockedId(role) : (ADMIN.people().find(p => p.id === uid) || {}),
   rerender: () => { if (['pro', 'resto'].includes(view())) render(); else if (view() === 'admin') renderAdmin(); } });
@@ -1841,7 +1845,7 @@ let SPRO = { render: () => {} };
 const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => { SPRO = m.initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: () => me, uid: () => UID, orders: () => orders, offers: () => offers, money: n => eur2(n), rate: () => R(), sym, put,
   isJob: o => (SV[o.service] || {}).k === 'job', svcSkills: s => (SV[s] || {}).s || [], svcName: k => (T[lang].svc || {})[k] || k, skName: k => (T[lang].sk || {})[k] || (T[lang].svc || {})[k] || k, emo: k => EMO[k] || '✨',
   dist: o => { const a = P[me.at] || P['soueida-centre'], b = pt(o, 'from'); return a && b ? haversine(a, b) : 0; }, km: d => kmf(d) + ' km', where: o => placeLabel(o, 'from'),
-  net: o => net(o), commOf: o => ofBase(o) * comm / 100 * stackF(o), chatBtn: (oid, pid, l) => chatBtn(oid, pid, false, l),
+  net: o => net(o), commOf: o => split(o, cAt(o)).speed, chatBtn: (oid, pid, l) => chatBtn(oid, pid, false, l),
   contact: o => cxBtns(o, 'c', t('cxWho').c),
   placeOpts: v => placeOptsHtml().replace(`value="${v || me.at}"`, `value="${v || me.at}" selected`),
   photo: (title, facing) => takePhoto({ title, hint: '', facing, txt: { shot: t('takePhoto'), retake: t('retake'), use: t('usePhoto'), close: t('closeCam'), camErr: t('camErr') } }),
@@ -1860,7 +1864,7 @@ const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => {
 // (Speed Pro : l'ancien appel téléphonique du client est remplacé par Speed Connect)
 let FLEET = { render: () => {}, start: () => {} };
 const loadFleet = () => lazyMod('fleet', () => import('./fleet.js?v=__V__'), m => { driverFleetHtml = m.driverFleetHtml; driverFleetAction = m.driverFleetAction; FLEET = m.initFleet({ secUrl: SEC_URL, ctrBtn: () => CTR && CTR.has() ? `<button type="button" class="fghost" data-ctr="open">📄 ${esc(CTR.label())}</button>` : '', rate: () => R(), $, esc, t, native: NATIVE, lang: () => lang, store: () => store, orders: () => orders, money: n => eur2(n), net: o => net(o), where: o => placeLabel(o, 'from') + (o.to ? ' → ' + placeLabel(o, 'to') : ''),
-  weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => o.status === 3 && o.paid !== 'wallet' ? ofBase(o) * comm / 100 * stackF(o) : 0, rerender: () => { if (view() === 'fleet') FLEET.render(); },
+  weekStart: ts => STM.weekStart(ts), reg: () => isReg('fleet') || !!FST, fstaff: () => FST, setFstaff: n => { FST = n; ls.set('osgo-fstaff', JSON.stringify(n)); location.reload(); }, due: o => cashDue(o), rerender: () => { if (view() === 'fleet') FLEET.render(); },
   state: () => { if (!store || acct === null) return 'auth'; if (store.anon && !store.isAdmin) return 'auth'; return store.isAdmin || !roleOk('fleet') ? 'wrong' : 'ok'; },
   authHtml: am => authHtml(am), stmHtml: people => STM.adminHtml(people),
   wrongHtml: () => `<div class="pend"><div class="pendico">🔒</div><h2>${esc(t('wrongT'))}</h2><p class="note">${esc(store && store.isAdmin ? t('wrongA') : t('wrongS', (T[lang].roleN || T.fr.roleN)[acctRole()], (T[lang].roleN || T.fr.roleN).fleet))}</p>${store && store.isAdmin ? '' : `<div class="note">${esc(idShow(store && store.email))}</div>`}<button class="pri" data-acc-out style="min-height:54px">${esc(t('wrongOut'))}</button></div>` }); if (fleetStartId) FLEET.start(fleetStartId); });
@@ -1875,7 +1879,7 @@ function ctrSync() {
 }
 // Facturation hebdomadaire (Speed Store › Finances et Speed Admin › Facturation hebdomadaire) : un seul module, un seul calcul
 let INVC = { events: () => [], key: () => '', storeHtml: () => '', t: () => '' };
-const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m => { INVC = m.initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), balC: () => WAL.bal(),
+const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m => { INVC = m.initInvoices({ esc, lang: () => lang, store: () => store, money: n => eur2(n), moneyDoc: n => eur2(n).replace('ل.س', 'SYP'), syp: n => Math.round((+n || 0) * (+cfg.rate || 1) * OLD).toLocaleString('fr-FR') + ' SYP', usd: n => '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2), orders: () => orders, rate: () => rcomm(rid0()), rateOf: o => rcAt(o), balC: () => WAL.bal(),
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, uid: () => UID, name: () => (store && store.admin && (store.admin.name || store.admin.em)) || '',
   can: p => !!(store && store.isAdmin && ADMIN.can(p)), restos: () => restos, priv: id => ADMIN.priv ? ADMIN.priv(id) : {}, place: id => id ? nm(id) : '', tarifs: () => cfg || {},
   resp: () => ADMIN.resp ? ADMIN.resp() : [], wals: () => ADMIN.wals ? ADMIN.wals() : [], wds: () => ADMIN.wdsAll ? ADMIN.wdsAll() : [], cash: () => ADMIN.cashAll ? ADMIN.cashAll() : [],
@@ -2596,8 +2600,8 @@ const commLog = (k, from, v, rid) => { if (!store || !store.isAdmin || from === 
 let commWas = null; $('#rcomm').addEventListener('focus', () => { commWas = cfg.rcomm ?? null; }); $('#rcomm').addEventListener('change', () => { const v = +$('#rcomm').value; if (v >= 0 && v <= 50) commLog('rcomm', commWas, v); commWas = v; });
 let commWas2 = null; $('#comm').addEventListener('focus', () => { commWas2 = comm; }); $('#comm').addEventListener('change', () => commLog('comm', commWas2, Math.min(50, Math.max(0, +$('#comm').value || 0))));
 window.__commLog = commLog;
-$('#rcomm').addEventListener('input', () => { const v = +$('#rcomm').value; if (v >= 0 && v <= 50) { cfg.rcomm = v; put('config', 'tarifs', { ...cfg, comm }); render(); } });
-$('#comm').addEventListener('input', () => { comm = Math.min(50, Math.max(0, +$('#comm').value || 0)); ls.set('osgo-comm', comm); put('config', 'tarifs', { ...cfg, comm }); render(); });
+$('#rcomm').addEventListener('input', () => { const v = +$('#rcomm').value; if (v >= 0 && v <= 50) { cfg.rcommH = rateLog(cfg.rcommH, cfg.rcomm ?? null, v); cfg.rcomm = v; put('config', 'tarifs', { ...cfg, comm }); render(); } });
+$('#comm').addEventListener('input', () => { if ($('#comm').value.trim() === '') return; const c0 = comm; comm = Math.min(50, Math.max(0, +$('#comm').value || 0)); cfg.commH = rateLog(cfg.commH, c0, comm); ls.set('osgo-comm', comm); put('config', 'tarifs', { ...cfg, comm }); render(); });
 
 // ---------- démarrage ----------
 if (NATIVE) document.documentElement.classList.add('native');
@@ -2801,7 +2805,7 @@ route_();
   // employé sans le droit « Comptes » : jamais les commandes complètes (montants, clients) ; Speed Fleet reçoit la vue de travail du serveur
   if ((acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') && !(store.mode === 'firebase' && FST && !(FST.perms || []).includes('accounts'))) store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
-  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}) }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
+  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}), grpFrom: (cc && +cc.grpFrom) || 0, grpSw: (cc && Array.isArray(cc.grpSw) && cc.grpSw) || [] }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();
 })();
@@ -3045,7 +3049,7 @@ function renderRevs() {
 function renderRSett() {
   const el = $('#rsett'); if (!el || view() !== 'resto' || !isReg('resto') || (STF && !sp('stats'))) { if (el) el.innerHTML = ''; return; }
   if (!RSW && store && !STF) RSW = store.watch('cashset', [['who', '==', rid0()]], d => { RSET = d || []; renderRSett(); });
-  const done = orders.filter(o => o.rid === rid0() && o.status === 3 && o.paid !== 'wallet' && o.src !== 'store'), due = done.reduce((a, o) => a + (+o.sub || 0) * rcomm(o.rid) / 100, 0), paid = RSET.reduce((a, x) => a + (+x.amt || 0), 0);
+  const done = orders.filter(o => o.rid === rid0() && o.status === 3 && o.paid !== 'wallet' && o.src !== 'store'), due = done.reduce((a, o) => a + (+o.sub || 0) * rcAt(o) / 100, 0), paid = RSET.reduce((a, x) => a + (+x.amt || 0), 0);
   setKeep(el, `<div class="card"><b>🧾 ${esc(t('rsT'))}</b><p class="note">${esc(t('rsS'))}</p><div class="rkpi"><div><span>${esc(t('rsDue'))}</span><b>${eur(due)}</b></div><div><span>${esc(t('rsPaid'))}</span><b>${eur(paid)}</b></div><div><span>${esc(t('rsBal'))}</span><b>${eur(due - paid)}</b></div></div>
     ${RSET.length ? `<div class="alog">${RSET.slice().sort((a, b) => b.at - a.at).map(x => `<div class="alr"><span class="note">${esc(new Date(x.at).toLocaleString(LOC[lang]))} · ${esc(x.id)}</span> <b>${eur(+x.amt || 0)}</b> ${esc(x.ref || x.why || '')}${+x.amt < 0 ? ` <span class="note">(${esc(t('rsRev'))})</span>` : ''}</div>`).join('')}</div>` : `<p class="note">${esc(t('rsNone'))}</p>`}</div>`);
 }

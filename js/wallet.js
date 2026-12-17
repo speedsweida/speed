@@ -95,7 +95,7 @@ export function initWallet(ctx) {
   }
   // Répartition : repas -> le restaurant reçoit le prix des plats moins sa commission, le livreur la livraison moins la commission ; autre -> le prestataire reçoit le total moins la commission
   function split(o) {
-    const amt = cents(o.total), c = ctx.comm(), rc = ctx.rcomm(o.rid), real = o.rid && !ctx.isSample(o.rid), sh = {};
+    const amt = cents(o.total), c = ctx.commOf(o), rc = ctx.rcommOf(o), real = o.rid && !ctx.isSample(o.rid), sh = {};
     const sub = real && o.sub != null ? Math.min(amt, cents(o.sub)) : 0, rs = Math.round(sub * (100 - rc) / 100);
     const tip = Math.min(amt - sub, cents(Math.max(0, +o.tip || 0))), base = amt - sub - tip, dfee = Math.round(base * c / 100), fee = dfee + (sub - rs);
     if (sub) sh[o.rid] = rs;

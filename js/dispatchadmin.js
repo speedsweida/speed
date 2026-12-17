@@ -1,5 +1,6 @@
 // Speed Admin › Smart Dispatch (réglages + simulation comparée à l'ancien système) et › Rentabilité des livraisons.
 // Les indicateurs sont calculés à partir des données réelles disponibles ; quand une donnée manque, on l'indique au lieu d'inventer.
+import { split, speedPart, rateAt } from './money.js?v=__V__';
 import { noW } from './num.js?v=__V__';
 import { initDispatch2, clean2, parsePeak, peakOut } from './dispatch2admin.js?v=__V__';
 // envoi automatique du serveur (workers/dispatch/auto.js) : actif par défaut
@@ -49,15 +50,15 @@ export function initDispatchAdmin(ctx) {
   function profit() {
     const since = per === 'all' ? 0 : Date.now() - (+per) * 864e5, O = ctx.orders().filter(o => o.status === 3 && (o.doneAt || o.createdAt || 0) >= since), food = o => o.service === 'food';
     const grp = O.filter(o => o.stack || o.grp || (o.disp && o.disp.stack)), single = O.length - grp.length;
-    const fee = o => food(o) && o.fee != null ? +o.fee : (+o.total || 0) - (+o.tip || 0);
-    const margin = o => food(o) ? (+o.fee || 0) * ctx.comm() / 100 + (+o.sub || 0) * ctx.rcomm() / 100 : fee(o) * ctx.comm() / 100;
+    // formule unique de l'argent (js/money.js)
+    const K = (ctx.cfg && ctx.cfg()) || {}, from = { from: +K.grpFrom || 0, sw: K.grpSw || [] }, cAt = o => rateAt(o, ctx.comm(), ctx.cfg && ctx.cfg().commH), fee = o => split(o, 0).base, margin = o => speedPart(o, cAt(o), from) + (food(o) && o.src !== 'store' ? (+o.sub || 0) * ctx.rcommOf(o) / 100 : 0);
     // heures réelles : arrivée du chauffeur au restaurant (ts.arr) → récupération (ts.pk)
     const waits = O.filter(o => o.ts && o.ts.pk && o.ts.arr).map(o => (o.ts.pk - o.ts.arr) / 60e3).filter(x => x >= 0 && x < 120);
     // à l'heure : livrée avant l'heure promise (préparation annoncée + trajet à 25 km/h + 10 min de marge)
     const promised = o => (o.prepAt || o.createdAt || 0) + ((food(o) ? +o.prep || 15 : 5) + (+o.km || 0) / 25 * 60 + 10) * 60e3;
     const timed = O.filter(o => o.doneAt && (o.prepAt || o.createdAt)), ontime = timed.filter(o => o.doneAt <= promised(o)).length;
     const hours = ctx.pros().reduce((a, p) => a + Object.entries(p.wk || {}).filter(([d]) => !since || new Date(d).getTime() >= since - 864e5).reduce((x, [, m]) => x + (+m || 0), 0), 0) / 60;
-    const drvNet = O.reduce((a, o) => a + fee(o) - (food(o) ? (+o.fee || 0) * ctx.comm() / 100 : fee(o) * ctx.comm() / 100) + (+o.tip || 0), 0);
+    const drvNet = O.reduce((a, o) => { const x = split(o, 0); return a + x.base + x.tip - speedPart(o, cAt(o), from); }, 0);
     const groups = {}; grp.forEach(o => { const k = o.grp || (o.disp && o.disp.grp) || o.id; (groups[k] = groups[k] || []).push(o); });
     const gm = Object.values(groups).map(g => g.reduce((a, o) => a + margin(o), 0));
     const late = (ctx.tickets() || []).filter(k => (k.at || 0) >= since && /تأخر|متأخر|retard|late|delay/i.test((k.msgs || []).map(m => m.txt).join(' '))).length;
