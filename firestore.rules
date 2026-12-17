@@ -163,7 +163,7 @@ service cloud.firestore {
             && (!('rrtxt' in request.resource.data) || (request.resource.data.rrtxt is string && request.resource.data.rrtxt.size() <= 120)) && (request.resource.data.status == resource.data.status || (request.resource.data.status == -1 && resource.data.status in [0, 1]))
             // commande annulée : son état côté restaurant ne change plus (pas de « remise au livreur » après une annulation)
             && (resource.data.status != -1 || request.resource.data.get('rstatus', '') == resource.data.get('rstatus', ''))
-            && request.resource.data.get('prep', 0) <= 45)
+            && request.resource.data.get('prep', 0) <= 90)
         // le restaurant (ou son employé « orders ») envoie la commande acceptée au livreur le plus proche (comme l'appli du client)
         || (authed() && (resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')) && resource.data.status == 0
             && resource.data.get('rstatus', '') in ['accepted', 'ready'] && changes(['disp', 'tried'])
@@ -584,7 +584,7 @@ service cloud.firestore {
       allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || canR('finance'));
       allow list: if canR('finance');
       allow create, update: if request.resource.data.keys().hasOnly(fleetFin()) && (isOwner() || fstf(uid, 'accounts') || (authed() && uid == me() && exists(/databases/$(db)/documents/fleets/$(uid))));
-      allow delete: if can('drivers');
+      allow delete: if isOwner(); // comptes d'une flotte : jamais effacés par un membre de l'équipe
     }
     match /fleets/{uid} {
       // ancien emplacement des finances, tant que les fiches ne sont pas rangées (js/priv.js) : propriétaire et employés « Comptes » ; les autres passent par le serveur
@@ -848,16 +848,21 @@ service cloud.firestore {
     match /tx/{oid} {
       function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
       // taux en vigueur quand la commande a été créée (js/money.js, rateAt) : h = historique [{ at, v }], les deux derniers changements au plus
-      function rAt(h, cur) { return !(h is list) || h.size() < 2 || ord().get('createdAt', 0) >= h[h.size() - 1].at ? cur : h.size() < 3 || ord().get('createdAt', 0) >= h[h.size() - 2].at ? h[h.size() - 2].v : h[h.size() - 3].v; }
-      function tar() { return get(/databases/$(db)/documents/config/tarifs).data; }
-      function cmm() { return exists(/databases/$(db)/documents/config/tarifs) ? rAt(tar().get('commH', null), tar().get('comm', 15)) : 15; }
-      function rcg0() { return exists(/databases/$(db)/documents/config/tarifs) ? rAt(tar().get('rcommH', null), tar().get('rcomm', null)) : null; }
-      function rcg() { return rcg0() is number ? rcg0() : cmm(); }
-      function rst() { return get(/databases/$(db)/documents/restos/$(ord().rid)).data; }
-      function rcm0() { return ord().get('rid', '') != '' && exists(/databases/$(db)/documents/restos/$(ord().rid)) ? rAt(rst().get('commH', null), rst().get('comm', null)) : null; }
-      // commission propre au restaurant (fixée par l'équipe), sinon la commission générale des restaurants
-      function rcm() { return rcm0() is number ? rcm0() : rcg(); }
+      // (« let » : chaque taux est calculé une seule fois ; Firebase refuse une écriture au-delà de 1000 calculs)
+      function rAt(t, h, cur) { return !(h is list) || h.size() < 2 || t >= h[h.size() - 1].at ? cur : h.size() < 3 || t >= h[h.size() - 2].at ? h[h.size() - 2].v : h[h.size() - 3].v; }
+      function drvRate(t) { let c = exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data : {}; return rAt(t, c.get('commH', null), c.get('comm', 15)); }
+      // commission propre au restaurant, sinon celle des restaurants, sinon la générale
+      function ownRate(o, t) { let r = exists(/databases/$(db)/documents/restos/$(o.rid)) ? get(/databases/$(db)/documents/restos/$(o.rid)).data : {}; return rAt(t, r.get('commH', null), r.get('comm', null)); }
+      function allRate(t, dr) { let c = exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data : {}; let g = rAt(t, c.get('rcommH', null), c.get('rcomm', null)); return g is number ? g : dr; }
+      function restRate(o, t, dr) { let w = ownRate(o, t); return w is number ? w : allRate(t, dr); }
       function wal() { return getAfter(/databases/$(db)/documents/wallets/$(me())).data; }
+      // rs : part du restaurant payée (0 sans restaurant), sb : prix des plats, dr / rr : taux du chauffeur et du restaurant
+      function ratesOk(o, d, rs, sb) {
+        let t = o.get('createdAt', 0); let dr = drvRate(t); let rr = rs ? restRate(o, t, dr) : 0;
+        return (!rs || (d.sh[o.rid] is int && d.sh[o.rid] >= 0 && d.sh[o.rid] >= sb * (100 - rr) - 1 && d.sh[o.rid] <= sb * (100 - rr) + 1))
+          // pourboire : 100 % au chauffeur, sans commission
+          && d.fee >= (d.amt - sb * 100 - o.get('tip', 0) * 100) * dr / 100 + sb * rr - 2;
+      }
       function okCreate(o, d) {
         return d.cid == me() && d.oid == oid && o.cid == me() && o.status in [1, 2, 3] && o.get('pid', '') != ''
           && d.amt is int && d.amt > 0 && d.amt >= o.total * 100 - 1 && d.amt <= o.total * 100 + 1
@@ -865,9 +870,7 @@ service cloud.firestore {
           && d.cl.size() == 0 && d.fee is int && d.fee >= 0
           && d.sh[o.pid] is int && d.sh[o.pid] >= 0 && d.sh[o.pid] + d.sh.get(o.get('rid', '-'), 0) + d.fee == d.amt
           && (o.get('rid', '') == '' || o.rid.matches('sample.*') || o.rid in d.sh)
-          && (!(o.get('rid', '-') in d.sh) || (d.sh[o.rid] is int && d.sh[o.rid] >= 0 && d.sh[o.rid] >= o.get('sub', 0) * (100 - rcm()) - 1 && d.sh[o.rid] <= o.get('sub', 0) * (100 - rcm()) + 1))
-          // pourboire : 100 % au chauffeur, sans commission
-          && d.fee >= (d.amt - (o.get('rid', '-') in d.sh ? o.get('sub', 0) * 100 : 0) - o.get('tip', 0) * 100) * cmm() / 100 + (o.get('rid', '-') in d.sh ? o.get('sub', 0) * rcm() : 0) - 2
+          && ratesOk(o, d, o.get('rid', '-') in d.sh, o.get('rid', '-') in d.sh ? o.get('sub', 0) : 0)
           && wal().ref == oid && wal().op == 'pay';
       }
       allow read: if authed() && (resource.data.cid == me() || me() in resource.data.to || canR('finance'));

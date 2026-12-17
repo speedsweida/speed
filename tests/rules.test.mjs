@@ -449,6 +449,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
     for (const [i, fl] of [['INVZ0001', 'fo'], ['INVZ0002', 'perdue']]) await f.doc('fsinv/' + i).set({ fleet: fl, name: 'N', perms: ['map'], used: false, until: Date.now() + 86400000 }); });
   await t('v30: fleet log (amounts in free text) closed to Speed staff without finance', as('eqd').doc('fleetlog/lz').get(), false); await t('v30: the fleet owner reads it', fo.doc('fleetlog/lz').get(), true); await t('v30: an employee never reads it', fs.doc('fleetlog/lz').get(), false);
   const jn = (u, code, fleet) => { const d = as(u), b = d.batch(); b.set(d.doc('fstaff/' + u), { fleet, name: 'N', perms: ['map'], code, at: Date.now() }); b.set(d.doc('fsinv/' + code), { used: true, usedBy: u, usedAt: Date.now() }, { merge: true }); return b.commit(); };
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('fleetx/fo').set({ share: 30 })); await t('v30: Speed staff cannot erase the accounts of a fleet', as('eqd').doc('fleetx/fo').delete(), false);
   await t('v30: no joining a fleet that no longer exists', jn('inv2', 'INVZ0002', 'perdue'), false); await t('v30: normal invitation still works', jn('inv1', 'INVZ0001', 'fo'), true);
   await env.withSecurityRulesDisabled(c => c.firestore().doc('deleted/fo').set({ at: 1 })); await t('v30: fleet deleted by Speed: employees lose access', fc.doc('orders/fz3').get(), false); await t('v30: … to positions too', fm.doc('pos/fd').get(), false); await env.withSecurityRulesDisabled(c => c.firestore().doc('deleted/fo').delete());
   // --- données privées des chauffeurs (v30) : fiche publique sans données privées ---
@@ -711,6 +712,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   // heures réelles et temps de préparation
   await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('orders/tm1').set({ cid: 'cli', rid: 'res', pid: 'drv', status: 1, service: 'food', rstatus: 'accepted', prep: 15, prepAt: 1, total: 5, ts: { s1: 1 } }); });
   await t('restaurant extends its preparation time after accepting', res.doc('orders/tm1').update({ prep: 25, ts: { s1: 1, pc: 2, pc0: 15 } }), true);
+  await t('v30: long preparation in busy mode (45 + 20 min) accepted', res.doc('orders/tm1').update({ prep: 65 }), true); await t('v30: more than 90 min refused', res.doc('orders/tm1').update({ prep: 95 }), false); await t('restaurant shortens it again', res.doc('orders/tm1').update({ prep: 25 }), true);
   await t('restaurant marks ready earlier (time recorded)', res.doc('orders/tm1').update({ rstatus: 'ready', ts: { s1: 1, pc: 2, pc0: 15, rdy: 3 } }), true);
   await t('driver records arrival at the restaurant', drv.doc('orders/tm1').update({ ts: { s1: 1, pc: 2, pc0: 15, rdy: 3, arr: 4 } }), true);
   await t('driver cannot rewrite other times', drv.doc('orders/tm1').update({ ts: { s1: 9, pc: 2, pc0: 15, rdy: 3, arr: 4 } }), false);

@@ -32,7 +32,7 @@ export function left(kind, d, x) {
 export async function tidy(st, kind, list) {
   let n = 0;
   for (const d of list) { const L = left(kind, d); if (!L.length) continue;
-    const ops = []; for (const m of L) { const cur = await st.get(m.dst, d.id); const data = Object.fromEntries(Object.entries(m.data).filter(([k]) => !cur || !(k in cur))); ops.push({ ...m, data }); }
+    const ops = []; for (const m of L) { const cur = await st.get(m.dst, d.id); const data = Object.fromEntries(Object.entries(m.data).filter(([k]) => !cur || !(k in cur))); ops.push({ ...m, data, need: m.keys.filter(k => !['lat', 'lon', 'gpsAt', 'hd'].includes(k)) }); } // need : chaque valeur doit exister à l'arrivée avant d'être effacée au départ
     await st.move(kind, d.id, ops); n++; }
   return n;
 }

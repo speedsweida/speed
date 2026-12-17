@@ -82,7 +82,11 @@ async function firebaseStore() {
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
     // déplace des champs vers un autre document, dans une seule opération (tout ou rien)
-    async move(c, id, L) { const b = F.writeBatch(db), x = {}; L.forEach(m => { if (Object.keys(m.data).length) b.set(F.doc(db, m.dst, id), m.data, { merge: true }); m.keys.forEach(k => { x[k] = F.deleteField(); }); }); b.update(F.doc(db, c, id), x); await b.commit(); },
+    async move(c, id, L) { const same = (a, b) => JSON.stringify(a, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v) === JSON.stringify(b, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
+      // transaction : la fiche et sa destination sont relues au moment d'écrire ; si une valeur a changé entre-temps, rien n'est déplacé ni effacé
+      await F.runTransaction(db, async tx => { const src = await tx.get(F.doc(db, c, id)), D = []; for (const m of L) D.push(await tx.get(F.doc(db, m.dst, id))); if (!src.exists()) throw new Error('move: fiche absente'); const o = src.data(), x = {};
+        L.forEach((m, n) => { const to = D[n].exists() ? D[n].data() : {}; Object.entries(m.data).forEach(([k, v]) => { if (k in to || (k in o && !same(o[k], v))) throw new Error('move: valeur modifiée entre-temps'); }); if (m.need) m.need.forEach(k => { if (!(k in to) && !(k in m.data)) throw new Error('move: copie absente'); }); if (Object.keys(m.data).length) tx.set(F.doc(db, m.dst, id), m.data, { merge: true }); m.keys.forEach(k => { x[k] = F.deleteField(); }); });
+        tx.update(F.doc(db, c, id), x); }); },
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
     async get(c, id) { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
