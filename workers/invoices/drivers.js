@@ -113,7 +113,7 @@ export async function closeWeek(io, now, wk, list) {
     const pay = A.payC > 0 || A.shareC > 0, status = pay ? 'pending' : 'zero', fls = Object.keys(w.fl).filter(okPid).slice(0, 3);
     const d = { id, uid, ouid: pay ? uid : '', no: dsNo(wk, uid), name, wk, wkEnd: end, n: w.tot.n, svc: w.svc, tot: w.tot, lines: w.lines, lateC,
       owedC: owed, respC: resp, cashInC: paid, prevDebtC: debtC - w.tot.dueC, debtC, openOffC: open.reduce((a, x) => a + (x.offC || 0), 0),
-      ...A, prevC: A.shareC - (w.tot.walC - lateC), wds: wds.map(x => x.id), fls, status, rev: 1, at: now, upd: now, gen: 'auto', dueAt: end, ntf: 0 };
+      ...A, prevC: A.shareC - (w.tot.walC - lateC), wds: wds.map(x => x.id), fls, flN: pro.fleet && fls.includes(pro.fleet) ? { [pro.fleet]: String(pro.fleetName || '') } : {}, status, rev: 1, at: now, upd: now, gen: 'auto', dueAt: end, ntf: 0 };
     writes.push({ path: 'dset/' + id, data: d, pre: { exists: false } },
       { path: 'dsetlog/' + id + '_1', data: { set: id, no: d.no, uid, rev: 1, act: 'gen', from: '', to: status, by: 'speed-auto', byName: 'Speed (automatique)', at: now, payC: d.payC, offC: d.offC, shareC: d.shareC }, pre: { exists: false } });
     wds.forEach(x => writes.push({ path: 'wd/' + x.id, data: { set: id }, mask: ['set'], pre: { updateTime: x._ut } }));

@@ -1055,7 +1055,7 @@ service cloud.firestore {
          || (ov().status in ['pending', 'validated'] && nv().status == 'dispute' && moved(['status', 'why', 'rev', 'upd']) && nv().why is string && nv().why.size() >= 3 && nv().why.size() <= 200));
       // paiement confirmé : solde, dette compensée, anciennes demandes, résumé de la flotte et n° de virement, tout ensemble ou rien
       allow update: if can('setpay') && ov().status == 'validated' && nv().status == 'paid' && nv().rev == ov().rev + 1 && logOk()
-                    && moved(['status', 'ouid', 'paidC', 'payAt', 'payRec', 'payMode', 'payRef', 'payBy', 'payByName', 'fp', 'ntf', 'rev', 'upd']) && nv().ouid == '' && nv().ntf == 1
+                    && moved(['status', 'ouid', 'paidC', 'payAt', 'payRec', 'payMode', 'payRef', 'payBy', 'payByName', 'fp', 'fx', 'ntf', 'rev', 'upd']) && nv().get('fx', 0) is number && nv().ouid == '' && nv().ntf == 1
                     && nv().paidC == ov().payC && nv().payAt is int && nv().payBy == me() && nv().fp is string && nv().fp.size() == 64
                     && ((ov().payC == 0 && nv().payMode == 'none') || (ov().payC > 0 && nv().payMode == 'cash' && nv().payRef is string && nv().payRef.size() >= 3)
                         || (ov().payC > 0 && nv().payMode == 'sham' && ov().payTo != null && nv().payRef is string && nv().payRef.size() >= 4 && nv().payRef.size() <= 60
