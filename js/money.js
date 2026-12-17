@@ -42,7 +42,7 @@ export function cashDue(o, comm, P, drvPct) {
  *  chauffeur ne monte jamais toute seule, et personne n'est bloqué par la limite d'espèces à cause d'un nouveau calcul. */
 const legacyDrv = (o, comm, pct) => baseC(o) / 100 * comm / 100 * (o.stack ? (+o.stackPct || pct) / 100 : 1);
 /** ancien calcul de Speed Admin : ni la part des commandes groupées, ni la réduction du code promo */
-const legacy = (o, comm) => Math.round((o.service === 'food' && o.fee != null ? c100(o.fee) : Math.max(0, c100(o.total) - tipC(o))) * comm / 100) / 100;
+const legacy = (o, comm) => (o.service === 'food' && o.fee != null ? c100(o.fee) : c100(o.total) - tipC(o)) / 100 * comm / 100; // sans arrondi par course, comme la version en ligne : le total ne bouge pas d'un centime
 /** Recette de Speed sur la livraison : montant réellement réclamé (même règle de date pour les espèces). */
 export const speedPart = (o, comm, P) => o.paid === 'wallet' || o.status !== 3 ? split(o, comm).speed : cashDue(o, comm, P);
 /**
