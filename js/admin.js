@@ -1,6 +1,7 @@
 // Portail d'administration : sections, droits par membre de l'équipe, gestion complète
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
+import { join, putPriv, tidy, left } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
@@ -109,7 +110,7 @@ export function initAdmin(ctx) {
   async function delAccount(uid) {
     const st = store(), x = S.allPros.find(y => y.id === uid) || {};
     await st.put('deleted', uid, { at: Date.now(), by: ctx.uid() }).catch(() => {});
-    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('ids', uid),
+    await Promise.all([st.del('private', uid), st.del('pros', uid), st.del('restos', uid), st.del('fleets', uid), st.del('prosx', uid), st.del('proswk', uid), st.del('fleetx', uid), st.del('ids', uid),
       ...['id', 'shop', 'lic', 'creg', 'vehs', 'other'].map(k => st.del('pdocs/' + uid + '/f', k)),
       ...(x.docs && x.docs.length ? x.docs : ['id', 'selfie', 'car', 'reg', 'lic', 'check']).map(k => st.del('ids/' + uid + '/photos', k))].map(p => p.catch(() => {})));
   }
@@ -735,7 +736,7 @@ export function initAdmin(ctx) {
     store().put('restos', f.dataset.rcm, { comm: v === '' ? null : n, updatedAt: Date.now() }).then(() => { if (window.__commLog) window.__commLog('resto', was, v === '' ? null : n, f.dataset.rcm); }).catch(err => alert(err.message || err)); });
   document.addEventListener('change', e => { const r = e.target.closest('#v-admin select[data-role]'); if (r) (S.edit[r.dataset.role] = S.edit[r.dataset.role] || {}).__preset = ROLES[r.value] ? r.value : ''; if (r && ROLES[r.value]) { const pid = r.dataset.role; S.edit[pid] = { ...Object.fromEntries(PERMS.map(p => [p, ROLES[r.value].includes(p)])), __preset: r.value }; $$(`[data-perm][data-pid="${CSS.escape(pid)}"]`).forEach(c => { c.checked = ROLES[r.value].includes(c.dataset.perm); }); } });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-df]'); if (f) { S.df = S.df || {}; S.df[f.dataset.df] = f.dataset.df === 'per' ? +f.value : f.value; render(); } });
-  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await store().put('pros', f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }, true).catch(x => alert(x.message || x)); });
+  document.addEventListener('change', async e => { const f = e.target.closest('#v-admin [data-clim]'); if (!f || !isOwner()) return; const v = f.value.trim(); await putPriv(store(), f.dataset.clim, { cashMax: v === '' ? null : Math.max(0, +v) }).catch(x => alert(x.message || x)); });
   document.addEventListener('change', e => { const f = e.target.closest('#v-admin [data-afs]'); if (f) { S.f[f.dataset.afs] = f.value; render(); } });
   // villes : enregistrement immédiat à chaque changement (un seul document config/cities)
   document.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.tkid) { if (d.open) S.tkOpen = d.dataset.tkid; else if (S.tkOpen === d.dataset.tkid) S.tkOpen = null; } }, true);
@@ -943,8 +944,14 @@ export function initAdmin(ctx) {
   function watch(st) {
     if (!st.isAdmin) return;
     // positions précises : collection pos (seulement l'équipe, la flotte et le client de la course peuvent la lire)
-    const mix = () => { S.allPros = (S.prosRaw || []).map(p => { const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
-    if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); });
+    const mix = () => { S.allPros = (S.prosRaw || []).map(p0 => { let p = join(p0, S.px && S.px[p0.id]); if (S.pw && S.pw[p0.id]) p = { ...p, wk: S.pw[p0.id].wk || {} }; const q = S.pos && S.pos[p.id]; return q && q.on !== false && q.lat != null ? { ...p, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : p; }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); ctx.rerender(); };
+    if (can('drivers')) st.watch('pros', [], d => { S.prosRaw = d; mix(); order(); });
+    // données privées des chauffeurs (équipe « chauffeurs » ou « finances ») et heures de travail (équipe « chauffeurs »)
+    if (canR('drivers') || canR('finance')) st.watch('prosx', [], d => { S.px = Object.fromEntries((d || []).map(x => [x.id, x])); S.pxOk = true; mix(); order(); }, undefined, () => {});
+    if (canR('drivers')) st.watch('proswk', [], d => { S.pw = Object.fromEntries((d || []).map(x => [x.id, x])); mix(); }, undefined, () => {});
+    // propriétaire, règles v30 en ligne : anciennes fiches rangées une fois (js/priv.js) ; valeurs copiées telles quelles, aucun montant recalculé
+    let busy = false; const order = async () => { if (!isOwner() || !S.pxOk || busy || !st.move) return; const A = (S.prosRaw || []).filter(p => left('pros', p).length), B = (S.fleets || []).filter(x => left('fleets', x).length); if (!A.length && !B.length) return;
+      busy = true; try { await tidy(st, 'pros', A); await tidy(st, 'fleets', B); } catch (e) { console.warn('rangement', e); await new Promise(r => setTimeout(r, 60e3)); } busy = false; };
     // positions GPS précises : écoutées seulement quand la carte est affichée (chaque position envoyée par un chauffeur en course
     // = 1 lecture par onglet d'administration qui l'écoute ; ailleurs, la position approchée des fiches chauffeurs suffit)
     if (can('drivers') || can('orders')) { const sync = () => { const on = S.sec === 'map' && !document.hidden;
@@ -953,7 +960,7 @@ export function initAdmin(ctx) {
       posSync = sync; document.addEventListener('visibilitychange', sync); sync(); }
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
-    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); });
+    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; ctx.rerender(); order(); });
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
