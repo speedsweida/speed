@@ -7,7 +7,7 @@ import { idt, gtoken, PROJECT } from '../security/core.js';
 import { dec } from '../push/push.js';
 
 const V = ['id', 'plate', 'model', 'type', 'ins', 'reg'], O = ['fleet', 'pid', 'status', 'service', 'from', 'to', 'km', 'createdAt', 'doneAt'];
-const pick = (o, K) => Object.fromEntries(K.filter(k => o[k] !== undefined && o[k] !== null).map(k => [k, o[k]]));
+const pick = (o, K) => Object.fromEntries(K.filter(k => ['string', 'number', 'boolean'].includes(typeof o[k])).map(k => [k, o[k]]));
 export const opsFleet = (id, f) => ({ id, name: String(f.name || ''), status: f.status || '', vehicles: (Array.isArray(f.vehicles) ? f.vehicles : []).map(v => pick(v || {}, V)) });
 export const opsOrder = o => ({ ...pick(o, ['id', 'fleet', 'pid', 'status', 'service', 'createdAt', 'doneAt']), km: typeof o.km === 'number' ? o.km : 0, ...([1, 2].includes(o.status) ? pick(o, ['from', 'to']) : {}) }); // trajet : seulement pendant la course, et au village près
 
