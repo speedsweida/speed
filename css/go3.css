@@ -65,7 +65,7 @@ html:not([dir=rtl]) .glive>.gi{transform:scaleX(-1)}
 .gpills{display:flex;gap:10px}
 .gpills button{min-height:48px;border-radius:17px;display:flex;align-items:center;gap:8px;font-size:16px;font-weight:800;white-space:nowrap}
 .gpo{padding:0 16px;border:0;background:linear-gradient(135deg,#ff8a65,#ff3d6e);color:#fff}.gpw{flex:1;min-width:0;padding:0 14px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
-.gpills .gpw{font-size:15px;font-weight:700}.gpw span{overflow:hidden;text-overflow:ellipsis}.gpills .gi{width:20px;height:20px}.gpw .gi,.gpw b{color:var(--gc1)}.gpw b{margin-inline-start:auto;font-weight:800}
+.gpills .gpw{font-size:15px;font-weight:700}#v-client .gpw span{display:flex;flex-direction:column;align-items:flex-start;line-height:1.3}#v-client .gpw small{font-size:12px;font-weight:600;color:var(--mut)}.gpills .gi{width:20px;height:20px}.gpw .gi,.gpw b{color:var(--gc1)}.gpw b{margin-inline-start:auto;font-weight:800}
 :root[data-theme=light] #v-client :is(.gpw b,.gpw .gi,.hall,.gsearch .gi,.gmeta .gi,.gfacts .gi,.mp){color:#0077a8}
 #v-client .gduo2{gap:12px;margin-top:54px}
 #v-client .ghero{min-height:196px;overflow:visible;border-radius:28px;padding:0 16px 14px;justify-content:flex-end;box-shadow:0 10px 24px rgba(0,0,0,.28)}
@@ -221,3 +221,6 @@ html:not([dir=rtl]) .glive>.gi{transform:scaleX(-1)}
 /* taxi : le bouton « commander » ne cache plus le choix du paiement sur les téléphones courts */
 #v-client #cform.taxi .map,#v-client #cform.taxi .map .lmap{height:29vh;min-height:200px}
 #v-client #cform.taxi .cpay .seg.wide button{min-height:54px}
+@media (max-width:340px){.gpills{gap:8px}.gpills .gpo{padding:0 12px}#v-client .gpills .gpw{padding:0 10px;gap:6px;font-size:13.5px}}
+#v-client #cwal .wbtns button{min-width:0;padding:6px 8px;white-space:normal;line-height:1.35}
+@media (max-width:360px){#v-client #cwal .wbtns button{font-size:14px}}

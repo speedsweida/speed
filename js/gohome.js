@@ -64,7 +64,7 @@ export function initGoHome(ctx) {
     const R = ctx.restos(), open = R.filter(r => r.open && !r.sample).sort((x, y) => pop(y) - pop(x)), OF = offerList(), AG = lastFood(), ban = ctx.banners();
     const cats = Object.keys(ctx.CUIS).filter(k => R.some(r => r.cui === k));
     document.getElementById('cgrid').innerHTML = `<button type="button" class="gsearch" data-gx="search">${svgI('search')}<span>${esc(U('search'))}</span></button>
-    <div class="gpills"><button type="button" class="gpo" data-gx="goff">${svgI('tag')}${esc(U('offers'))}</button><button type="button" class="gpw" data-gx="wal">${svgI('wallet')}<span>${esc(U('bal'))} <bdi>${esc(ctx.bal())}</bdi></span><b>${esc(U('topup'))}</b></button></div>
+    <div class="gpills"><button type="button" class="gpo" data-gx="goff">${svgI('tag')}${esc(U('offers'))}</button><button type="button" class="gpw" data-gx="wal">${svgI('wallet')}<span><small>${esc(U('bal'))}</small><bdi>${esc(ctx.bal())}</bdi></span><b>${esc(U('topup'))}</b></button></div>
     <div class="gduo2"><button type="button" class="ghero food" data-s="food">${pic3('food')}<span class="ght"><b>${esc(U('food'))}</b><small>${esc(U('foodS'))}</small></span></button>
       <div class="ghero taxi"><button type="button" class="ghx" data-s="taxi">${pic3('taxi')}<span class="ght"><b>${esc(U('taxi'))}</b></span></button><button type="button" class="gwhere" data-where>${esc(U('wh'))}</button></div></div>
     <h3 class="gsec gsvh" id="gmore">${esc(U('services'))}</h3>
