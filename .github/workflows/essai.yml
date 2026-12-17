@@ -3,11 +3,12 @@
 name: Version d'essai (téléphones)
 on:
   push:
-    branches: ["essai/**"]
+    branches: ["essai/telephones"]
 permissions:
   contents: read
 concurrency:
-  group: essai
+  # propre à la version finale (#70) : une autre branche d'essai ne peut ni l'annuler ni remplacer son adresse
+  group: essai-final
   cancel-in-progress: true
 jobs:
   essai:
@@ -27,7 +28,7 @@ jobs:
           ESSAI_OWNER_EMAIL: ${{ secrets.ESSAI_OWNER_EMAIL }}
         run: |
           SUB=$(curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["subdomain"])')
-          ESSAI_SEC_URL="https://speed-essai.$SUB.workers.dev" node scripts/essai_firebase.mjs essai.json
+          ESSAI_ORIGIN=https://final.speed-essai.pages.dev ESSAI_SEC_URL="https://speed-essai.$SUB.workers.dev" node scripts/essai_firebase.mjs essai.json
       - name: Construire (arrêt si une adresse de production reste)
         run: |
           K=$(openssl rand -hex 16 | tr a-f A-F); echo "::add-mask::$K"; echo "ESSAI_CODE=$K" >> $GITHUB_ENV
@@ -45,13 +46,17 @@ jobs:
       - name: Site d'essai (projet Cloudflare Pages séparé, gratuit)
         run: |
           npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
+          # adresse fixe de la version finale, puis adresse courte du projet
+          npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=final --commit-dirty=true
           npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=main --commit-dirty=true
       - name: Contrôle après mise en ligne (code exigé, aucune adresse de production)
         run: |
-          U=https://speed-essai.pages.dev; sleep 15
+          U=https://final.speed-essai.pages.dev; sleep 15
           for p in / /support /index.html /driver/ '/?app=go'; do S=$(curl -sL -o /tmp/p.html -w '%{http_code}' "$U$p"); echo "$p $S"; [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $p"; exit 1; }; grep -q 'data-app\|js/app.js' /tmp/p.html && exit 1 || true; done
           ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - name: Les sept applis en ligne (bandeau, ouverture, production injoignable)
         run: |
-          python3 -m pip install -q --break-system-packages playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
-          python3 essai/controle.py https://speed-essai.pages.dev
+          pip install -q playwright==1.63.0 && python -m playwright install --with-deps chromium > /dev/null
+          python essai/controle.py https://final.speed-essai.pages.dev

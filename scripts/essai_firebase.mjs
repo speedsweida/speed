@@ -1,7 +1,7 @@
 // Projet Firebase d'ESSAI seulement : publie les règles (avec le propriétaire d'essai) et crée sa fiche. Refuse le projet de production.
 // Entrées (secrets GitHub, jamais affichés) : ESSAI_FIREBASE_CONFIG, ESSAI_GCP_SA, ESSAI_OWNER_EMAIL. Sortie : essai.json (aucune clé privée).
 import { createSign } from 'node:crypto'; import { readFileSync, writeFileSync } from 'node:fs';
-const stop = m => { console.error('::error::' + m); process.exit(1); }, E = process.env, out = process.argv[2] || 'essai.json', origin = E.ESSAI_ORIGIN || 'https://speed-essai.pages.dev';
+const stop = m => { console.error('::error::' + m); process.exit(1); }, E = process.env, out = process.argv[2] || 'essai.json', origin = E.ESSAI_ORIGIN || 'https://final.speed-essai.pages.dev';
 if (!E.ESSAI_FIREBASE_CONFIG || !E.ESSAI_GCP_SA || !E.ESSAI_OWNER_EMAIL) { writeFileSync(out, JSON.stringify({ demo: true, origin })); console.log('Aucun projet Firebase d’essai : version de démonstration, sans base.'); process.exit(0); }
 // accepte le texte copié de la console (objet JavaScript) ou du JSON
 const raw = E.ESSAI_FIREBASE_CONFIG, fb = Object.fromEntries(['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId'].map(k => [k, (new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`).exec(raw) || [])[1]]).filter(x => x[1]));
