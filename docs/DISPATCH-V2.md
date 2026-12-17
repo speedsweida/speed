@@ -7,7 +7,7 @@
 - **V2** (`run2.js`, `mode`) : regroupement des repas. Simulation seulement. Le mode réel demande la variable `DISPATCH_LIVE`, absente du service, et le réglage du propriétaire.
 - Les deux réglages sont dans `config/dispatch`, écrits par le serveur (`POST /d/set`) pour le compte propriétaire et scellés (`guard.js`). Un réglage non scellé est ignoré.
 - Si V2 devient réel un jour, il prend les repas et l'attribution automatique garde les taxis : jamais deux moteurs sur la même commande.
-- File `dq/{commande}`, verrou `dlock/{chauffeur}` : lus et écrits par le serveur seulement.
+- Verrou `dlock/{chauffeur}` : lu et écrit par le serveur seulement. Aucune file d'attente enregistrée.
 
 | Fichier | Rôle |
 |---|---|
