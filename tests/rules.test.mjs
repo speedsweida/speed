@@ -1223,7 +1223,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
-  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true); await t('rules marker v31 readable', vcl.doc('rulesv/v31-2026-12-17').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- v30 : chaque commande garde ses commissions ; comptes passés figés ; invitation Fleet ----------

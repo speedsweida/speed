@@ -15,7 +15,7 @@ Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que s
 4. Paramètres du projet › Général › Vos applications › icône Web › nom `essai` › copier le bloc `firebaseConfig`.
 5. Paramètres du projet › Comptes de service › Générer une nouvelle clé privée. Ne l'envoyer à personne.
 6. GitHub › dépôt speed › Settings › Secrets and variables › Actions › New repository secret, trois fois : `ESSAI_FIREBASE_CONFIG` (bloc de l'étape 4), `ESSAI_GCP_SA` (contenu du fichier de l'étape 5), `ESSAI_OWNER_EMAIL` (adresse de l'étape 2).
-7. Prévenir Claude : le site, le service et les règles v30 d'essai se mettent en place seuls.
+7. Prévenir Claude : le site, le service et les règles v31 d'essai se mettent en place seuls.
 
 | Appli | Lien (actif après la mise en ligne) |
 |---|---|
