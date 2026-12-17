@@ -5,23 +5,23 @@
 # Format 2 : chaque valeur garde son type exact (5 et 5,0 sont distincts) + une empreinte par collection, vérifiée à la restauration.
 # Une lecture refusée ou interrompue sur une collection importante fait ÉCHOUER l'exécution : un résultat vert = sauvegarde complète.
 # Coût Firebase : une lecture par document sauvegardé (voir le rapport en fin d'exécution).
-import gzip, hashlib, json, os, subprocess, sys, time
+import gzip, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from robot_sync import http, val, KEY, FS, EMAIL, PW
 
 BK = os.environ.get('SPEED_BACKUP_KEY', '')
-if len(BK) < 20: print('::warning::Clé SPEED_BACKUP_KEY absente ou trop courte (20 caractères minimum) : sauvegarde non faite.'); sys.exit(0)
+ALL = os.environ.get('BACKUP_ALL') == '1'   # avant une publication : toute la base, tout l'historique ; le moindre manque fait échouer l'exécution
+if len(BK) < 20: print('::warning::Clé SPEED_BACKUP_KEY absente ou trop courte (20 caractères minimum) : sauvegarde non faite.'); sys.exit(1 if ALL else 0)
 T = os.environ.get('SPEED_TEST_BASE', '')  # essais : base locale (émulateur) seulement
 if T:
     if not T.startswith(('http://127.0.0.1:', 'http://localhost:')): sys.exit('SPEED_TEST_BASE : adresse locale seulement')
     FS, tok = T, os.environ.get('SPEED_TEST_TOKEN', '')
 else:
-    if not (EMAIL and PW): print('::warning::Compte Robot non configuré : sauvegarde non faite.'); sys.exit(0)
+    if not (EMAIL and PW): print('::warning::Compte Robot non configuré : sauvegarde non faite.'); sys.exit(1 if ALL else 0)
     a = http('POST', f'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={KEY}', {'email': EMAIL, 'password': PW, 'returnSecureToken': True})
     if not a: sys.exit('connexion du robot impossible')
     tok = a['idToken']
 now = int(time.time() * 1000)
-ALL = os.environ.get('BACKUP_ALL') == '1'   # avant une publication : toute la base, tout l'historique
 FULL = time.gmtime().tm_wday == 6          # dimanche : 35 jours de commandes et d'opérations ; sinon les 8 derniers jours
 # 8 jours (et non 3) : une semaine de facturation entière + 1 jour, pour pouvoir recalculer la facture de la semaine en cours après une restauration
 DAYS = 35 if FULL or os.environ.get('BACKUP_FULL') == '1' else 8
@@ -70,8 +70,9 @@ if ALL:
         for x in out.get(c, []):
             for s in S: add(f"{c}/{x['id']}/{s}", all_docs(f"{c}/{x['id']}/{s}"))
     # compteurs des numéros de commande (lus un par un : la liste est fermée)
-    cnt = [http('GET', f'{FS}/counters/{k}', None, tok) for k in ['taxi'] + ['r_' + x['id'] for x in out.get('restos', [])]]
-    out['counters'] = [rec(d) for d in cnt if d and 'name' in d]
+    K = ['taxi'] + ['r_' + x['id'] for x in out.get('restos', [])]; r = http('POST', FS + ':batchGet', {'documents': [f"{FS.split('/v1/')[1]}/counters/{k}" for k in K]}, tok)
+    if r is None: refused.append('counters')
+    else: out['counters'] = [rec(x['found']) for x in r if 'found' in x]
 else:
     add('orders', since('orders', 'createdAt', DAYS))
     for c in ['ledger', 'tx']: add(c, since(c, 'at', DAYS))
@@ -87,9 +88,19 @@ n = sum(len(v) for v in out.values()); tot = {}
 for c, L in out.items(): k = c.split('/')[0] + ('/…' if '/' in c else ''); tot[k] = tot.get(k, 0) + len(L)
 print(f'Sauvegarde chiffrée : {name}.enc — {n} documents (≈ {n} lectures Firebase) :', tot)
 print('Non lisibles par le Robot (exprès) :', ', '.join(NOT))
-miss = [c for c in set(refused) if c in CORE + core2]; v30 = [c for c in V30 if c in refused]; v31 = [c for c in V31 if c in refused]; other = sorted(set(refused) - set(miss) - set(v30) - set(v31))
-if v30: print('::notice::Règles v30 pas encore en ligne, collections sans données : ' + ', '.join(v30)) if len(v30) == len(V30) else miss.extend(v30)
-if v31: print('::notice::Règles v31 pas encore en ligne : règlements chauffeurs sans données') if len(v31) == len(V31) else miss.extend(v31)
-if other: print('::warning::Lecture refusée (sans montant) : ' + ', '.join(c.split('/')[0] for c in other))
-if miss: print('::error::SAUVEGARDE INCOMPLÈTE : ' + ', '.join(sorted(miss))); sys.exit(1)
+# règles v30 / v31 en ligne ? le marqueur est refusé (403) sinon : un refus est alors « pas encore de données », jamais supposé sans preuve
+def ruled(v):
+    try: urllib.request.urlopen(urllib.request.Request(f'{FS}/rulesv/{v}', headers={'Authorization': 'Bearer ' + tok}), timeout=30); return True
+    except urllib.error.HTTPError as e: return e.code != 403
+    except Exception: return True
+NEW = [(V30, 'v30-2026-12-17'), (V31, 'v31-2026-12-17')]; miss = [c for c in set(refused) if c in CORE + core2 or ALL]
+for L, v in NEW:
+    R = [c for c in L if c in refused]
+    if not R: continue
+    on = ruled(v) or ruled('v31-2026-12-17')
+    if on or len(R) < len(L): miss = sorted(set(miss) | set(R))
+    else: miss = [c for c in miss if c not in L]; print(f'::notice::Règles {v[:3]} pas encore en ligne, collections sans données : ' + ', '.join(R))
+other = sorted(set(refused) - set(miss) - set(V30) - set(V31))
+if other: print('::warning::Lecture refusée (sans montant) : ' + ', '.join({c.split('/')[0] for c in other}))
+if miss: print('::error::SAUVEGARDE INCOMPLÈTE : ' + ', '.join(sorted({c.split('/')[0] for c in miss}))); sys.exit(1)
 print('SAUVEGARDE COMPLÈTE')

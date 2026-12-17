@@ -1,7 +1,7 @@
 // Speed Fleet : les propriétaires de flotte gèrent leurs chauffeurs et véhicules (comme Uber Fleet).
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { fleetSvc } from './fleetsvc.js?v=__V__';
-import { join, putFin, joinFleet, leaveFleet, vehApply } from './priv.js?v=__V__';
+import { join, putFin, addExp, joinFleet, leaveFleet, vehApply } from './priv.js?v=__V__';
 // - inscription (compte « fleet »), validation par l'admin
 // - code d'invitation : le chauffeur le tape dans Speed Driver pour rejoindre la flotte
 // - tableau de bord : chauffeurs (en ligne, position, course en cours), gains, véhicules, relevés hebdomadaires PDF
@@ -160,6 +160,7 @@ export function initFleet(ctx) {
     st().watchDoc('fleetperm', uid, d => { FP = d; ctx.rerender(); }, () => {});
     st().watch('fdsvc', [['fleet', '==', uid]], d => { FDS = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); }, undefined, () => {});
   }
+  const finErr = x => { console.warn(x); alert(ctx.t('refused')); }; // un refus n'est jamais silencieux
   const net = o => P('accounts') ? ctx.net(o) : 0;
   const cash = n => P('accounts') ? ctx.money(n) : '—'; // sans le droit « Comptes » : aucun montant, jamais un faux zéro
   const DAY = 864e5;
@@ -384,13 +385,13 @@ export function initFleet(ctx) {
     const b = e.target.closest('[data-fac]'); if (!b || !F) return; const a = b.dataset.fac, R = ctx.rate ? ctx.rate() : 1;
     if (a === 'per') { aper = +b.dataset.v; render(); }
     if (a === 'hcsv') { hoursCsv(); return; }
-    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await putFin(st(), uid, { hmax: v }).then(() => log('hmax', v)).catch(x => console.warn(x)); return; }
-    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await putFin(st(), uid, { share: v }).then(() => log('share', v + ' %')).catch(x => console.warn(x)); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
+    if (a === 'hmax') { const v = Math.min(24, Math.max(0, Math.round(+$('#fhmax').value || 0))); await putFin(st(), uid, { hmax: v }).then(() => log('hmax', v)).catch(finErr); return; }
+    if (a === 'share') { const v = Math.min(100, Math.max(0, Math.round(+$('#fshare').value || 0))); await putFin(st(), uid, { share: v }).then(() => log('share', v + ' %')).catch(finErr); const m = $('#famsg'); if (m) m.textContent = '✓ ' + g('saved'); }
     if (a === 'csv') accCsv();
     if (a === 'eadd') { const amt = (+$('#fea').value || 0) / R; if (!(amt > 0)) { $('#fea').focus(); return; }
       const x = { id: 'e' + Date.now().toString(36), vid: $('#fev').value, k: +$('#fek').value, amt: +amt.toFixed(4), n: $('#fen').value.trim().slice(0, 60), at: Date.now() };
-      await putFin(st(), uid, { exp: [...(F.exp || []), x].slice(-500) }).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(x => console.warn(x)); }
-    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await putFin(st(), uid, { exp: (F.exp || []).filter(x => x.id !== b.dataset.id) }).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(x => console.warn(x)); }
+      await putFin(st(), uid, f0 => ({ exp: addExp(f0.exp, x) })).then(() => log('exp-add', (g('eKind')[x.k] || '') + ' ' + x.amt.toFixed(2) + ' $ ' + x.n)).catch(finErr); }
+    if (a === 'edel') { const ex = (F.exp || []).find(x => x.id === b.dataset.id) || {}; await putFin(st(), uid, f0 => ({ exp: (f0.exp || []).filter(x => x.id !== b.dataset.id) })).then(() => log('exp-del', (+ex.amt || 0).toFixed(2) + ' $ ' + (ex.n || ''))).catch(finErr); }
     if (a === 'rpdf') { reportPdf(); return; }
     if (a === 'rcsv') { reportCsv(); return; }
     if (a === 'lmore') { const last = (LOGX.length ? LOGX : LOG).slice(-1)[0]; try { const L = await st().pageId('fleetlog', [['fleet', '==', uid]], 50, last ? last.id : null); LOGX = (LOGX.length ? LOGX : LOG.slice()).concat(L.filter(x => !LOG.some(y => y.id === x.id))); LOGM = L.length === 50; } catch (x) { console.warn(x); } render(); return; }
@@ -402,10 +403,10 @@ export function initFleet(ctx) {
   document.addEventListener('change', async e => {
     const ct = e.target.closest('[data-fct]'); if (ct && F) { const id = ct.dataset.fct, row = ct.closest('.fctr'), q = k => (row.querySelector(`[data-fct="${id}"][data-k="${k}"]`) || {}).value || '';
       const c = { t: q('t') || 'com', v: Math.max(0, +q('v') || 0), s: q('s') || '' }; if (c.t !== 'com') c.v = +(c.v / (ctx.rate ? ctx.rate() : 1)).toFixed(4); else c.v = Math.min(100, Math.round(c.v));
-      const C = { ...(F.contracts || {}), [id]: c }; await putFin(st(), uid, { contracts: C }).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(x => console.warn(x)); return; }
+      await putFin(st(), uid, f0 => ({ contracts: { ...(f0.contracts || {}), [id]: c } })).then(() => log('contract', ((drivers.find(d => d.id === id) || {}).name || '') + ' · ' + c.t + ' ' + c.v + (c.s ? ' · ' + c.s : ''))).catch(finErr); return; }
     const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
-    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await putFin(st(), uid, { shares: S2 }).catch(x => console.warn(x)); return; }
+    const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); await putFin(st(), uid, f0 => { const S2 = { ...(f0.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; return { shares: S2 }; }).catch(finErr); return; }
     const vd = e.target.closest('[data-fvd]'); if (vd && F) { await vehEdit('set', { id: vd.dataset.id, [vd.dataset.fvd]: vd.value }).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', e => {

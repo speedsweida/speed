@@ -49,7 +49,9 @@ Les commandes en cours ne sont pas touchées : les champs et collections ajouté
 
 **Limites du retour à l'ancien site après l'étape 8 :** les finances des flottes y sont lisibles mais plus modifiables ; les données privées des chauffeurs (dates des documents, domicile, limite d'espèces personnelle, heures) restent à l'abri et ne s'y affichent plus : la limite générale s'applique. Après l'étape 9, l'ancienne version réaffiche les anciens montants : utiliser la suspension plutôt que le retour.
 
-## Suppression d'une flotte
+## Suspension et suppression d'une flotte
+Suspendue : ses employés n'ont plus aucun accès, même « Comptes » ; son propriétaire garde la lecture de ses comptes. Supprimée :
+
 Comptes (`fleetx`), véhicules et contrats (`fleetarch`), commandes et journal sont conservés ; les accès de la flotte et de ses employés sont coupés dans la même opération. Aucune règle ne permet d'effacer ces archives. La durée légale de conservation reste à décider par le propriétaire.
 
 ## Règlement hebdomadaire des chauffeurs

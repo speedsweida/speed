@@ -17,11 +17,13 @@ export const joinFleet = (st, uid, fleet, fleetName, fleetCode) => st.batch([['p
 /** quitter une flotte (ou en être retiré) : affiliation, position GPS et heures retirées à la flotte dans UNE opération ; les heures restent au chauffeur */
 export const leaveFleet = (st, uid, me) => { const p = { fleet: '', fleetName: '', fleetVeh: '' };
   return st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }], ['proswk', uid, { fleet: '' }]]).catch(e => { if (!denied(e)) throw e; return me ? st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }]]) : st.put('pros', uid, p, true); }); };
-/** finances d'une flotte : champs remplacés en entier (une clé retirée d'une liste l'est vraiment) */
-export async function putFin(st, uid, d) {
-  let cur; try { cur = await st.get('fleetx', uid); } catch (e) { if (!denied(e)) throw e; return st.put('fleets', uid, d, true); }
-  return cur ? st.put('fleetx', uid, d, true) : st.put('fleetx', uid, d);
-}
+/** finances d'une flotte. d : champs à remplacer, ou fonction (finances relues à l'instant) → champs : deux personnes qui notent en même temps ne s'effacent pas.
+ *  Champs remplacés en entier (une clé retirée d'une liste l'est vraiment). */
+export const putFin = (st, uid, d) => { const f = cur => typeof d === 'function' ? d(cur) : d;
+  return st.txn([['fleetx', uid], ['fleets', uid]], ([x, a]) => [['fleetx', uid, f(pick(join(a || {}, x), FIN)), !!x]])
+    .catch(e => { if (!denied(e)) throw e; return st.txn([['fleets', uid]], ([a]) => [['fleets', uid, f(pick(a || {}, FIN)), true]]); }); }; // règles v29 encore en ligne
+/** dépenses : jamais raccourcies en silence */
+export const addExp = (L, x) => { if ((L || []).length >= 5000) throw new Error('5000'); return [...(L || []), x]; };
 // ---------- rangement des anciennes fiches (Speed Admin, propriétaire, règles v30 en ligne) ----------
 // Une transaction par fiche : source, destinations et archive relues au moment d'écrire ; tout passe, ou rien ne change. Recommencer ne change rien.
 //  migr/{fiche} : valeurs d'origine (propriétaire seul), jamais effacées · privstate/{pros|fleets} : « done » quand plus aucune ancienne fiche ne reste
