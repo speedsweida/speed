@@ -2444,7 +2444,7 @@ const lvOf = n => n >= 3 ? 3 : n ? 2 : 1;
 const dchips = D => `<div class="dsvc">${D.svc.map(s => `<span class="${D[s] ? 'has' : ''}"><i aria-hidden="true">${s === 'taxi' ? '🚕' : '🍔'}</i>${esc(t(s === 'taxi' ? 'svTaxi' : 'svFood'))}<b>${D[s]}</b><span class="dlv l${lvOf(D[s])}" aria-hidden="true"><i></i><i></i><i></i></span></span>`).join('')}</div>`;
 function seekLine() {
   // vraies commandes en attente près du chauffeur, par service (le détail complet est dans le menu › Demande)
-  const D = demandInfo(), dm = D.svc.length ? `<small>${D.total ? D.svc.map(x => `${esc(t(x === 'taxi' ? 'svTaxi' : 'svFood'))} <b class="sdn">${D[x]}</b>`).join(' · ') : esc(t('dCalm'))}</small>` : '';
+  const D = demandInfo(), dm = D.svc.length ? `<small>${D.busy.length ? '🔥 ' + esc(t('dRushT')) + ' · ' : ''}${D.total ? D.svc.map(x => `${esc(t(x === 'taxi' ? 'svTaxi' : 'svFood'))} <b class="sdn">${D[x]}</b>`).join(' · ') : esc(t('dCalm'))}</small>` : '';
   return `<div class="seekc"><span class="radar" aria-hidden="true"></span><div class="seekr"><b>${esc(t('seekTitle'))}</b><small>${esc(nm(me.at) + ' · ' + t('radius', me.rad))}</small>${dm}</div></div>`;
 }
 function demandHtml(online) {
