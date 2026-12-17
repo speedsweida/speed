@@ -917,12 +917,12 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   // A stale receipt or an update without its server-assigned version does not
   // prove this commit. Verify-only writes need not have an updateTime.
   const committed=stamp(receipt.commitTime);
-  if(committed<observed)throw Error('stale atomic commit receipt');
+  if(committed<=observed)throw Error('stale atomic commit receipt');
   const versions=new Map();
   for(const [i,write] of plan.writes.entries()){
     if(!write.update)continue;
     const version=stamp(receipt.writeResults[i].updateTime);
-    if(version<observed||version>committed)throw Error('invalid committed document version');
+    if(version<=observed||version>committed)throw Error('invalid committed document version');
     versions.set(write.update.name,version);
   }
   if(versions.size===2 && new Set(versions.values()).size!==1)
@@ -965,6 +965,13 @@ async function demoMigrationStepSelfTest(){
       b.documents.push({...d('fleetaccounts/'+id,{[key]:p.fields[key]}),createTime:later,updateTime:later});
     delete p.fields[key];p.updateTime=later;b.readTime=later;return b;};
   const mid=move(a,'a','share'),done=move(mid,'b','exp');
+  // The second commit must occur strictly after the fresh mid-inventory pin.
+  const later2='2026-12-14T00:00:00.000003Z';
+  done.readTime=later2;
+  done.documents.find(x=>x.name===root+'/fleets/b').updateTime=later2;
+  const newB=done.documents.find(x=>x.name===root+'/fleetaccounts/b');
+  newB.createTime=later2;newB.updateTime=later2;
+  const secondReceipt={writeResults:[{updateTime:later2},{updateTime:later2}],commitTime:later2};
   const receipt={writeResults:[{updateTime:later},{updateTime:later}],commitTime:later};
   let checks=0,calls=0,reads=0,last;
   const assert=x=>{if(!x)throw Error('demo migration step fixture failed');checks++;};
@@ -977,12 +984,12 @@ async function demoMigrationStepSelfTest(){
   assert(calls===1&&reads===1&&last.writes.length===2);
   assert(canonical(last.writes)===canonical(planFleetHierarchyResume(a,a).pending[0].writes));
   assert(canonical(a)===original);
-  assert((await run({current:mid,captureCurrent:async()=>done})).pending===0);
+  assert((await run({current:mid,commitAtomic:async()=>secondReceipt,captureCurrent:async()=>done})).pending===0);
   const oldCalls=calls,oldReads=reads;
   assert((await run({current:done})).completed===2&&calls===oldCalls&&reads===oldReads);
   const doneNoVersion=clone(done);delete doneNoVersion.documents.find(x=>x.name===root+'/orders/o').updateTime;
   await rejects(()=>run({current:doneNoVersion}));
-  const doneFutureVersion=clone(done);doneFutureVersion.documents.find(x=>x.name===root+'/orders/o').updateTime='2026-12-14T00:00:00.000003Z';
+  const doneFutureVersion=clone(done);doneFutureVersion.documents.find(x=>x.name===root+'/orders/o').updateTime='2026-12-14T00:00:00.000004Z';
   await rejects(()=>run({current:doneFutureVersion}));
   const badBackup=clone(a);delete badBackup.documents.find(x=>x.name===root+'/orders/o').updateTime;
   await rejects(()=>run({original:badBackup,current:done}));
@@ -1032,6 +1039,11 @@ async function demoMigrationStepSelfTest(){
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{},{}],commitTime:later})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:later},{updateTime:later}],commitTime:at})}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:at},{updateTime:at}],commitTime:'2026-12-13T23:59:59Z'})}));
+  // A receipt at the pre-commit read pin cannot prove a new write. Reject
+  // before requesting a post-commit snapshot, even after a resumed step.
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:at},{updateTime:at}],commitTime:at})}));
+  await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:at},{updateTime:at}],commitTime:later})}));
+  await rejects(()=>run({current:mid,captureCurrent:async()=>done}));
   await rejects(()=>run({commitAtomic:async()=>({writeResults:[{updateTime:later},{updateTime:'2026-12-14T00:00:00.000003Z'}],commitTime:'2026-12-14T00:00:00.000003Z'})}));
   assert(reads===oldReads);
   await rejects(()=>run({captureCurrent:async()=>({...mid,readTime:at})}));
@@ -1081,7 +1093,7 @@ async function demoMigrationStepSelfTest(){
   assert(calls===callsBeforeInvalid);
   // An ambiguous receipt after a committed transaction is reconciled, not
   // replayed. A new invocation starts from the fresh snapshot.
-  assert((await run({current:mid,captureCurrent:async()=>done})).completed===2);
+  assert((await run({current:mid,commitAtomic:async()=>secondReceipt,captureCurrent:async()=>done})).completed===2);
   return checks;
 }
 
@@ -1212,7 +1224,7 @@ async function selfTest() {
   if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
   if(await snapshotEnvelopeSelfTest()!==19)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
-  if(await demoMigrationStepSelfTest()!==57)throw Error('demo migration step fixture count mismatch');
+  if(await demoMigrationStepSelfTest()!==60)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
   if(await fullInventorySelfTest()!==13)throw Error('full inventory fixture count mismatch');
   if(hierarchyPlanSelfTest()!==13)throw Error('hierarchy write plan fixture count mismatch');
