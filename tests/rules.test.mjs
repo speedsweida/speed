@@ -106,6 +106,8 @@ await t('fleet assigns a vehicle', fl.doc('pros/drv').update({ fleetVeh: 'v1' })
 await t('fleet cannot rename driver', fl.doc('pros/drv').update({ name: 'X' }), false);
 await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/o5').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi' }));
 await t('driver tags his trip with his fleet', drv.doc('orders/o5').update({ fleet: 'fl' }), true);
+await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/o5old').set({ cid: 'cli', pid: 'drv', status: 2, total: 5, service: 'taxi', fleet: 'anc' })); await t('v30: a trip of the previous fleet stays with it', drv.doc('orders/o5old').update({ fleet: 'fl' }), false);
+await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/o5done').set({ cid: 'cli', pid: 'drv', status: 3, total: 5, service: 'taxi' })); await t('v30: a finished trip cannot be moved to a new fleet', drv.doc('orders/o5done').update({ fleet: 'fl' }), false);
 await t('driver cannot tag with another fleet', drv.doc('orders/o5').update({ fleet: 'other' }), false);
 await t('fleet reads its drivers trips', fl.doc('orders/o5').get(), true);
 await t('fleet cannot read other trips', fl.doc('orders/o1').get(), false);
@@ -154,9 +156,10 @@ await t('approved driver opens a chat on an open order', drv.doc('chats/s2_drv')
 await env.withSecurityRulesDisabled(c => c.firestore().doc('orders/s6').set({ cid: 'cli', pid: 'drv', status: 1, total: 5, service: 'taxi' }));
 await t('client cannot cancel once a driver took the order', cli.doc('orders/s6').update({ status: -1 }), false);
 await t('client cancels a waiting order', cli.doc('orders/s5').update({ status: -1 }), true);
-await t('anyone signed in can signal rush hour', cli.doc('rush/now').set({ at: Date.now(), vil: 'shahba' }), true);
-await t('rush signal must be recent', cli.doc('rush/now').set({ at: 1, vil: 'x' }), false);
-await t('rush signal at most every 10 minutes', drv.doc('rush/now').set({ at: Date.now(), vil: 'qanawat' }), false);
+await t('v30: a client can no longer announce a fake rush hour', cli.doc('rush/now').set({ at: Date.now(), vil: 'shahba' }), false);
+await t('v30: the team announces a rush hour', boss.doc('rush/now').set({ at: Date.now(), vil: 'admin' }), true);
+await t('rush signal must be recent', boss.doc('rush/now').set({ at: 1, vil: 'x' }), false);
+await t('rush signal at most every 10 minutes', boss.doc('rush/now').set({ at: Date.now(), vil: 'admin' }), false);
 // --- prix minimum, envoi des courses, étapes de mission (contrôle de sécurité) ---
 await t('client cannot send a taxi price below the tariff', mko(cli, 'cli', 'p1', { cid: 'cli', status: 0, total: 0.2, service: 'taxi', km: 3 }), false);
 await t('client cannot underpay a long taxi ride', mko(cli, 'cli', 'p2', { cid: 'cli', status: 0, total: 1, service: 'taxi', km: 20 }), false);
@@ -343,7 +346,21 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('cash settlements cannot be deleted', fin.doc('cashset/c1').delete(), false);
   await t('driver sees his own settlements', drv.doc('cashset/c1').get(), true);
   await t('driver cannot record a settlement', drv.doc('cashset/c2').set({ who: 'drv', kind: 'd', amt: 99, by: 'drv', at: 1 }), false);
-  await t('finance sets the cash limit', fin.doc('config/cash').set({ cashMax: 50 }), true);
+  await t('v30: finance reads but cannot change the cash limit or the cash formula', fin.doc('config/cash').set({ cashMax: 50, grpFrom: 1 }), false);
+  await t('v30: the owner sets the cash limit', boss.doc('config/cash').set({ cashMax: 50 }), true);
+  const CF = boss.doc('config/cash');
+  await t('v30: the new cash formula cannot start in the past (old orders never recalculated)', CF.set({ grpFrom: 5 }, { merge: true }), false);
+  await t('v30: no pause before it has started', CF.set({ grpSw: [Date.now()] }, { merge: true }), false);
+  await t('v30: the owner starts the new cash formula, from now', CF.set({ grpFrom: Date.now() }, { merge: true }), true);
+  await t('v30: finance team cannot suspend it', fin.doc('config/cash').set({ grpSw: [Date.now()] }, { merge: true }), false);
+  await t('v30: a suspension cannot be dated in the past', CF.set({ grpSw: [Date.now() - 3600e3] }, { merge: true }), false);
+  const SW1 = Date.now(); await t('v30: the owner suspends it for future orders', CF.set({ grpSw: [SW1] }, { merge: true }), true);
+  await t('v30: a past suspension cannot be erased', CF.set({ grpSw: [] }, { merge: true }), false); await t('v30: nor moved', CF.set({ grpSw: [SW1 + 1] }, { merge: true }), false);
+  await t('v30: the owner resumes it', CF.set({ grpSw: [SW1, Date.now()] }, { merge: true }), true);
+  await t('v30: its start date can never move (old balances protected)', boss.doc('config/cash').set({ grpFrom: 1 }, { merge: true }), false);
+  await t('v30: nor be erased', boss.doc('config/cash').set({ cashMax: 50 }), false); await t('v30: nor deleted', boss.doc('config/cash').delete(), false);
+  await t('v30: the limit still changes afterwards', boss.doc('config/cash').set({ cashMax: 60 }, { merge: true }), true);
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('config/cash').set({ cashMax: 50 }); });
   await t('finance cannot change the tariffs', fin.doc('config/tarifs').set({ tb: 0.1 }, { merge: true }), false);
   await t('marketing creates a coupon', mkt.doc('coupons/MKT10').set({ on: true, pct: 10, max: 1, until: 9e12 }), true);
   await t('marketing cannot read wallets', mkt.doc('wallets/cli').get(), false);
@@ -398,7 +415,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('fleet employee joins with the code', join(fs, 'fs', ['drivers']), true);
   await t('a used fleet code cannot be reused', join(fx, 'fx', ['drivers']), false);
   await t('fleet employee cannot raise his own rights', fs.doc('fstaff/fs').update({ perms: ['drivers', 'accounts', 'map'] }), false);
-  await t('fleet employee reads the fleet', fs.doc('fleets/fo').get(), true);
+  await t('v30: fleet employee without « accounts » cannot read the fleet finances (server view only)', fs.doc('fleets/fo').get(), false);
   await t('fleet employee (drivers) assigns a vehicle', fs.doc('pros/fd').update({ fleetVeh: 'v1' }), true);
   await t('fleet employee cannot remove a driver from the fleet', fs.doc('pros/fd').update({ fleet: '' }), false);
   await t('fleet employee without « map » cannot read positions', fs.doc('pos/fd').get(), false);
@@ -412,13 +429,63 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('activity log cannot be deleted', fo.doc('fleetlog/000000000000001_abcd').delete(), false);
   await t('owner reads the activity log', fo.collection('fleetlog').where('fleet', '==', 'fo').get(), true);
   await t('employee cannot read the activity log', fs.collection('fleetlog').where('fleet', '==', 'fo').get(), false);
+  // --- confidentialité Speed Fleet (v30) : propriétaire, employé de travail, employé « Comptes », autre flotte, équipe Speed ---
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('fleets/fo').set({ name: 'F', status: 'approved', vehicles: [], share: 30, exp: [{ amt: 5 }], contracts: { fd: { t: 'rent', v: 100 } } });
+    await f.doc('fleets/f2').set({ name: 'G', status: 'approved', vehicles: [], share: 10 }); await f.doc('fstaff/fc').set({ fleet: 'fo', perms: ['accounts'] }); await f.doc('fstaff/g2').set({ fleet: 'f2', perms: ['drivers', 'map', 'vehicles', 'accounts'] }); await f.doc('fstaff/fm').set({ fleet: 'fo', perms: ['map'] }); await f.doc('fstaff/fv').set({ fleet: 'fo', perms: ['vehicles'] });
+    for (const [i, st] of [['fz1', 1], ['fz3', 3]]) await f.doc('orders/' + i).set({ cid: 'cli', pid: 'fd', status: st, total: 9, fee: 2, service: 'food', fleet: 'fo', createdAt: 1 }); await f.doc('reviews/fz3').set({ cid: 'cli', pid: 'fd', fleet: 'fo', stars: 5, txt: 'x' }); });
+  const fc = as('fc'), g2 = as('g2'), fm = as('fm'), fv = as('fv'), lst = (d, f) => d.collection('orders').where('fleet', '==', f).get(), J = (d, a) => d.doc('fleetlog/' + Math.random().toString(36).slice(2)).set({ fleet: 'fo', by: d === fv ? 'fv' : d === fc ? 'fc' : 'fs', a, d: '', at: Date.now() });
+  for (const [n, d, ok] of [['owner', fo, true], ['« accounts » employee', fc, true], ['« drivers » employee', fs, false], ['« map » employee', fm, false], ['« vehicles » employee', fv, false], ['another fleet with every right', g2, false], ['another fleet owner', as('f2'), false], ['outsider', fx, false]]) {
+    await t('v30 fleet finances · ' + n, d.doc('fleets/fo').get(), ok); await t('v30 fleet current order · ' + n, d.doc('orders/fz1').get(), ok); await t('v30 fleet finished order · ' + n, d.doc('orders/fz3').get(), ok); await t('v30 fleet order list · ' + n, lst(d, 'fo'), ok); }
+  await t('v30: nobody lists all fleets from Speed Fleet', fc.collection('fleets').get(), false);
+  await t('v30: « vehicles » employee still saves vehicles', fv.doc('fleets/fo').update({ vehicles: [{ id: 'v1', plate: 'A' }] }), true); await t('v30: but not finances', fv.doc('fleets/fo').update({ share: 1 }), false);
+  await t('v30: « accounts » employee still saves expenses', fc.doc('fleets/fo').update({ exp: [] }), true); await t('v30: but not vehicles', fc.doc('fleets/fo').update({ vehicles: [] }), false);
+  await t('v30: reviews for « drivers »', fs.doc('reviews/fz3').get(), true); await t('v30: no reviews for « map » only', fm.doc('reviews/fz3').get(), false);
+  await t('v30: log limited to one’s own rights', J(fv, 'veh-add'), true); await t('v30: a vehicle employee cannot log an expense', J(fv, 'exp-add'), false); await t('v30: « accounts » logs an expense', J(fc, 'exp-add'), true); await t('v30: an employee cannot log an owner action', J(fc, 'staff-perm'), false);
+  // repris de #41 : journal, invitations, courses terminées
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/eqd').set({ role: 'staff', active: true, perms: { drivers: true } }); await f.doc('admins/eqo').set({ role: 'staff', active: true, perms: { orders: true } }); await f.doc('fleetlog/lz').set({ fleet: 'fo', by: 'fo', a: 'share', d: '30', at: 1 });
+    for (const [i, u] of [['INVZ0001', false], ['INVZ0002', false]]) await f.doc('fsinv/' + i).set({ fleet: i === 'INVZ0001' ? 'fo' : 'perdue', name: 'N', perms: ['map'], used: u, until: Date.now() + 86400000 }); });
+  await t('v30: fleet log (amounts in free text) closed to Speed staff without finance', as('eqd').doc('fleetlog/lz').get(), false); await t('v30: the fleet owner reads it', fo.doc('fleetlog/lz').get(), true); await t('v30: an employee never reads it', fs.doc('fleetlog/lz').get(), false);
+  await t('v30: team cannot reopen a finished trip', as('eqo').doc('orders/fz3').update({ status: 0 }), false); await t('v30: team cannot move a finished trip to another fleet', as('eqo').doc('orders/fz3').update({ fleet: 'f2' }), false); await t('v30: team still notes a finished trip', as('eqo').doc('orders/fz3').update({ note: 'x' }), true);
+  await t('v30: an invitation cannot be created already assigned', fo.doc('fsinv/INVZ0009').set({ fleet: 'fo', name: 'N', perms: ['map'], used: false, usedBy: 'inv9', until: Date.now() + 1000, at: Date.now() }), false);
+  const jn = (u, code, fleet, used) => { const d = as(u), b = d.batch(); b.set(d.doc('fstaff/' + u), { fleet, name: 'N', perms: ['map'], used: false, until: 1, code, at: Date.now() }); b.set(d.doc('fsinv/' + code), used ? { used: true, usedBy: u, usedAt: Date.now() } : { usedBy: u }, { merge: true }); return b.commit(); };
+  await t('v30: joining without consuming the invitation is refused', jn('inv1', 'INVZ0001', 'fo', false), false); await t('v30: no joining a fleet that no longer exists', jn('inv2', 'INVZ0002', 'perdue', true), false); await t('v30: normal invitation still works', jn('inv1', 'INVZ0001', 'fo', true), true);
+  await env.withSecurityRulesDisabled(c => c.firestore().doc('deleted/fo').set({ at: 1 })); await t('v30: fleet deleted by Speed: employees lose access', fc.doc('orders/fz3').get(), false); await t('v30: … to positions too', fm.doc('pos/fd').get(), false); await env.withSecurityRulesDisabled(c => c.firestore().doc('deleted/fo').delete());
   await t('outsider cannot write in the fleet log', fx.doc('fleetlog/000000000000003_abcd').set({ fleet: 'fo', by: 'fx', a: 'x', d: '', at: Date.now() }), false);
 }
 
 // --- villes, tarifs par ville, maintenance ---
 { await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/setx').set({ role: 'staff', active: true, perms: { settings: true } }); });
   const setx = as('setx');
-  await t('settings team configures cities', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('v30: settings team cannot change city prices', setx.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), false);
+  await t('v30: the owner configures cities', boss.doc('config/cities').set({ shahba: { tb: 3, tk: 1 }, qanawat: { on: false } }), true);
+  await t('v30: settings team cannot change the payment account', setx.doc('config/support').set({ sc: '0999' }), false);
+  await t('v30: the owner changes the payment account', boss.doc('config/support').set({ sc: '0999' }), true);
+  await t('v30: settings team still edits the other settings', setx.doc('config/connect').set({ max: 100 }), true);
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('config/support').delete(); await f.doc('config/connect').delete(); await f.doc('admins/opsx').set({ role: 'staff', active: true, perms: { drivers: true, restos: true, settings: true } }); });
+  await t('v30: driver team cannot change a driver cash limit', as('opsx').doc('pros/drv').update({ cashMax: 900 }), false);
+  await t('v30: driver team still edits a driver', as('opsx').doc('pros/drv').update({ note: 'x' }), true);
+  await t('v30: the owner changes a driver cash limit', boss.doc('pros/drv').update({ cashMax: 40 }), true); await boss.doc('pros/drv').update({ cashMax: null });
+  // les écoutes de commandes des sept applis (Go, Driver, Store, Fleet, Pro, Admin, Support) sont acceptées par les règles v30, et seulement pour leur propriétaire
+  const q = (who, ...W) => W.reduce((a, [k, op, v]) => a.where(k, op, v), as(who).collection('orders')).get();
+  await t('v30 Speed Go: own orders', q('cli', ['cid', '==', 'cli']), true);
+  await t('v30 Speed Driver / Pro: own jobs', q('drv', ['pid', '==', 'drv']), true);
+  await t('v30 Speed Driver: current job', q('drv', ['pid', '==', 'drv'], ['status', 'in', [1, 2]]), true);
+  await t('v30 Speed Driver: offers sent to me', q('drv', ['disp.pid', '==', 'drv'], ['status', '==', 0]), true);
+  await t('v30 Speed Store: restaurant orders', q('res', ['rid', '==', 'res']), true);
+  await t('v30 Speed Store: current orders', q('res', ['rid', '==', 'res'], ['status', 'in', [0, 1, 2]]), true);
+  await t('v30 Speed Fleet: fleet orders', q('fl1', ['fleet', '==', 'fl1']), true);
+  await t('v30 Speed Admin: recent orders', q('boss', ['createdAt', '>=', 1]), true); await t('v30 Speed Admin: open orders', q('boss', ['status', '>=', 0], ['status', '<', 3]), true);
+  await t('v30: nobody lists someone else’s orders', q('cli', ['cid', '==', 'drv']), false); await t('v30: a driver cannot list another driver’s jobs', q('drv', ['pid', '==', 'zz9']), false);
+  await t('v30: settings team still reads prices', setx.doc('config/tarifs').get(), true);
+  await t('v30: settings team cannot change prices or commissions', setx.doc('config/tarifs').set({ comm: 1 }, { merge: true }), false);
+  await t('v30: settings team cannot log a commission change', setx.doc('commlog/cz').set({ k: 'comm', from: 10, v: 1, at: 5, by: 'setx' }), false);
+  await t('v30: settings team cannot touch Smart Dispatch', setx.doc('config/dispatch').set({ mode: 'sim' }), false);
+  await t('v30: a driver cannot touch Smart Dispatch', drv.doc('config/dispatch').set({ auto: true }), false);
+  await t('v30: the owner saves simulation settings', boss.doc('config/dispatch').set({ mode: 'sim', auto: false, liveOn: false }), true);
+  await t('v30: the owner keeps automatic assignment on', boss.doc('config/dispatch').set({ mode: 'off', auto: true }), true);
+  await t('v30: V2 real mode cannot be switched on from an app', boss.doc('config/dispatch').set({ mode: 'live', liveOn: true }), false);
+  await t('v30: the owner can always switch off', boss.doc('config/dispatch').set({ mode: 'off', auto: false }), true);
+  await t('v30: dispatch queue and driver locks are invisible to apps', cli.doc('dq/o1').get(), false); await t('v30: driver locks cannot be written', drv.doc('dlock/drv').set({ until: 1 }), false);
   await t('settings team cannot set maintenance (owner only)', setx.doc('config/maint').set({ all: true }), false);
   await t('owner sets maintenance', boss.doc('config/maint').set({ all: false, go: false, msg: 'x' }), true);
   await t('city tariff is enforced on new orders (too cheap refused)', mko(cli, 'cli', 'ct1', { cid: 'cli', status: 0, service: 'taxi', total: 3, km: 2, from: 'shahba', to: 'x' }), false);
@@ -1020,7 +1087,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await can('audit', 'change a balance', as('tm_audit').doc('wallets/res').set({ bal: 1, op: 'adm', ref: 'x', at: 1 }), false);
   // modification des droits personnalisés effectivement appliquée
   await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: { ...permsOf('marketing'), settings: true }, preset: '' });
-  await can('marketing + settings (custom)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), true);
+  await can('marketing + settings (custom)', 'edit prices (v30: owner only)', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), false);
   await tw(boss, 'boss', 'tm_marketing', { role: 'staff', perms: permsOf('marketing'), preset: 'marketing' });
   await can('marketing (right removed again)', 'edit prices', as('tm_marketing').doc('config/tarifs').set({ comm: 10 }, { merge: true }), false);
   // membre désactivé : plus aucun droit
@@ -1147,7 +1214,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
-  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- contrats électroniques (v29) ----------
@@ -1182,7 +1249,9 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('active driver: suspended…', K.kd.doc('pros/kact').update({ status: 'suspended' }), true); await t('…then reactivated, as before', K.kd.doc('pros/kact').update({ status: 'approved' }), true);
   await t('active driver still saves his profile', K.kact.doc('pros/kact').update({ online: true, seen: 5 }), true);
   await t('active restaurant still saves its menu', K.kold.doc('restos/kold').update({ menu: [], open: false }), true);
-  await t('team still edits an active restaurant (commission field unchanged by this feature)', K.kr.doc('restos/kold').update({ comm: 10 }), true);
+  await t('team still edits an active restaurant (commission field unchanged by this feature)', K.kr.doc('restos/kold').update({ cat: 'grill' }), true);
+  await t('v30: team cannot change a restaurant commission', K.kr.doc('restos/kold').update({ comm: 10 }), false);
+  await t('v30: the owner changes a restaurant commission', boss.doc('restos/kold').update({ comm: 10 }), true);
   await t('pending driver still saves his profile', K.kdrv.doc('pros/kdrv').update({ seen: 5 }), true);
   // documents
   await t('restaurant sends a document', K.kres.doc('pdocs/kres/f/lic').set(pic), true); await t('fleet sends a document', K.kflt.doc('pdocs/kflt/f/vehs').set(pic), true);
