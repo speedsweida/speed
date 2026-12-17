@@ -27,7 +27,7 @@ Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que s
 | Speed Support | `https://speed-essai.pages.dev/support.html` |
 | Speed Admin | `https://speed-essai.pages.dev/#gestion-be34863c` |
 
-**Code d'accès :** chaque page le demande une fois par appareil (valable 30 jours). Il n'est pas écrit dans GitHub ; le propriétaire l'a reçu de Claude.
+**Code d'accès :** chaque page le demande une fois par appareil (valable 30 jours). Il n'est pas écrit dans GitHub ; le propriétaire l'a reçu de Claude, avec le mot de passe de Speed Admin pour la démonstration.
 
 **Bandeau rouge « ESSAI » en bas de chaque écran : s'il n'y est pas, arrêter.** Ouvrir dans Chrome (Android, Huawei) ou Safari (iPhone), puis « Ajouter à l'écran d'accueil » et accepter position et notifications.
 
