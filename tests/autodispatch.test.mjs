@@ -75,6 +75,9 @@ w = world(); w.set('orders/f', food({ rstatus: 'new', prep: undefined, prepAt: u
 w.set('orders/f', food()); r = await autoOne(ENV, deps(w, T0), 'f'); t('prêt dans 25 min : attente, recherche prévue 10 min avant', r.act === 'wait' && r.at === T0 + 15 * 60e3 && w.get('dq/f').at === r.at && !w.sent.length, r);
 await autoTick(ENV, { ...deps(w, T0 + 14 * 60e3), passes: 1 }); t('14 min après : toujours rien', !w.sent.length);
 ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 15 * 60e3; }); await autoTick(ENV, { ...deps(w, T0 + 15 * 60e3), passes: 1 }); t('15 min après (10 min avant la fin) : chauffeur proposé automatiquement', w.sent.join() === 'd1:f', w.sent);
+// repris de la version publiée (#76) : délai réglable, longue préparation, domicile rangé dans la fiche privée
+t('délai réglé par le propriétaire (20 min) : respecté', dueAt(food(), T0, 20) === T0 + 5 * 60e3 && dueAt(food(), T0) === T0 + 15 * 60e3); t('longue préparation (3 h 30) : pas oubliée', dueAt(food({ prep: 210 }), T0) === T0 + 200 * 60e3 && retryIn(60e3) > 0);
+{ for (const [home, who] of [['soueida-centre', 'd2'], ['shahba', null]]) { const z = world(2); z.set('orders/h', { ...taxi(), from: 'qanawat', to: 'shahba', fromPos: null, toPos: null }); z.set('pros/d1', { ...z.get('pros/d1'), homeOn: true, home: undefined }); z.set('prosx/d1', { home }); const r = await autoOne(ENV, deps(z, T0), 'h'), got = (z.get('orders/h').disp || {}).pid; t('« vers la maison », domicile privé (' + home + ') : ' + (who ? 'proposé au suivant' : 'proposé'), who ? got === who : !!got, [r, got]); } }
 w = world(); w.set('orders/f', food({ prep: 8 })); t('préparation courte (8 min) : tout de suite', (await autoOne(ENV, deps(w, T0), 'f')).act === 'offer');
 w = world(); w.set('orders/f', food({ rstatus: 'ready' })); t('plat prêt plus tôt que prévu : tout de suite', (await autoOne(ENV, deps(w, T0), 'f')).act === 'offer');
 t('course programmée : recherche 15 min avant l’heure', dueAt(taxi({ sched: T0 + 3600e3 }), T0) === T0 + 45 * 60e3);
@@ -85,9 +88,9 @@ t('course programmée : recherche 15 min avant l’heure', dueAt(taxi({ sched: T
 // ---------- événements envoyés par les applis (service de notifications) ----------
 { const z = world(2); z.set('orders/t', taxi({ createdAt: Date.now() })); ['d1', 'd2'].forEach(d => { z.get('pos/' + d).at = Date.now(); z.get('pros/' + d).seen = Date.now(); }); ['c1', 'd1', 'd2'].forEach(u => z.set('push/' + u, { t: { a: { tok: 'tok-' + u, k: 'web', lang: 'ar' } } }));
   const sent = [], f = async (u, q) => /accounts:lookup/.test(u) ? { ok: true, status: 200, json: async () => ({ users: [{ localId: JSON.parse(q.body).idToken }] }) } : z.fetch(u, q), ev = who => pushEvent({ ...ENV, FAKE_PUSH: '1', API_KEY: 'x' }, { fetch: f, sent }, who, { type: 'order', id: 't' });
-  let [s, j] = await ev('c1'); t('client qui commande : chauffeur proposé et prévenu dans la seconde', s === 200 && j.auto === 'offer' && sent.some(x => x.uid === 'd1'), [s, j, sent]);
+  let [s, j] = await ev('c1'); t('client qui commande : chauffeur proposé et prévenu dans la seconde', s === 200 && j.auto === 'on' && j.act === 'offer' && sent.some(x => x.uid === 'd1'), [s, j, sent]);
   t('notification taxi : mots d’une course', sent[0].title.includes('رحلة'), sent);
-  z.set('orders/t', { ...z.get('orders/t'), disp: null, tried: ['d1'] }); [s, j] = await ev('d1'); t('chauffeur qui refuse : accepté par le service (avant : 403), suivant prévenu', s === 200 && j.auto === 'offer' && sent.some(x => x.uid === 'd2'), [s, j, sent]);
+  z.set('orders/t', { ...z.get('orders/t'), disp: null, tried: ['d1'] }); [s, j] = await ev('d1'); t('chauffeur qui refuse : accepté par le service (avant : 403), suivant prévenu', s === 200 && j.auto === 'on' && j.act === 'offer' && sent.some(x => x.uid === 'd2'), [s, j, sent]);
   [s] = await ev('intrus'); t('personne étrangère à la commande : refusée', s === 403); const n = sent.length; z.set('orders/t', { ...z.get('orders/t'), status: 3, pid: 'd2', disp: null }); await ev('d2'); t('fin de course : « وصلت بالسلامة », jamais « صحتين »', sent.length === n + 1 && sent[n].title.includes('وصلت') && !sent[n].text.includes('صحتين'), sent.slice(n)); }
 
 // ---------- coûts, arrêt, file ----------

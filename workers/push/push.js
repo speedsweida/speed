@@ -104,6 +104,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 
 // mots d'une course de taxi quand ils existent
 const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
+const onOff = a => a === null ? null : a === 'off' ? 'off' : 'on'; // même réponse que la version #76 : une appli pas encore mise à jour ne cherche pas en parallèle
 // proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
 // P : jetons du chauffeur, déjà lus par l'attribution (une offre ne s’écrit qu’une fois : une seule notification)
 export const offerNotify = (env, deps) => async (pid, o, until, P) => { if (!P) return; const db = rest(env, deps.fetch || fetch); await sendTo(env, deps, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
@@ -128,7 +129,7 @@ export async function pushEvent(env, deps, tok, b) {
     const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
     // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
     let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id, { o: Object.assign({ _ut: o._ut }, o) })).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
-    if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto }];
+    if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto: onOff(auto), act: auto }];
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
@@ -143,7 +144,7 @@ export async function pushEvent(env, deps, tok, b) {
     }
     // course finie ou annulée : le chauffeur est libre, la commande qui attend depuis le plus longtemps est cherchée tout de suite
     if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
-    return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto }];
+    return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto: onOff(auto), act: auto }];
   } else if (type === 'free') {
     // un chauffeur passe en ligne, ou vient de refuser : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
     if (id !== me) return [403, 'non autorisé']; let r = {}; try { await release(env, deps, me); r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
