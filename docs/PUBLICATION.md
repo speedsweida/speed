@@ -1,11 +1,11 @@
 # Publication de la version finale (PR #71)
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, la confidentialité prévue par #41 et #65, et ce qui a été fusionné entre-temps : nouveau design de Speed Go (#75), nouveau design de Speed Driver et fin du retrait manuel (#73, #74).
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, #77, #80 (règlement hebdomadaire des chauffeurs), les corrections utiles de #41 et #65, et ce qui est déjà en ligne : Speed Go (#75), Speed Driver et fin du retrait manuel (#73, #74), repas 10 min avant (#76).
 
-**État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
+**État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**, règlement hebdomadaire des chauffeurs **éteint**. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
 ## Avant
-- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `cb978fc`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #69, #70, #72, #76, #77 ou #78 : même contenu.
+- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `25e6dbd`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #41, #69, #70, #72, #77 ou #80 : même contenu.
 - Ne pas changer de commission entre les étapes 3 et 7.
 
 ## Ordre exact
@@ -20,6 +20,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | 7 | `rules.html` affiche v31 en vert ; ouvrir Speed Fleet, Speed Driver et Speed Admin | propriétaire | 5 min |
 | 8 | Après 48 h sans problème : Speed Admin, accueil › « Les déplacer à l'abri » (données privées des anciennes fiches). Aucune valeur ne change | propriétaire | 1 min |
 | 9 | Quand vous le décidez : Speed Admin › Espèces › « Activer le calcul unique ». Commandes créées ensuite seulement | propriétaire | 1 min |
+| 10 | Quand vous le décidez, séparément : Équipe et accès, donner `setok` (approuver) et `setpay` (confirmer) à deux personnes, puis Speed Admin › Règlements chauffeurs › allumer. Premier relevé le lundi suivant (`docs/REGLEMENTS-CHAUFFEURS.md`) | propriétaire | 5 min |
 
 **Pourquoi les règles passent après le site :** avec v31, un employé de flotte sans le droit « Comptes » ne lit plus les commandes complètes. Le nouveau site passe par le serveur ; l'ancien, non. Le nouveau site fonctionne aussi avec v29 : personne n'est coupé.
 
@@ -34,9 +35,10 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | Partie | Comment | Durée |
 |---|---|---|
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent | 1 min |
+| Règlement hebdomadaire | Éteindre l'interrupteur dans Speed Admin › Règlements chauffeurs ; les relevés déjà créés restent | 1 min |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant | 1 min |
 | Règles | Console › Règles, recoller la copie de l'étape 2, Publier. **En premier** si l'on revient aussi à l'ancien site | 2 min |
-| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`cb978fc8` ou plus récent) | 5 min |
+| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`25e6dbd` ou plus récent) | 5 min |
 | Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
 | Tout | dans l'ordre : règles, site, serveur | 10 min |
 

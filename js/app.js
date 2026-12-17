@@ -2915,7 +2915,7 @@ function dispatchTick() {
   stackTick(now);
   // Attribution automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements et n'envoient eux-mêmes
   // qu'en secours (service arrêté, injoignable, ou aucune offre depuis une minute). Jamais deux envois en parallèle.
-  const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !!DISPC && DISPC.auto !== false && !srvNo;
+  const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !(DISPC && DISPC.auto === false) && !srvNo;
   if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité
@@ -2934,7 +2934,7 @@ function dispatchTick() {
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
     if (!foodDue(o, now, leadMin())) continue; // repas : 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
     const amC = o.cid === UID || (view() === 'resto' && o.service === 'food' && !!o.rid && o.rid === rid0());
-    const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0, o.sched ? o.sched - 15 * 60e3 : 0, o.service === 'food' && o.prepAt && o.prep && o.rstatus !== 'ready' ? o.prepAt + (o.prep - leadMin()) * 60e3 : 0, o.ts && +o.ts.rdy || 0);
+    const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0, o.sched ? o.sched - 15 * 60e3 : 0, o.service === 'food' ? Math.max(+o.prepAt || 0, o.rstatus !== 'ready' && o.prepAt && o.prep ? o.prepAt + (o.prep - leadMin()) * 60e3 : 0, (o.ts && +o.ts.rdy) || 0) : 0);
     if (auto && idle < (srvAt ? 75e3 : 12e3)) continue; // le serveur s'en occupe
     if (!amC && !(amPro && idle > (auto ? 80e3 : 45e3))) continue;
     // l'appli du client relance en premier ; le restaurant (commande d'un client) et le chauffeur attendent 6 s,
