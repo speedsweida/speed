@@ -58,4 +58,9 @@ t('20 000 courses au hasard : chauffeur + Speed = prix, identique au portefeuill
   const rs = ST(15, 10).compute('r', 'resto', wk, [food({ id: 'a' }), food({ id: 'b', src: 'store' })]); t('relevé du restaurant : inchangé, aucune commission sur ses commandes par téléphone', eq(rs.comm, .5), rs.comm); }
 // plus aucune deuxième formule dans les applis
 { const src = ['app', 'admin', 'dispatchadmin', 'fleet', 'statements'].map(f => readFileSync(new URL(`../js/${f}.js`, import.meta.url), 'utf8')).join('\n'); t('aucun autre calcul du montant dû en espèces dans les applis', !/ofBase\(o\) \* comm \/ 100 \* stackF|base\(o\) \* C \/ 100/.test(src)); }
+// anciens montants : formules exactes de la version publiée le 17/12/2026 (25e6dbd), 5 000 courses tirées au hasard, écart nul dans Speed Admin ET Speed Driver
+{ let seed = 5, mx = 0; const R = (a, b) => a + (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff * (b - a), r = x => Math.round(x * 100) / 100;
+  for (let i = 0; i < 5000; i++) { const food = i % 5 < 3, tip = i % 4 ? 0 : r(R(.1, 3)), fee = r(R(.5, 8)), sub = food ? r(R(1, 40)) : 0, cd = i % 7 ? 0 : r(R(.1, 1)), total = r((food ? sub + fee : R(1, 30)) + tip - cd), stack = food && i % 3 === 0, comm = [8, 12, 15, 17.5][i % 4], o = { service: food ? 'food' : 'taxi', total, tip, cdisc: cd, stack, stackPct: i % 2 ? 40 : undefined, status: 3, pid: 'd', createdAt: 1e12, ...(food ? { fee, sub } : {}) };
+    const adm = (food ? fee : total - tip) * comm / 100, drv = (food ? fee : Math.max(0, total + cd - tip)) * comm / 100 * (stack ? (o.stackPct || 50) / 100 : 1); mx = Math.max(mx, Math.abs(cashDue(o, comm, { from: 0, sw: [] }) - adm), Math.abs(cashDue(o, comm, { from: 0, sw: [] }, 50) - drv)); }
+  t('5 000 anciennes courses : dettes identiques à la version publiée', mx < 1e-9, mx); }
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);
