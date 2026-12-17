@@ -26,7 +26,7 @@ const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'integerValue'
   : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : null;
 const obj = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, dec(v)]));
 
-export const AUTO = { lead: 10, offerSec: 45, stale: 10 * 60e3, refuse: 10 * 60e3, maxTry: 6, perPass: 8 };
+export const AUTO = { lead: 10, offerSec: 45, stale: 10 * 60e3, refuse: 10 * 60e3, maxTry: 6, perPass: 8, perRun: 16 };
 export const SVC = ['taxi', 'food'];
 const place = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat: +g.lat, lon: +g.lon } : PLACES[o[w]] || null; };
 const inZone = p => p && p.lat > 32.2 && p.lat < 33.25 && p.lon > 36.1 && p.lon < 37.25;
@@ -158,6 +158,7 @@ const OF = ['service', 'status', 'pid', 'cid', 'rid', 'rstatus', 'from', 'to', '
 /**
  * Tâche planifiée (toutes les 2 minutes) : toutes les commandes encore libres. Rien à faire = 1 lecture, fin.
  * Sinon elle attend en sommeil (aucun calcul compté) et repasse quand une offre expire ou qu'un repas arrive à échéance, 4 passages au plus.
+ * Toute l'exécution est bornée (perRun offres) pour rester sous les 10 ms de calcul gratuits, même avec une longue file.
  * Un événement perdu (réseau coupé, appli fermée) est donc rattrapé en 2 minutes au plus.
  */
 export async function autoTick(env, deps = {}) {
@@ -176,11 +177,11 @@ export async function autoTick(env, deps = {}) {
     // heure de pointe : seulement si au moins 3 commandes attendent réellement un chauffeur depuis plus de 90 s (signalée toutes les 10 minutes au plus)
     if (!pass && (deps.rush || Math.floor(now / 60e3) % 10 < 2)) { const w = due.filter(x => !x.o.disp && now - (+x.o.createdAt || now) > 90e3); if (w.length >= 3) { await db.commit([db.up('rush/now', { at: now, vil: String(w[0].o.from || '').slice(0, 60) })]); out.rush = w.length; } }
     if (due.length) {
-      const T = due.sort((a, b) => a.at - b.at).slice(0, deps.max || AUTO.perPass).map(x => x.o), R = await propose(db, deps, cfg, T, now, {}, busy);
+      const T = due.sort((a, b) => a.at - b.at).slice(0, Math.min(deps.max || AUTO.perPass, AUTO.perRun - out.done)).map(x => x.o), R = await propose(db, deps, cfg, T, now, {}, busy);
       for (const r of R.values()) { if (r.act === 'offer') { out.done++; next = Math.min(next, r.until + 1500); } else next = Math.min(next, now + 30e3); }
       if (due.length > T.length) { out.left = due.length - T.length; next = Math.min(next, now + 10e3); } else delete out.left;
     }
-    const at = Math.max(next, clock() + 5e3); if (at > end || calls > (deps.calls || 26)) break;
+    const at = Math.max(next, clock() + 5e3); if (pass + 1 >= (deps.passes || 4) || at > end || calls > (deps.calls || 26) || out.done >= AUTO.perRun) break; // calcul d'une exécution borné : le reste part à la tâche suivante
     const ms = at - clock(); await sleep(ms); deps.slept += ms;
   }
   out.calls = calls; return out;

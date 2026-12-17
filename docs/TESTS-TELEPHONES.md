@@ -6,7 +6,9 @@ Elle se fait dans une version d'essai : mêmes applis, autre base, aucune vraie 
 ## 1. Mettre la version d'essai en ligne (gratuit)
 Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`speed-essai.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
 
-**A. Démonstration, sans aucune préparation.** Chaque téléphone garde ses propres données fictives. Permet d'essayer : clavier, écriture arabe, affichage, carte, GPS du téléphone. Pas les échanges entre deux téléphones, ni les notifications.
+**Code d'accès.** Toute page demande le code de l'équipe d'essai. Il n'est écrit nulle part sur GitHub ; le propriétaire le donne à son équipe. Pour le changer : nouvelle empreinte dans `essai/empreinte.txt`.
+
+**A. Démonstration, sans aucune préparation (en ligne).** Chaque téléphone garde ses propres données fictives. Permet d'essayer : clavier, écriture arabe, affichage, carte, GPS du téléphone. Pas les échanges entre deux téléphones, ni les notifications.
 
 **B. Version complète, pour les 19 essais.** À faire une fois par le propriétaire, environ 10 minutes :
 1. `console.firebase.google.com` › Ajouter un projet › nom `speed-essai` › sans Google Analytics. Garder la formule gratuite Spark.
