@@ -1672,6 +1672,6 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
 
 /* modes clair et sombre : aucun texte de la couleur de son fond (mesuré par tests/e2e/taudit.py, contraste 2,6 au moins) */
 .ofvil{color:var(--ink)}
-#v-pro:not(.dk) .ofeta .tot b,#v-pro:not(.dk) .ofline b,#v-pro:not(.dk) .pbn button.on,#v-pro:not(.dk) .sq.on span,#v-pro:not(.dk) .ofgrid b.hi,#v-pro:not(.dk) .of2.add .ofamt,:root[data-theme=light] .ritems li b{color:#006a94}
+#v-pro:not(.dk) .ofeta .tot b,#v-pro:not(.dk) .ofline b,#v-pro:not(.dk) .pbn button.on,#v-pro:not(.dk) .osvc button.on,#v-pro:not(.dk) .sq.on span,#v-pro:not(.dk) .ofgrid b.hi,#v-pro:not(.dk) .of2.add .ofamt,:root[data-theme=light] .ritems li b{color:#006a94}
 :root[data-theme=light] #v-client :is(.tadd,.osvc button.on,.stepl .on,.gstp li.on i){color:#006a94}
 .cx .stlist .fchips button.on{color:var(--ink)!important}
