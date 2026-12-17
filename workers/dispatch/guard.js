@@ -1,10 +1,10 @@
 // Réglages de Smart Dispatch : réservés au PROPRIÉTAIRE, à travers ce service.
 // Le service vérifie son compte Firebase, écrit config/dispatch lui-même et le scelle (HMAC avec CODE_KEY, jamais visible).
 // Un employé, une base modifiée à la main ou d'anciennes règles Firebase ne peuvent donc pas allumer l'envoi ni changer un réglage actif.
-// Trois interrupteurs indépendants, tous éteints après la publication :
-//   auto      : attribution automatique taxi + repas (workers/dispatch/auto.js), une commande = un chauffeur ;
-//   mode live : regroupement V2 (workers/dispatch/run2.js) — il faut EN PLUS la variable DISPATCH_LIVE = "1" sur le service, absente aujourd'hui ;
-//   espèces   : formule unique (config/cash.grpFrom), PR financière séparée.
+// Trois interrupteurs indépendants :
+//   auto      : attribution automatique taxi + repas (workers/dispatch/auto.js), ALLUMÉE comme aujourd'hui, une commande = un chauffeur ;
+//   mode live : regroupement V2 (workers/dispatch/run2.js), ÉTEINT — il faut EN PLUS la variable DISPATCH_LIVE = "1" sur le service, absente aujourd'hui ;
+//   espèces   : formule unique (config/cash.grpFrom), ÉTEINTE.
 import { hmac, idt, gtoken, PROJECT } from '../security/core.js';
 import { OWNER_UID } from '../../js/config.js';
 import { cleanCfg } from './v2.js';
@@ -20,15 +20,15 @@ export async function sealed(env, cfg) {
   if (!cfg || typeof cfg.sig !== 'string' || !env.CODE_KEY || cfg.by !== OWNER()) return false;
   const k = canon(cfg); if (SEEN.k !== k) { SEEN.ok = (await seal(env, cfg)) === cfg.sig; SEEN.k = k; } return SEEN.ok;
 }
-/** attribution automatique taxi + repas : allumée par le propriétaire seulement (absente ou non scellée = éteinte) */
-export const isAuto = async (env, cfg) => !!cfg && cfg.auto === true && await sealed(env, cfg);
+/** attribution automatique taxi + repas : allumée, comme depuis #68 ; arrêtée seulement si le propriétaire l'a éteinte (auto = false). Rien à recocher après une mise à jour. */
+export const isAuto = cfg => !(cfg && cfg.auto === false);
 /** regroupement V2 réel : variable du service, choix du propriétaire et sceau */
 export const isLive = async (env, cfg) => env.DISPATCH_LIVE === '1' && !!cfg && cfg.mode === 'live' && cfg.liveOn === true && await sealed(env, cfg);
 
 const NUM = { lead: [3, 30, 10], buffer: [0, 15, 2], radius: [1, 60, 8], maxBatch: [1, 5, 2], maxRestKm: [0, 20, 1.5], maxDetourMin: [0, 60, 8], maxExtraDelayMin: [0, 60, 10], bonusPct: [0, 100, 50], offerSec: [20, 120, 45] };
 const V2K = ['target', 'batch', 'maxOrders', 'maxDelayMin', 'maxBagMin', 'searchMin', 'minExtra', 'payKm', 'payMin', 'minSave', 'radius', 'roads', 'peakOn', 'peak', 'peakDelayMin', 'peakSearchMin', 'offerSec', 'horizonMin', 'listFood', 'costKm'];
 export function cleanDispatch(b = {}) {
-  const o = { auto: b.auto === true, mode: ['off', 'sim', 'live'].includes(b.mode) ? b.mode : 'off', engine: b.engine === 'v2' ? 'v2' : 'v1', batch: b.batch !== false, prio: b.prio === 'km' ? 'km' : 'eta' };
+  const o = { auto: b.auto !== false, mode: ['off', 'sim', 'live'].includes(b.mode) ? b.mode : 'off', engine: b.engine === 'v2' ? 'v2' : 'v1', batch: b.batch !== false, prio: b.prio === 'km' ? 'km' : 'eta' };
   for (const [k, [a, z, d]] of Object.entries(NUM)) { const v = +b[k]; o[k] = b[k] != null && b[k] !== '' && Number.isFinite(v) ? Math.min(z, Math.max(a, v)) : d; }
   const v2 = b.v2 && typeof b.v2 === 'object' ? b.v2 : {}, c = cleanCfg(v2); o.v2 = {};
   for (const k of V2K) { const v = k === 'listFood' ? v2.listFood !== false : c[k]; o.v2[k] = k === 'peak' ? (v.length <= 6 && v.flat().every(h => h >= 0 && h <= 24) ? v : [[13, 16], [19, 23]]).map(([a, b]) => ({ a, b })) : typeof v === 'boolean' ? v : +v; } // Firestore refuse une liste de listes

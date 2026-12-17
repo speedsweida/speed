@@ -23,7 +23,7 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 3 | Même essai, appli fermée depuis la liste des applis | Android : notification. iPhone : noter le résultat |
 | 4 | Le client ferme Speed Go juste après la commande | Le chauffeur reçoit quand même l'offre |
 | 5 | Un seul repas, 20 min de préparation, aucun taxi | Offre environ 10 min avant |
-| 6 | Le premier chauffeur refuse, le deuxième ne répond pas | Le suivant tout de suite ; après un silence, en 2 min au plus |
+| 6 | Le premier chauffeur refuse, le deuxième ne répond pas | Le suivant tout de suite ; après un silence, 1 min 30 au plus |
 | 7 | Aucun chauffeur en ligne, puis un chauffeur se connecte | La course lui arrive sans intervention |
 | 8 | Attribution à la main pendant la recherche | Le choix de Speed Admin reste |
 | 9 | Chauffeur en livraison, puis demande de taxi | Il ne reçoit pas le taxi |
@@ -36,6 +36,11 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 16 | Annulation par chaque côté | Même statut dans toutes les applis |
 | 17 | Réseau limité à 2G ou 3G | Pas de retour à un ancien statut |
 | 18 | Mise à jour du site d'essai pendant une course | La course continue |
-| 19 | Cloudflare, service d'essai, Metrics, après une heure d'essais | Calcul sous 10 ms, aucune erreur « exceeded » |
+| 19 | iPhone : Speed Go et Speed Driver ajoutés à l'écran d'accueil (Safari › Partager), clavier arabe, texte au milieu d'un mot | Le curseur reste en place, le champ n'est jamais caché par le clavier |
+| 20 | iPhone : Speed Driver en arrière-plan 10 min pendant une course | Noter si la position s'arrête : limite connue des pages web sur iPhone |
+| 21 | Android : économie de batterie activée, écran éteint 20 min, puis une offre | Notification avec son en moins de 10 s |
+| 22 | Deux chauffeurs acceptent au même instant | Un seul obtient la course, l'autre lit un message clair |
+| 23 | Chauffeur qui termine une course pendant qu'une autre attend | La course en attente lui arrive en moins de 10 s |
+| 24 | Cloudflare, service d'essai, Metrics, après une heure d'essais | Calcul sous 10 ms, aucune erreur « exceeded » |
 
 Pour chaque échec : heure exacte, numéro de commande, capture d'écran des deux téléphones.

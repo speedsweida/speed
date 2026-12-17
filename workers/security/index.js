@@ -4,7 +4,7 @@
 import { connect } from 'cloudflare:sockets';
 import { handle, gtoken } from './core.js';
 import { runDispatch } from '../dispatch/run.js';
-import { autoTick } from '../dispatch/auto.js';
+import { autoTick, autoSweep } from '../dispatch/auto.js';
 import { offerNotify } from '../push/push.js';
 import { connectCron } from '../connect/connect.js';
 import { runInvoices } from '../invoices/run.js';
@@ -17,10 +17,11 @@ export default {
   // + facturation hebdomadaire des restaurants (lundi 00:15–06:00, heure de Syrie ; factures « en attente de validation » seulement)
   // + contrats : une fois par heure, échéances et copies en attente (rien tant que config/contracts.on est éteint)
   // + attribution automatique taxi / repas (workers/dispatch/auto.js), en secours des événements envoyés par les applis : un contrôle au début de
-  //   chaque minute (« * * * * * ») et un au milieu (HALF), 2 commandes au plus par contrôle : chaque commande a déjà sa propre recherche immédiate, et les téléphones prennent le relais après 75 s.
+  //   chaque minute (« * * * * * ») et un au milieu (HALF), 4 commandes au plus par contrôle, calculées ensemble : chaque commande a déjà sa propre recherche immédiate, et les téléphones prennent le relais après 75 s.
+  //   Minutes impaires : HALF cherche seulement les commandes ouvertes absentes de la file (événement perdu), jamais avec un autre calcul.
   // Jeton Google demandé une seule fois AVANT les tâches : sinon chacune signe le sien en même temps (calcul multiplié)
   scheduled: (ev, env, ctx) => ctx.waitUntil(!env.GCP_SA ? Promise.resolve() : gtoken(env, fetch).catch(() => {}).then(async () => {
-    if (ev.cron !== OTHERS) { if (ev.cron === HALF) await wait(28e3); return autoTick(env, { notify: offerNotify(env, {}), passes: 1, max: 2, calls: 16, noSweep: ev.cron === HALF }).catch(e => console.log('auto', e.message)); }
+    if (ev.cron !== OTHERS) { if (ev.cron === HALF) { if (new Date(ev.scheduledTime).getUTCMinutes() % 2) return autoSweep(env).catch(e => console.log('auto', e.message)); await wait(28e3); } return autoTick(env, { notify: offerNotify(env, {}), max: 4, calls: 40 }).catch(e => console.log('auto', e.message)); }
     return Promise.all([(env.DISPATCH_SOLO === '1' ? Promise.resolve() : runDispatch(env)).catch(e => console.log('dispatch', e.message)), connectCron(env).catch(e => console.log('connect', e.message)), runInvoices(env).catch(e => console.log('factures', e.message)), runContracts(env, { connect }).catch(e => console.log('contrats', e.message))]);
   }))
 };

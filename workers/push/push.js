@@ -7,7 +7,7 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
-import { autoOne, countDemand } from '../dispatch/auto.js';
+import { autoOne, autoTick, countDemand } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -140,6 +140,8 @@ export async function pushEvent(env, deps, tok, b) {
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
     }
+    // course finie ou annulée : le chauffeur est libre, la commande qui attend depuis le plus longtemps est cherchée tout de suite
+    if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
     return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)

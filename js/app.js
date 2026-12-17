@@ -3,7 +3,7 @@ import './clock.js?v=__V__';
 import { stateText, foodN } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
 import { mergeLists } from './ordmerge.js?v=__V__';
-import { split, cashDue as dueOf } from './money.js?v=__V__';
+import { split, cashDue as dueOf, rateAt, rateLog } from './money.js?v=__V__';
 import { PLD } from './places.js?v=__V__';
 import { T } from './i18n.js?v=__V__';
 import { TARIFS, COMMISSION, GPS_JOB_MS, GPS_MIN_M, ADMIN_ROUTE, SEC_URL } from './config.js?v=__V__';
@@ -893,9 +893,10 @@ function proRate() { const r = orders.filter(o => o.pid === UID && o.rating); re
 const stackPct = () => Math.min(100, Math.max(10, +cfg.stackPct || 50));
 const stackF = o => o.stack ? (+o.stackPct || stackPct()) / 100 : (o.disp && o.disp.stack && o.status === 0) ? (+o.disp.sp || stackPct()) / 100 : 1;
 const tipOf = o => Math.max(0, +o.tip || 0), ofBase = o => o.service === 'food' && o.fee != null ? +o.fee : (+o.total || 0) + (+o.cdisc || 0) - tipOf(o);
-const net = o => ofBase(o) * (1 - comm / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
+const cAt = o => rateAt(o, comm, cfg.commH); // commission au moment de la commande
+const net = o => ofBase(o) * (1 - cAt(o) / 100) * stackF(o) + tipOf(o); // la réduction d'un code promo est payée par Speed
 // espèces à reverser à Speed : formule unique (js/money.js), la même dans Speed Admin, Speed Fleet et les relevés
-const cashDue = o => dueOf(o, comm, +cfg.grpFrom || 0, stackPct()); // anciennes commandes : ancien montant de Speed Driver, inchangé
+const cashDue = o => dueOf(o, cAt(o), +cfg.grpFrom || 0, stackPct()); // anciennes commandes : ancien montant de Speed Driver, inchangé
 // Redessine une zone sans perdre ce que la personne est en train de taper (prix, message…)
 function setKeep(el, html) {
   // rien n'a changé : on ne redessine pas (évite le clignotement) ; pendant un glissement, on attend la fin du geste
@@ -1834,7 +1835,7 @@ const WAL = initWallet({ $, esc, eur2: n => eur2(n), lang: () => lang, store: ()
   clientPhone: () => ((acct && acct.client) || {}).ph || (lockedId('pro') || lockedId('resto') || {}).phone || (store && store.email && store.email.endsWith(TELDOM) ? '0' + store.email.slice(0, -TELDOM.length) : (store && store.email) || ''),
   myName: () => (view() === 'resto' ? (lockedId('resto') || {}).name : (lockedId('pro') || {}).name) || '', rerender: () => { if (['client', 'pro', 'resto'].includes(view())) render(); } });
 // carte du solde : redessinée seulement si le solde ou les retraits changent (garde la saisie et l'état ouvert)
-const STM = initStatements({ restoComm: uid => { const r = restos.find(x => x.id === uid); return r && r.comm != null && r.comm !== '' ? +r.comm : null; }, esc, lang: () => lang, store: () => store, comm: () => comm, rcomm, orders: () => orders, money: n => eur2(n), svName: k => ((T[lang] || T.fr).svc || {})[k] || k,
+const STM = initStatements({ restoComm: uid => { const r = restos.find(x => x.id === uid); return r && r.comm != null && r.comm !== '' ? +r.comm : null; }, esc, lang: () => lang, store: () => store, comm: () => comm, commOf: o => cAt(o), rcomm, orders: () => orders, money: n => eur2(n), svName: k => ((T[lang] || T.fr).svc || {})[k] || k,
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, canFreeze: () => store && store.isAdmin && ADMIN.can('finance'), people: () => ADMIN.people(),
   info: (uid, role, fz) => fz && fz.name ? { name: fz.name, phone: fz.phone } : uid === UID && lockedId(role) ? lockedId(role) : (ADMIN.people().find(p => p.id === uid) || {}),
   rerender: () => { if (['pro', 'resto'].includes(view())) render(); else if (view() === 'admin') renderAdmin(); } });
@@ -1843,7 +1844,7 @@ let SPRO = { render: () => {} };
 const loadSpro = () => lazyMod('spro', () => import('./spro.js?v=__V__'), m => { SPRO = m.initSpro({ $, esc, t, lang: () => lang, loc: () => LOC[lang], me: () => me, uid: () => UID, orders: () => orders, offers: () => offers, money: n => eur2(n), rate: () => R(), sym, put,
   isJob: o => (SV[o.service] || {}).k === 'job', svcSkills: s => (SV[s] || {}).s || [], svcName: k => (T[lang].svc || {})[k] || k, skName: k => (T[lang].sk || {})[k] || (T[lang].svc || {})[k] || k, emo: k => EMO[k] || '✨',
   dist: o => { const a = P[me.at] || P['soueida-centre'], b = pt(o, 'from'); return a && b ? haversine(a, b) : 0; }, km: d => kmf(d) + ' km', where: o => placeLabel(o, 'from'),
-  net: o => net(o), commOf: o => split(o, comm).speed, chatBtn: (oid, pid, l) => chatBtn(oid, pid, false, l),
+  net: o => net(o), commOf: o => split(o, cAt(o)).speed, chatBtn: (oid, pid, l) => chatBtn(oid, pid, false, l),
   contact: o => cxBtns(o, 'c', t('cxWho').c),
   placeOpts: v => placeOptsHtml().replace(`value="${v || me.at}"`, `value="${v || me.at}" selected`),
   photo: (title, facing) => takePhoto({ title, hint: '', facing, txt: { shot: t('takePhoto'), retake: t('retake'), use: t('usePhoto'), close: t('closeCam'), camErr: t('camErr') } }),
@@ -2593,7 +2594,7 @@ let commWas = null; $('#rcomm').addEventListener('focus', () => { commWas = cfg.
 let commWas2 = null; $('#comm').addEventListener('focus', () => { commWas2 = comm; }); $('#comm').addEventListener('change', () => commLog('comm', commWas2, Math.min(50, Math.max(0, +$('#comm').value || 0))));
 window.__commLog = commLog;
 $('#rcomm').addEventListener('input', () => { const v = +$('#rcomm').value; if (v >= 0 && v <= 50) { cfg.rcomm = v; put('config', 'tarifs', { ...cfg, comm }); render(); } });
-$('#comm').addEventListener('input', () => { comm = Math.min(50, Math.max(0, +$('#comm').value || 0)); ls.set('osgo-comm', comm); put('config', 'tarifs', { ...cfg, comm }); render(); });
+$('#comm').addEventListener('input', () => { if ($('#comm').value.trim() === '') return; const c0 = comm; comm = Math.min(50, Math.max(0, +$('#comm').value || 0)); cfg.commH = rateLog(cfg.commH, c0, comm); ls.set('osgo-comm', comm); put('config', 'tarifs', { ...cfg, comm }); render(); });
 
 // ---------- démarrage ----------
 if (NATIVE) document.documentElement.classList.add('native');
@@ -2791,7 +2792,7 @@ route_();
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
   if (acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
   store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
-  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || null; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}), grpFrom: (cc && +cc.grpFrom) || 0 }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
+  store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || {}; CTRC = d.find(x => x.id === 'contracts') || {}; ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}), grpFrom: (cc && +cc.grpFrom) || 0 }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();
 })();
@@ -2891,7 +2892,7 @@ function dispatchTick() {
   stackTick(now);
   // Attribution automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements et n'envoient eux-mêmes
   // qu'en secours (service arrêté, injoignable, ou aucune offre depuis une minute). Jamais deux envois en parallèle.
-  const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !!DISPC && DISPC.auto === true && !srvNo;
+  const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !!DISPC && DISPC.auto !== false && !srvNo;
   if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
   // offre laissée sans réponse (ni acceptée ni refusée) : on lui propose tout de suite une autre commande, sans pénalité

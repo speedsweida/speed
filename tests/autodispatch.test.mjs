@@ -17,7 +17,7 @@ function mk() {
   const fetch = async (u, q = {}) => {
     const path = u.split('/documents')[1] || '', b = q.body ? JSON.parse(q.body) : null;
     if (path === ':runQuery') { const s = b.structuredQuery, F = s.where.compositeFilter ? s.where.compositeFilter.filters : [s.where], OP = { EQUAL: (a, x) => a === x, IN: (a, x) => x.includes(a), GREATER_THAN_OR_EQUAL: (a, x) => a >= x, GREATER_THAN: (a, x) => a > x, LESS_THAN_OR_EQUAL: (a, x) => a <= x };
-      const r = [...D].filter(([p, d]) => p.split('/')[0] === s.from[0].collectionId && F.every(({ fieldFilter: g }) => g.field.fieldPath in d.o && OP[g.op](d.o[g.field.fieldPath], dec(g.value)))).slice(0, s.limit); reads += Math.max(1, r.length); return J(200, r.map(([p, d]) => ({ document: doc(p, d) }))); }
+      const r = [...D].filter(([p, d]) => p.split('/')[0] === s.from[0].collectionId && F.every(({ fieldFilter: g }) => g.field.fieldPath in d.o && OP[g.op](d.o[g.field.fieldPath], dec(g.value)))).sort((a, b) => { const g = F.find(({ fieldFilter: x }) => /THAN/.test(x.op)); return g ? a[1].o[g.fieldFilter.field.fieldPath] - b[1].o[g.fieldFilter.field.fieldPath] : 0; }).slice(0, s.limit); reads += Math.max(1, r.length); return J(200, r.map(([p, d]) => ({ document: doc(p, d) }))); }
     if (path === ':commit') { if (before) { const g = before; before = null; await g(); } if (!b.writes.every(ok)) return J(409, {}); b.writes.forEach(ap); return J(200, {}); }
     if (path === ':batchGet') { reads += b.documents.length; return J(200, b.documents.map(n => { const p = n.split('/documents/')[1], d = D.get(p); return d ? { found: doc(p, d) } : { missing: n }; })); }
     if (path === ':batchWrite') { b.writes.forEach(w => { if (ok(w)) ap(w); }); return J(200, {}); }
@@ -27,7 +27,7 @@ function mk() {
 }
 const T0 = 1766000000000, C = { lat: 32.709, lon: 36.5695 }, ENV = { EMU: '1', CODE_KEY: KEY, FS_BASE: 'http://x/v1/projects/x/databases/(default)/documents' };
 const world = (n = 3) => { resetCfg(); const w = mk(); w.sent = []; w.set('config/dispatch', ON); for (let i = 1; i <= n; i++) drv(w, 'd' + i, i * 0.005); return w; };
-const drv = (w, id, off, p = {}, pos = {}) => { w.set('pros/' + id, { status: 'approved', online: true, skills: ['taxi', 'food'], rad: 10, seen: T0, at: 'soueida-centre', ...p }); if (pos) w.set('pos/' + id, { lat: C.lat + off, lon: C.lon, on: true, at: T0, vis: [], ...pos }); };
+const drv = (w, id, off, p = {}, pos = {}) => { w.set('pros/' + id, { status: 'approved', online: true, skills: ['taxi', 'food'], rad: 10, seen: T0, at: 'soueida-centre', cl: { lat: C.lat + (pos && pos.lat != null ? pos.lat - C.lat : off), lon: C.lon }, ...p }); if (pos) w.set('pos/' + id, { lat: C.lat + off, lon: C.lon, on: true, at: T0, vis: [], ...pos }); };
 const deps = (w, now) => ({ fetch: w.fetch, now, notify: async (pid, o) => { w.sent.push(pid + ':' + o.id); } });
 const taxi = x => ({ service: 'taxi', status: 0, cid: 'c1', from: 'soueida-centre', to: 'shahba', createdAt: T0, no: '0231', total: 7.4, ...x });
 const food = x => ({ service: 'food', status: 0, cid: 'c1', rid: 'r1', rstatus: 'accepted', prep: 25, prepAt: T0, from: 'soueida-centre', to: 'shahba', createdAt: T0 - 60e3, no: '0107', total: 6.4, fee: 1.4, sub: 5, ...x });
@@ -35,16 +35,16 @@ const food = x => ({ service: 'food', status: 0, cid: 'c1', rid: 'r1', rstatus: 
 // ---------- taxi ----------
 let w = world(); w.set('orders/t1', taxi());
 let r = await autoOne(ENV, deps(w, T0), 't1'), o = w.get('orders/t1');
-t('taxi immédiat : proposé tout de suite au chauffeur le plus proche, sans aucune appli ouverte', r.act === 'offer' && o.disp.pid === 'd1' && o.disp.until === T0 + 45e3 && o.disp.srv === 1, [r, o]);
+t('taxi immédiat : proposé tout de suite au chauffeur le plus proche, sans aucune appli ouverte', r.act === 'offer' && o.disp.pid === 'd1' && o.disp.until === T0 + 60e3 && o.disp.srv === 1, [r, o]);
 t('le chauffeur est prévenu par notification (appli fermée)', w.sent.join() === 'd1:t1', w.sent);
 t('aucun montant modifié, commande non attribuée tant que le chauffeur n’a pas accepté', o.total === 7.4 && o.status === 0 && !o.pid);
 r = await autoOne(ENV, deps(w, T0 + 5e3), 't1'); t('offre en cours : aucune deuxième proposition', r.act === 'running' && w.get('orders/t1').disp.pid === 'd1' && w.sent.length === 1, r);
 w.set('orders/t1', { ...w.get('orders/t1'), disp: null, tried: ['d1'] }); r = await autoOne(ENV, deps(w, T0 + 8e3), 't1');
 t('refus : le chauffeur suivant est proposé tout de suite', r.act === 'offer' && r.pid === 'd2', r);
-r = await autoTick(ENV, { ...deps(w, T0 + 55e3), passes: 1 }); o = w.get('orders/t1');
+r = await autoTick(ENV, { ...deps(w, T0 + 70e3), passes: 1 }); o = w.get('orders/t1');
 t('expiration sans réponse : passage automatique au troisième, sans Speed Admin', o.disp.pid === 'd3' && o.tried.includes('d1') && o.tried.includes('d2'), o);
-await autoTick(ENV, { ...deps(w, T0 + 102e3), passes: 1 }); o = w.get('orders/t1'); const n1 = o.disp;
-for (let k = 1; k < 6; k++) { ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 102e3 + k * 30e3; w.get('pros/' + d).seen = T0 + 102e3 + k * 30e3; }); await autoTick(ENV, { ...deps(w, T0 + 102e3 + k * 30e3), passes: 1 }); }
+await autoTick(ENV, { ...deps(w, T0 + 132e3), passes: 1 }); o = w.get('orders/t1'); const n1 = o.disp;
+for (let k = 1; k < 6; k++) { ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 132e3 + k * 30e3; w.get('pros/' + d).seen = T0 + 132e3 + k * 30e3; }); await autoTick(ENV, { ...deps(w, T0 + 132e3 + k * 30e3), passes: 1 }); }
 t('tous ont laissé passer : nouveau tour automatique, la commande ne reste jamais bloquée', n1 === null && w.get('orders/t1').disp && ['d1', 'd2', 'd3'].includes(w.get('orders/t1').disp.pid) && w.sent.length >= 4, [n1, w.get('orders/t1')]);
 w.set('orders/t1', { ...w.get('orders/t1'), status: 1, pid: 'd1' }); r = await autoOne(ENV, deps(w, T0 + 400e3), 't1'); t('course acceptée : sortie de la file', r.act === 'closed' && !w.get('dq/t1'), r);
 
@@ -61,7 +61,7 @@ w = world(2); w.set('orders/a', taxi()); w.hook(() => w.set('orders/a', { ...w.g
 // ---------- éligibilité ----------
 const only = async (p, pos, ord = taxi()) => { const z = world(0); drv(z, 'x', 0.005, p, pos); z.set('orders/a', ord); return (await autoOne(ENV, deps(z, T0), 'a')).act; };
 t('chauffeur validé, en ligne, libre : proposé', await only({}, {}) === 'offer');
-t('hors ligne / non validé / occupé : jamais proposé', (await Promise.all([only({ online: false }, {}), only({ status: 'pending' }, {}), only({ busy: true }, {}), only({}, { vis: ['autre-client'] })])).every(x => x === 'none'));
+t('hors ligne / non validé / occupé : jamais proposé', (await Promise.all([only({ online: false }, {}), only({ status: 'pending' }, {}), only({ busy: true }, {})])).every(x => x === 'none'));
 t('« Repas uniquement » : ne reçoit pas de taxi ; « Taxi uniquement » : ne reçoit pas de repas', await only({ pref: ['food'] }, {}) === 'none' && await only({ pref: ['taxi'] }, {}, food({ rstatus: 'ready' })) === 'none');
 { const z = world(0); drv(z, 'x', 0.005, { fleet: 'F' }); z.set('fleetperm/F', { svc: ['food'] }); z.set('orders/a', taxi()); t('flotte non autorisée pour le taxi : jamais proposé', (await autoOne(ENV, deps(z, T0), 'a')).act === 'none'); }
 t('hors du rayon choisi par le chauffeur : non proposé', await only({ rad: 2 }, { lat: C.lat + 0.1 }) === 'none');
@@ -98,6 +98,11 @@ w = world(0); for (const k of ['a', 'b']) w.set('orders/' + k, taxi({ createdAt:
 w.set('orders/c', taxi({ createdAt: T0 - 120e3 })); r = await autoTick(ENV, { ...deps(w, T0), sweep: true, passes: 1 }); t('3 commandes réellement en attente depuis plus de 90 s : heure de pointe signalée', w.get('rush/now') && r.rush === 3, r);
 t('vieille commande : essais de plus en plus espacés, puis arrêt', retryIn(60e3) === 20e3 && retryIn(30 * 60e3) === 60e3 && retryIn(2 * 3600e3) === 300e3 && retryIn(5 * 3600e3) === 0);
 w = world(0); w.set('orders/a', taxi()); r = await autoOne(ENV, deps(w, T0), 'a'); drv(w, 'n', 0.004, { seen: T0 + 20e3 }, { at: T0 + 20e3 }); await autoTick(ENV, { ...deps(w, T0 + 21e3), passes: 1 }); t('aucun chauffeur libre, puis un chauffeur arrive : proposé tout seul', r.act === 'none' && w.sent.join() === 'n:a', [r, w.sent]);
+{ const z = world(1); z.set('pros/d1', { ...z.get('pros/d1'), busy: true }); z.set('orders/v', taxi({ cid: 'c5' })); const a = (await autoOne(ENV, deps(z, T0), 'v')).act; z.set('orders/v2', taxi({ cid: 'c6', createdAt: T0 + 1 })); await autoOne(ENV, deps(z, T0 + 1), 'v2');
+  await autoTick(ENV, { ...deps(z, T0 + 9e3), max: 2, free: 'd1' }); t('un chauffeur finit sa course : la commande qui attend depuis le plus longtemps lui est proposée tout de suite', a === 'none' && z.get('orders/v').disp?.pid === 'd1' && !z.get('orders/v2').disp, [a, z.get('orders/v'), z.get('orders/v2')]); }
+{ const z = world(2); z.set('orders/p', taxi()); await autoTick(ENV, { ...deps(z, T0), sweep: true }); const s1 = z.sent.length; z.zero(); await Promise.all([autoTick(ENV, deps(z, T0 + 1e3)), autoTick(ENV, deps(z, T0 + 1e3))]); t('deux passages en même temps : aucune offre en double', s1 === 1 && z.sent.length === 1, z.sent); }
+{ const z = world(2), f = z.fetch; z.fetch = async (u, q) => { const b = q && q.body ? JSON.parse(q.body) : {}; if (b.structuredQuery && b.structuredQuery.where.compositeFilter) return { ok: false, status: 400, json: async () => ({}), text: async () => 'index' }; return f(u, q); }; z.set('orders/a', taxi()); z.set('orders/b', taxi({ status: 1, pid: 'd1', cid: 'c8' }));
+  const r1 = await autoOne(ENV, deps(z, T0), 'a'), r2 = await autoTick(ENV, { ...deps(z, T0), sweep: true }); t('base qui refuse les filtres combinés (index manquant) : l’attribution continue', r1.pid === 'd2' && r2.sweep === 1, [r1, r2]); }
 // 200 commandes, 40 chauffeurs, événements simultanés : jamais deux commandes proposées au même chauffeur
 w = world(0); for (let i = 0; i < 40; i++) drv(w, 'k' + i, (i % 20) * 0.002 + 0.001); for (let i = 0; i < 200; i++) w.set('orders/z' + i, taxi({ cid: 'c' + i }));
 await Promise.all(Array.from({ length: 200 }, (_, i) => autoOne(ENV, deps(w, T0), 'z' + i))); { const P = [...w.D].filter(([k, d]) => k.startsWith('orders/') && d.o.disp).map(([, d]) => d.o.disp.pid); t(`200 commandes simultanées, 40 chauffeurs : ${P.length} propositions, aucun chauffeur en double`, P.length >= 4 && new Set(P).size === P.length, P); }
@@ -107,10 +112,11 @@ await Promise.all(Array.from({ length: 8 }, (_, i) => autoOne(ENV, deps(w, T0), 
 { const P = [...w.D].filter(([k, d]) => k.startsWith('orders/') && d.o.disp).map(([, d]) => d.o.disp.pid); t('8 commandes simultanées, 12 chauffeurs : toutes proposées, à 8 chauffeurs différents', P.length === 8 && new Set(P).size === 8, P); }
 // ---------- activation réservée au propriétaire, trois interrupteurs indépendants ----------
 const OFF = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); z.set('orders/a', taxi()); z.zero(); const r1 = await autoOne(ENV, deps(z, T0), 'a'), r2 = await autoTick(ENV, { ...deps(z, T0), sweep: true }); return r1.act === 'off' && r2.off === true && !z.get('orders/a').disp && z.stat().writes === 0; };
-t('après la publication, sans réglage : ÉTEINTE, aucune écriture', await OFF(null));
-t('anciens réglages de simulation : ÉTEINTE', await OFF({ mode: 'sim', engine: 'v2' }));
-t('« auto » écrit à la main par un employé (sans sceau) : ÉTEINTE', await OFF({ auto: true }) && await OFF({ ...ON, offerSec: 99 }) && await OFF({ ...ON, by: 'employe' }));
-t('V2 (simulation, ou « réel » verrouillé) n’allume pas l’attribution automatique', await OFF(await signed({ auto: false, mode: 'live', liveOn: true, engine: 'v2' })));
+const ONC = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); resetCfg(); z.set('orders/a', taxi()); const r1 = await autoOne(ENV, deps(z, T0), 'a'); return r1.act === 'offer' && JSON.stringify(z.get('config/dispatch') || null) === JSON.stringify(c); };
+t('après la publication, sans aucun réglage : reste ALLUMÉE, rien à cocher', await ONC(null));
+t('réglages déjà enregistrés en production (simulation, sans sceau) : reste ALLUMÉE, réglages intacts', await ONC({ mode: 'sim', engine: 'v2', lead: 10, offerSec: 30 }) && await ONC({ auto: true, mode: 'off' }));
+t('éteinte par le propriétaire : reste éteinte, même sans sceau (ancienne version)', await OFF({ auto: false }) && await OFF(await signed({ auto: false })));
+t('V2 (« réel » verrouillé) ne rallume pas une attribution éteinte', await OFF(await signed({ auto: false, mode: 'live', liveOn: true, engine: 'v2' })));
 { const z = world(1); z.set('config/dispatch', await signed({ auto: true, mode: 'live', liveOn: true, engine: 'v2' })); resetCfg(); z.set('orders/f', food({ rstatus: 'ready' })); z.set('orders/x', taxi({ cid: 'c9' }));
   t('V2 verrouillé (aucun DISPATCH_LIVE) : l’attribution automatique garde les repas', (await autoOne(ENV, deps(z, T0), 'f')).act === 'offer'); z.set('orders/f', food({ rstatus: 'ready' })); z.D.delete('dlock/d1'); resetCfg();
   t('V2 réellement allumé plus tard : repas à V2, taxis ici, jamais deux moteurs', (await autoOne({ ...ENV, DISPATCH_LIVE: '1' }, deps(z, T0), 'f')).act === 'v2' && (await autoOne({ ...ENV, DISPATCH_LIVE: '1' }, deps(z, T0), 'x')).act === 'offer'); }

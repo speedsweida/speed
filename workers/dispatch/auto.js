@@ -9,9 +9,10 @@
 // Taxi : immédiatement. Repas : « lead » minutes (10) avant l'heure annoncée par le restaurant.
 // Jamais deux attributions : la commande ET le verrou du chauffeur (dlock) sont écrits ensemble, à condition que rien n'ait changé.
 // Aucun montant n'est lu pour décider ni modifié ; pas de regroupement ici (celui des applis est inchangé).
-// Coût : la file « dq » ne contient que les commandes à traiter → 1 lecture par passage quand il n'y a rien à faire.
-// ÉTEINT par défaut : ne démarre que si le PROPRIÉTAIRE l'allume dans Speed Admin › Smart Dispatch (config/dispatch.auto, scellé par
-// workers/dispatch/guard.js). Éteint : les téléphones envoient les commandes, comme avant.
+// Coût : la file « dq » ne contient que les commandes à traiter → 1 lecture par passage quand il n'y a rien à faire. Plusieurs commandes
+// à la fois : chauffeurs lus une seule fois, toutes les offres écrites ensemble (assign).
+// ALLUMÉ, comme depuis #68, sans rien à cocher après une mise à jour. Le propriétaire peut l'arrêter dans Speed Admin › Smart Dispatch
+// (config/dispatch.auto = false) ; ce choix est gardé d'une version à l'autre. Arrêté : les téléphones envoient les commandes, comme avant.
 import { hav } from './engine.js';
 import { svcState } from '../../js/svcperm.js';
 import { PLD } from '../../js/places.js';
@@ -25,7 +26,8 @@ const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'integerValue'
   : 'mapValue' in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, dec(x)])) : 'arrayValue' in v ? (v.arrayValue.values || []).map(dec) : null;
 const obj = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, dec(v)]));
 
-export const AUTO = { lead: 10, offerSec: 45, stale: 10 * 60e3, refuse: 10 * 60e3, maxTry: 6 };
+// offre de 60 s et signe de vie de 15 min : valeurs déjà en service depuis #68 (« offerSec » de Speed Admin ne concerne que la simulation V2)
+export const AUTO = { lead: 10, offerSec: 60, stale: 15 * 60e3, refuse: 10 * 60e3 };
 export const SVC = ['taxi', 'food'];
 const place = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat: +g.lat, lon: +g.lon } : PLACES[o[w]] || null; };
 const inZone = p => p && p.lat > 32.2 && p.lat < 33.25 && p.lon > 36.1 && p.lon < 37.25;
@@ -55,7 +57,7 @@ function rest(env, f) {
       return (await r.json()).filter(x => x.document).map(x => ({ ...obj(x.document.fields), id: x.document.name.split('/').pop(), _ut: x.document.updateTime }));
     },
     up: (path, o, pre) => ({ update: { name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, enc(x)])) }, updateMask: { fieldPaths: Object.keys(o) }, ...(pre ? { currentDocument: pre } : {}) }),
-    inc: (path, k) => ({ update: { name: `${root}/${path}`, fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] }),
+    inc: (path, k, n = 1) => ({ update: { name: `${root}/${path}`, fields: {} }, updateMask: { fieldPaths: [] }, updateTransforms: [{ fieldPath: k, increment: { integerValue: String(n) } }] }),
     rm: path => ({ delete: `${root}/${path}` }),
     // tout ou rien
     async commit(writes) { const r = await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) }); return r.ok; },
@@ -63,79 +65,108 @@ function rest(env, f) {
     async each(writes) { const r = await f(base + ':batchWrite', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) }); return r.ok; }
   };
 }
-const CFG = { at: 0, v: null }; export const resetCfg = () => { CFG.at = 0; POS.at = 0; };
+const CFG = { at: 0, v: null }; export const resetCfg = () => { CFG.at = 0; POS.at = 0; LCK.at = 0; LCK.m.clear(); };
 async function conf(db, now) { if (!CFG.v || now - CFG.at > 60e3 || now < CFG.at) { CFG.v = (await db.get('config/dispatch')) || {}; CFG.at = now; } return CFG.v; }
 
-// positions gardées 15 s en mémoire du service : plusieurs commandes au même moment ne relisent pas tous les chauffeurs (le chauffeur choisi,
-// lui, est toujours revérifié en direct dans la base avant l'offre)
-const POS = { at: 0, v: null };
-async function positions(db, now, fresh) { if (fresh || !POS.v || now - POS.at > 15e3 || now < POS.at) { POS.v = await db.query('pos', [['at', 'GREATER_THAN_OR_EQUAL', now - AUTO.stale]], 300, ['at', 'on', 'lat', 'lon', 'vis', 'svc']); POS.at = now; return [POS.v, true]; } return [POS.v, false]; }
-// chauffeurs possibles, du plus proche au plus loin : position GPS récente ; à défaut, position approchée publiée par l'appli
-// S : mémoire d'un même passage (plusieurs commandes à traiter) → positions et offres en cours lues UNE fois
-async function around(db, A, o, skip, now, S = {}) {
-  if (!S.all || S.re) { const [v, live] = await positions(db, now, S.re); S.all = v; S.live = live; S.re = false; } const all = S.all, D = all.filter(p => p.on === true && p.lat != null && inZone(p) && !(p.vis || []).length && (!Array.isArray(p.svc) || p.svc.includes(o.service)));
-  const L = D.map(p => ({ id: p.id, km: hav(p, A) }));
-  if (!L.some(x => !skip.has(x.id) && x.km <= 25)) {
-    const seen = new Set(all.filter(inZone).map(x => x.id)); // position connue : déjà jugé ci-dessus (en course, hors ligne, autre service) ; GPS hors de la zone Speed : village choisi, comme dans l'appli
-    (await db.query('pros', [['online', 'EQUAL', true]], 60)).forEach(p => { if (seen.has(p.id) || now - (p.seen || 0) > 6 * 60e3) return; const at = p.cl && p.cl.lat != null ? p.cl : PLACES[p.at]; if (inZone(at)) L.push({ id: p.id, km: hav(at, A), p }); });
+// chauffeurs en ligne gardés 15 s en mémoire du service : plusieurs commandes au même moment ne relisent pas toutes les fiches (le chauffeur
+// choisi, lui, est toujours revérifié en direct dans la base avant l'offre). Une fiche suffit : services, rayon, position approchée (400 m), signe de vie.
+const POS = { at: 0, v: null }, PF = ['status', 'online', 'busy', 'skills', 'wsvc', 'pref', 'fleet', 'veh', 'rad', 'seen', 'gpsAt', 'updatedAt', 'refAt', 'homeOn', 'home', 'cl', 'lat', 'lon', 'at'];
+async function online(db, now, fresh) { if (fresh || !POS.v || now - POS.at > 15e3 || now < POS.at) { POS.v = await db.query('pros', [['online', 'EQUAL', true]], 300, PF); POS.at = now; return [POS.v, true]; } return [POS.v, false]; }
+// offres en cours (chauffeur → fin de l'offre), gardées 10 s et complétées par les offres de ce service ; revérifiées en direct avant d'écrire
+const LCK = { at: 0, m: new Map() };
+async function locked(db, now) { if (now - LCK.at > 10e3 || now < LCK.at) { const L = await db.query('dlock', [['until', 'GREATER_THAN', now]], 150, ['until']); LCK.m = new Map(L.map(l => [l.id, l.until])); LCK.at = now; } return i => (LCK.m.get(i) || 0) > now; }
+const VEH_OK = { 1: [0, 3, 4], 2: [3, 4], 3: [4] }; // véhicule demandé → véhicules qui conviennent (comme l'appli)
+const posOf = p => inZone(p.cl) ? p.cl : inZone(p) ? p : PLACES[p.at] || null; // GPS hors de la zone Speed : village choisi, comme dans l'appli
+// courses en cours de ces chauffeurs ; si la base refuse le filtre combiné (index manquant), toutes les courses en cours sont lues : jamais de panne
+const active = (db, ids) => db.query('orders', [ids.length > 1 ? ['pid', 'IN', ids] : ['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]], 60, ['pid']).catch(() => db.query('orders', [['status', 'IN', [1, 2]]], 500, ['pid']));
+/** chauffeurs possibles pour une commande, du plus proche au plus loin ; un refus récent passe après les autres */
+export function rank(o, pros, now) {
+  const A = place(o, 'from'), B = place(o, 'to') || A, L = [];
+  for (const p of pros) {
+    if (p.id === o.cid || p.status !== 'approved' || p.online !== true || p.busy || now - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) > AUTO.stale) continue;
+    if (!svcState(p, null, null)[o.service].on || (Array.isArray(p.wsvc) && !p.wsvc.includes(o.service)) || (o.nveh && !(VEH_OK[o.nveh] || []).includes(+p.veh || 0))) continue;
+    const q = posOf(p); if (!q) continue; const km = hav(q, A); if (km > (+p.rad || 5)) continue;
+    // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
+    const H = p.homeOn && PLACES[p.home]; if (H && hav(B, H) >= hav(A, H) + 0.5) continue;
+    L.push({ p, id: p.id, km, k: km + (p.refAt && now - p.refAt < AUTO.refuse ? 1e4 : 0) });
   }
-  return L.filter(x => x.id !== o.cid).sort((a, b) => a.km - b.km);
-}
-async function eligible(db, c, o, now) {
-  const G = await db.many([...(c.p ? [] : ['pros/' + c.id]), 'dlock/' + c.id, 'push/' + c.id]), p = c.p || G('pros/' + c.id), lock = G('dlock/' + c.id);
-  if (lock && lock.until > now && lock.oid !== o.id) return null;
-  if (!p || p.status !== 'approved' || p.online !== true || p.busy || c.km > (+p.rad || 5)) return null;
-  const fl = p.fleet || '', K = fl ? await db.many(['fleetperm/' + fl, 'fdsvc/' + c.id]) : null, fp = K && K('fleetperm/' + fl), fd = K && K('fdsvc/' + c.id);
-  if (!svcState(p, fp, fd)[o.service].on) return null;
-  // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
-  if (p.homeOn && PLACES[p.home]) { const H = PLACES[p.home], A = place(o, 'from'), B = place(o, 'to') || A; if (hav(B, H) >= hav(A, H) + 0.5) return null; }
-  // dernière vérification, sur les commandes elles-mêmes : jamais une course de taxi et une livraison en même temps
-  if ((await db.query('orders', [['pid', 'EQUAL', c.id], ['status', 'IN', [1, 2]]], 1)).length) return null;
-  return { id: c.id, km: c.km, lock, push: G('push/' + c.id), late: p.refAt && now - p.refAt < AUTO.refuse };
+  return L.sort((a, b) => a.k - b.k);
 }
 
-/** Décide et agit pour UNE commande. notify(pid, o, until) : notification push au chauffeur choisi. */
-export async function autoOne(env, deps, oid, opt = {}) {
-  const f = deps.fetch || fetch, now = deps.now || Date.now(), db = rest(env, f), cfg = await conf(db, now);
-  if (!await isAuto(env, cfg)) return { act: 'off' };
-  const o = opt.o && opt.o._ut ? { ...opt.o, id: oid } : await db.get('orders/' + oid), q = 'dq/' + oid, plan = (at, why) => db.commit([db.up(q, { at: Math.round(at), why })]);
-  const stop = async act => { await db.commit([db.rm(q)]).catch(() => {}); return { act }; };
-  if (!o || o.status !== 0 || o.pid || !SVC.includes(o.service)) return stop('closed');
-  // Smart Dispatch V2 en mode réel gère déjà les repas : jamais deux moteurs sur la même commande
-  if (o.service === 'food' && cfg.engine === 'v2' && await isLive(env, cfg)) return stop('v2');
-  if (o.disp && o.disp.pid && (o.disp.until || 0) > now) { await plan(o.disp.until + 1500, 'offer'); return { act: 'running' }; }
-  const due = dueAt(o, now, Math.max(0, +cfg.lead >= 0 && cfg.lead != null ? +cfg.lead : AUTO.lead));
-  if (due === null) return stop('resto');
-  if (due > now) { await plan(due, 'wait'); return { act: 'wait', at: due }; }
-  const A = place(o, 'from'); if (!A) return stop('place');
-  const age = now - Math.max(+o.createdAt || now, +o.sched ? o.sched - 15 * 60e3 : 0, o.prepAt && o.prep ? o.prepAt + (o.prep - 10) * 60e3 : 0);
-  // demande réelle par heure (Speed Driver) : chaque commande comptée UNE fois, par le serveur, taxi et repas séparés (heure de Syrie)
-  const cnt = o.dm ? [] : [db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n')], dm = o.dm ? {} : { dm: 1 };
-  // offre restée sans réponse : ce chauffeur est passé pour ce tour
-  const tried = new Set(o.tried || []); if (o.disp && o.disp.pid) tried.add(o.disp.pid);
-  const S = deps.share || {}; let best = null, L = await around(db, A, o, tried, now, S);
-  // chauffeurs à qui une autre commande est proposée en ce moment
-  const held = S.held = S.held || new Set(L.length ? (await db.query('dlock', [['until', 'GREATER_THAN', now]], 100)).filter(x => x.oid !== oid).map(x => x.id) : []);
-  const pick = async () => { let n = 0; for (const c of L) { if (tried.has(c.id) || held.has(c.id)) continue; if (++n > AUTO.maxTry) break; const e = await eligible(db, c, o, now); if (!e) continue; if (!e.late) { best = e; break; } best = best || e; } }; // refus récent : servi après les autres
-  await pick(); if (!best && !S.live) { S.re = true; L = await around(db, A, o, tried, now, S); await pick(); } // personne avec des positions gardées en mémoire : relecture avant de conclure
-  if (!best) {
-    const wait = retryIn(age); if (!wait) return stop('old');
-    // tous les chauffeurs proches sont passés : nouveau tour dans une minute (la commande ne reste jamais bloquée)
-    const round = tried.size && !o.disp ? now + 60e3 : now + wait, w = [db.up(q, { at: round, why: 'none', since: +o.createdAt || now })];
-    if (tried.size || cnt.length) w.push(db.up('orders/' + oid, { ...(tried.size ? { disp: null, tried: o.disp ? [...tried] : [] } : {}), ...dm }, { updateTime: o._ut }), ...cnt);
-    if (!await db.commit(w)) await plan(now + 5e3, 'conflict');
-    return { act: 'none', at: round };
+/**
+ * Décide pour une ou plusieurs commandes à la fois. Lectures communes, une seule écriture. Rend { id: { act, pid?, until?, at? } }.
+ * notify(pid, o, until, jetons) : notification push au chauffeur choisi.
+ */
+export async function assign(env, deps, list, cfg, again = 0) {
+  const f = deps.fetch || fetch, now = deps.now || Date.now(), db = rest(env, f), out = {}, W = [], lead = cfg.lead != null && +cfg.lead >= 0 ? Math.min(30, +cfg.lead) : AUTO.lead, v2 = cfg.engine === 'v2' && await isLive(env, cfg);
+  const q = (id, at, why, x) => db.up('dq/' + id, { at: Math.round(at), why, ...x }), stop = (id, act) => { W.push(db.rm('dq/' + id)); out[id] = { act }; }, T = [];
+  for (const [id, o] of list) {
+    if (!o || o.status !== 0 || o.pid || !SVC.includes(o.service)) { stop(id, 'closed'); continue; }
+    // Smart Dispatch V2 en mode réel gère déjà les repas : jamais deux moteurs sur la même commande
+    if (o.service === 'food' && v2) { stop(id, 'v2'); continue; }
+    if (o.disp && o.disp.pid && (o.disp.until || 0) > now) { W.push(q(id, o.disp.until + 1500, 'offer')); out[id] = { act: 'running' }; continue; }
+    const due = dueAt(o, now, lead); if (due === null) { stop(id, 'resto'); continue; }
+    if (due > now) { W.push(q(id, due, 'wait')); out[id] = { act: 'wait', at: due }; continue; }
+    if (!place(o, 'from')) { stop(id, 'place'); continue; }
+    const tried = new Set(o.tried || []); if (o.disp && o.disp.pid) tried.add(o.disp.pid); // offre restée sans réponse : ce chauffeur est passé pour ce tour
+    T.push({ id, o, tried, age: now - Math.max(+o.createdAt || now, +o.sched ? o.sched - 15 * 60e3 : 0, o.prepAt && o.prep ? o.prepAt + (o.prep - lead) * 60e3 : 0) });
   }
-  const lock = best.lock;
-  const until = now + Math.max(15, Math.min(120, +cfg.offerSec || AUTO.offerSec)) * 1000;
-  const ok = await db.commit([
-    db.up('orders/' + oid, { disp: { pid: best.id, until, srv: 1 }, tried: [...tried], ...dm }, { updateTime: o._ut }),
-    db.up('dlock/' + best.id, { oid, until }, lock ? { updateTime: lock._ut } : { exists: false }),
-    db.up(q, { at: until + 1500, why: 'offer' }), db.up(`pushlog/${oid}_offer_${best.id}_${until}`, { at: now }, { exists: false }), ...cnt]); // pushlog : notification envoyée une seule fois
-  // commande acceptée, annulée, ou chauffeur choisi au même instant pour une autre course : rien n'est écrit, on recommence
-  if (!ok) { if ((opt.again || 0) < 4) return autoOne(env, deps, oid, { ...opt, o: null, again: (opt.again || 0) + 1 }); await plan(now + 5e3, 'conflict'); return { act: 'conflict' }; }
-  held.add(best.id); if (deps.notify) await deps.notify(best.id, o, until, best.push).catch(e => console.log('push', e.message));
-  return { act: 'offer', pid: best.id, until };
+  if (T.length) {
+    // candidats : les plus proches de chaque commande, sans ceux qui ont déjà une offre en cours ; 15 chauffeurs au plus par vérification groupée
+    let [[pros, live], held] = await Promise.all([online(db, now), locked(db, now)]); const seen = new Set(), used = new Set(), M = new Map(), G = p => M.get(p) || null;
+    // deps.free : chauffeur qui vient de finir sa course (sa fiche le dit encore occupé ; les commandes elles-mêmes sont vérifiées plus bas)
+    const tour = () => { const V = deps.free ? pros.map(p => p.id === deps.free ? { ...p, busy: false } : p) : pros; T.forEach(x => { x.L = rank(x.o, V, now).filter(c => !x.tried.has(c.id) && (!held(c.id) || (x.o.disp && x.o.disp.pid === c.id))); }); }; tour();
+    if (!live && now - POS.at > 3e3 && T.some(x => !x.L.length)) { [pros, live] = await online(db, now, true); tour(); } // personne avec les fiches gardées en mémoire : relecture avant de conclure
+    for (let turn = 0; turn < 3; turn++) {
+      const N = T.filter(x => !x.best), U = new Map(), want = new Map(), per = Math.max(2, Math.min(4, Math.floor(15 / Math.max(1, N.length)))); if (turn && deps.room && !deps.room(12)) break;
+      for (const x of N) { let n = 0; for (const c of x.L) { if (seen.has(c.id) || (!U.has(c.id) && U.size >= 15)) continue; if ((want.get(c.id) || 0) >= per && N.length > 1) continue; U.set(c.id, c.p); want.set(c.id, (want.get(c.id) || 0) + 1); if (++n >= per) break; } }
+      if (!U.size) break;
+      const ids = [...U.keys()], fl = [...new Set(ids.map(i => U.get(i).fleet).filter(Boolean))], Q = [...ids.flatMap(i => ['dlock/' + i, 'pos/' + i, 'push/' + i]), ...fl.map(i => 'fleetperm/' + i), ...ids.filter(i => U.get(i).fleet).map(i => 'fdsvc/' + i)];
+      // vérification en direct : verrou, position précise, jetons de notification, droits de la flotte ; et les commandes elles-mêmes
+      // (jamais une course de taxi et une livraison en même temps)
+      const [g, act] = await Promise.all([db.many(Q), active(db, ids)]), busy = new Set(act.map(x => x.pid)); Q.forEach(p => M.set(p, g(p)));
+      for (const x of N) {
+        const { id, o } = x, A = place(o, 'from'); let best = null;
+        for (const c of x.L) {
+          if (!U.has(c.id) || used.has(c.id) || busy.has(c.id)) continue; const l = G('dlock/' + c.id); if (l && l.until > now && l.oid !== id) continue;
+          if (c.p.fleet && !svcState(c.p, G('fleetperm/' + c.p.fleet), G('fdsvc/' + c.id))[o.service].on) continue;
+          const P = G('pos/' + c.id), km = P && inZone(P) && now - (+P.at || 0) < AUTO.stale ? hav(P, A) : c.km, k = km + c.k - c.km; if (km > (+c.p.rad || 5)) continue;
+          if (!best || k < best.k) best = { id: c.id, k, l };
+        }
+        if (best) { x.best = best; used.add(best.id); }
+      }
+      ids.forEach(i => seen.add(i));
+    }
+    const offers = [];
+    for (const x of T) {
+      const { id, o, best } = x;
+      // demande réelle par heure (Speed Driver) : chaque commande comptée UNE fois, par le serveur, taxi et repas séparés (heure de Syrie)
+      const cnt = o.dm ? null : `demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, dm = o.dm ? {} : { dm: 1 };
+      if (best) { const until = now + AUTO.offerSec * 1000; offers.push({ x, pid: best.id, until, cnt, W: [
+        db.up('orders/' + id, { disp: { pid: best.id, until, srv: 1 }, tried: [...x.tried], ...dm }, { updateTime: o._ut }), db.up('dlock/' + best.id, { oid: id, until }, best.l ? { updateTime: best.l._ut } : { exists: false }),
+        q(id, until + 1500, 'offer'), db.up(`pushlog/${id}_offer_${best.id}_${until}`, { at: now }, { exists: false })] }); continue; } // pushlog : notification envoyée une seule fois
+      const wait = retryIn(x.age); if (!wait) { stop(id, 'old'); continue; }
+      // d'autres chauffeurs proches pas encore vérifiés : on les essaie au passage suivant ; tous sont passés : nouveau tour dans une minute (jamais bloquée)
+      const more = x.L.some(c => !seen.has(c.id)), round = more ? now + 5e3 : x.tried.size && !o.disp ? now + 60e3 : now + wait, set = x.tried.size && !more;
+      offers.push({ x, none: round, cnt, W: [q(id, round, 'none', { since: +o.createdAt || now }), ...(set || cnt ? [db.up('orders/' + id, { ...(set ? { disp: null, tried: o.disp ? [...x.tried] : [] } : {}), ...dm }, { updateTime: o._ut })] : [])] });
+    }
+    const count = L => { const C = {}; L.forEach(b => { if (b.cnt) C[b.cnt] = (C[b.cnt] || 0) + 1; }); return Object.entries(C).map(([p, n]) => db.inc(p, 'n', n)); }, won = [];
+    // cas normal : tout part en une écriture ; si une commande a changé entre-temps (acceptée, annulée, chauffeur pris), chacune est réessayée seule
+    if (await db.commit([...W, ...offers.flatMap(b => b.W), ...count(offers)])) won.push(...offers);
+    else { if (W.length) await db.each(W); if (offers.length > 1) for (const b of offers) { if (deps.room && !deps.room(3)) break; if (await db.commit([...b.W, ...count([b])])) won.push(b); } }
+    won.forEach(b => { if (b.pid) LCK.m.set(b.pid, b.until); out[b.x.id] = b.none ? { act: 'none', at: b.none } : { act: 'offer', pid: b.pid, until: b.until }; });
+    if (deps.notify) await Promise.all(won.filter(b => b.pid).map(b => deps.notify(b.pid, b.x.o, b.until, G('push/' + b.pid)).catch(e => console.log('push', e.message))));
+    const lost = offers.filter(b => !won.includes(b)); if (!lost.length) return out;
+    // rien n'a été écrit pour celles-ci : relues puis réessayées tout de suite (4 fois au plus), sinon dans 5 s
+    if (again < 4 && (!deps.room || deps.room(8))) { POS.at = 0; LCK.at = 0; const R = await db.many(lost.map(b => 'orders/' + b.x.id)); return { ...out, ...await assign(env, deps, lost.map(b => [b.x.id, R('orders/' + b.x.id)]), cfg, again + 1) }; }
+    await db.each(lost.map(b => q(b.x.id, now + 5e3, 'conflict'))); lost.forEach(b => { out[b.x.id] = { act: 'conflict' }; }); return out;
+  }
+  if (W.length) await db.each(W); return out;
+}
+/** Une commande, tout de suite (événement envoyé par une appli). */
+export async function autoOne(env, deps, oid, opt = {}) {
+  const db = rest(env, deps.fetch || fetch), cfg = await conf(db, deps.now || Date.now()); if (!isAuto(cfg)) return { act: 'off' };
+  const o = opt.o && opt.o._ut ? { ...opt.o, id: oid } : await db.get('orders/' + oid); return (await assign(env, deps, [[oid, o]], cfg))[oid];
 }
 
 /** Attribution éteinte : la demande réelle est quand même comptée une fois par commande (taxi et repas séparés), pour les statistiques. */
@@ -144,27 +175,25 @@ export async function countDemand(env, deps, o) {
   return db.commit([db.up(`pushlog/${o.id}_dm`, { at: Date.now() }, { exists: false }), db.inc(k, 'n')]); // la commande elle-même n'est pas touchée
 }
 
-/** Chaque minute : commandes arrivées à échéance ; toutes les 10 minutes : commandes oubliées (événement perdu) et vraie heure de pointe. */
+/**
+ * Passage planifié (deux par minute) : commandes arrivées à échéance, max à la fois, les plus en retard d'abord.
+ * sweep : contrôle des commandes dont l'événement s'est perdu (réseau coupé, ancienne version de l'appli, mise à jour du service).
+ */
 export async function autoTick(env, deps = {}) {
-  let calls = 0; const f0 = deps.fetch || fetch, f = (...a) => { calls++; return f0(...a); }, clock = () => deps.now || Date.now(), db = rest(env, f), out = { done: 0 };
-  deps = { ...deps, fetch: f }; // offre gratuite : 50 requêtes par passage au plus ; le reste attend la minute suivante
-  if (!await isAuto(env, await conf(db, clock()))) return { off: true };
-  const min = Math.floor(clock() / 60e3), maxN = deps.max || 6, maxC = deps.calls || 32; let n = 0;
-  if (deps.sweep || (min % 10 === 0 && !deps.noSweep)) {
-    const now = clock(), L = await db.query('orders', [['status', 'EQUAL', 0], ['service', 'IN', SVC]], 60), young = L.filter(o => !o.pid && now - Math.max(+o.createdAt || 0, +o.sched || 0) < 3 * 3600e3);
-    if (young.length) await db.each(young.map(o => db.up('dq/' + o.id, { at: now, why: 'sweep' }, { exists: false })));
-    out.sweep = young.length;
-    // heure de pointe : seulement si au moins 3 commandes attendent réellement un chauffeur depuis plus de 90 s
-    const wait = young.filter(o => !(o.disp && o.disp.until > now) && (dueAt(o, now) || Infinity) <= now && now - (+o.createdAt || now) > 90e3);
-    if (wait.length >= 3) { await db.commit([db.up('rush/now', { at: now, vil: String(wait[0].from || '').slice(0, 60) })]); out.rush = wait.length; }
-  }
-  for (let pass = 0; pass < (deps.passes || 2); pass++) {
-    if (pass) await (deps.sleep || (ms => new Promise(r => setTimeout(r, ms))))(28e3);
-    // offre gratuite (10 ms de calcul, 50 requêtes) : peu de commandes par passage ; les plus en retard d'abord, les autres au passage suivant
-    const share = {}, L = (await db.query('dq', [['at', 'LESS_THAN_OR_EQUAL', clock()]], 40)).sort((a, b) => a.at - b.at); if (!L.length) continue;
-    // commandes lues en une fois ; celles déjà acceptées, terminées ou annulées sortent de la file en une seule écriture
-    const G = await db.many(L.map(x => 'orders/' + x.id)), gone = L.filter(x => { const o = G('orders/' + x.id); return !o || o.status !== 0 || o.pid; }); if (gone.length) await db.commit(gone.map(x => db.rm('dq/' + x.id)));
-    for (const x of L) { if (gone.includes(x)) continue; if (calls > maxC || n++ >= maxN) { out.left = true; return out; } try { await autoOne(env, { ...deps, share }, x.id, { o: G('orders/' + x.id) }); out.done++; } catch (e) { console.log('auto', e.message); } }
-  }
-  return out;
+  let calls = 0; const f0 = deps.fetch || fetch, f = (...a) => { calls++; return f0(...a); }, now = deps.now || Date.now(), db = rest(env, f), maxC = deps.calls || 45, max = deps.max || 6, out = { done: 0 };
+  const d = { ...deps, fetch: f, room: n => calls + n <= maxC }; // offre gratuite : 50 requêtes par exécution au plus ; le reste attend le passage suivant
+  const cfg = await conf(db, now); if (!isAuto(cfg)) return { off: true };
+  if (deps.sweep) Object.assign(out, await sweep(db, now));
+  // chauffeur qui vient de se libérer (deps.free) : on prend aussi les commandes en attente d'un nouvel essai, la plus ancienne d'abord
+  const Q = await db.query('dq', [['at', 'LESS_THAN_OR_EQUAL', deps.free ? now + 5 * 60e3 : now]], deps.free ? 12 : max), L = deps.free ? Q.filter(x => x.at <= now || x.why === 'none').sort((a, b) => (a.since || a.at) - (b.since || b.at)).slice(0, max) : Q; if (!L.length) return out;
+  const G = await db.many(L.map(x => 'orders/' + x.id)), r = await assign(env, d, L.map(x => [x.id, G('orders/' + x.id)]), cfg); out.done = Object.keys(r).length; out.offers = Object.values(r).filter(x => x.act === 'offer').length; return out;
 }
+/** Commandes ouvertes absentes de la file : remises dans la file. Heure de pointe : seulement si au moins 3 commandes attendent vraiment depuis plus de 90 s. */
+export async function sweep(db, now) {
+  const S = ['pid', 'service', 'createdAt', 'sched', 'disp', 'rid', 'rstatus', 'prepAt', 'prep', 'from'], L = await db.query('orders', [['status', 'EQUAL', 0], ['service', 'IN', SVC]], 200, S).catch(() => db.query('orders', [['status', 'EQUAL', 0]], 300, S)), y = L.filter(o => SVC.includes(o.service) && !o.pid && now - Math.max(+o.createdAt || 0, +o.sched || 0, +o.prepAt || 0) < 3 * 3600e3), out = { sweep: y.length };
+  const w = y.filter(o => !(o.disp && o.disp.until > now) && (dueAt(o, now) || Infinity) <= now && now - (+o.createdAt || now) > 90e3), rush = w.length >= 3 ? [db.up('rush/now', { at: now, vil: String(w[0].from || '').slice(0, 60) })] : [];
+  if (rush.length) out.rush = w.length;
+  if (y.length) await db.each([...y.map(o => db.up('dq/' + o.id, { at: now, why: 'sweep' }, { exists: false })), ...rush]); return out;
+}
+/** Contrôle séparé des passages d'attribution (tâche planifiée toutes les 2 minutes). */
+export async function autoSweep(env, deps = {}) { const db = rest(env, deps.fetch || fetch), now = deps.now || Date.now(); return isAuto(await conf(db, now)) ? sweep(db, now) : { off: true }; }

@@ -1112,8 +1112,9 @@ service cloud.firestore {
     match /config/{id} {
       allow read: if true;
       // réglages sensibles (maintenance, contrats, tarifs et commissions, tarifs par ville, limite et calcul des espèces, Smart Dispatch) :
-      // propriétaire seulement ; les employés autorisés les consultent. L'attribution automatique (auto) et le mode réel V2 (liveOn) ne
-      // s'allument que par le serveur, qui vérifie le compte et scelle le réglage (workers/dispatch/guard.js) ; ici on peut seulement éteindre.
+      // propriétaire seulement ; les employés autorisés les consultent. L'attribution automatique est allumée tant que le
+      // propriétaire ne l'éteint pas (auto = false). La rallumer, ou allumer le mode réel V2 (liveOn), passe par le serveur, qui vérifie le compte
+      // et scelle le réglage (workers/dispatch/guard.js).
       // support : compte de paiement (Sham Cash) et contacts officiels, affichés à tous les clients
       function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch']; }
       // espèces : la date de la nouvelle formule (grpFrom) est fixée une seule fois ; elle ne peut plus bouger, donc aucun ancien solde n'est recalculé
