@@ -4,12 +4,14 @@
 # Usage : python3 scripts/build_test.py <dossier> essai.json
 #   essai.json : {"firebase": {apiKey, authDomain, projectId, …}, "sec_url": "https://speed-essai.<compte>.workers.dev", "owner_uid": "…"}
 # Étapes complètes : docs/TESTS-TELEPHONES.md. Rien n'est publié par ce script.
-import json, os, re, shutil, subprocess, sys, tempfile
+import json, os, re, shutil, subprocess, sys, tempfile, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if len(sys.argv) < 3: sys.exit(__doc__ or 'usage : build_test.py <dossier> essai.json')
-out, C = os.path.abspath(sys.argv[1]), json.load(open(sys.argv[2], encoding='utf-8')); F = C['firebase']; PROD = ['osgo-soueida', 'api.speedsweida.com', 'topup.speedsweida.com', '463208514442']
+out, C = os.path.abspath(sys.argv[1]), json.load(open(sys.argv[2], encoding='utf-8')); F = C.get('firebase') or {}; PROD = ['osgo-soueida', 'api.speedsweida.com', 'topup.speedsweida.com', '463208514442']
 if any(p in json.dumps(C) for p in PROD): sys.exit('REFUSÉ : essai.json contient une adresse ou un projet de PRODUCTION.')
-if not (F.get('apiKey') and F.get('projectId') and str(C.get('sec_url', '')).startswith('https://')): sys.exit('essai.json incomplet (firebase.apiKey, firebase.projectId, sec_url).')
+DEMO = C.get('demo') is True  # sans base : chaque téléphone garde ses propres données fictives (écrans, clavier, arabe, carte, GPS)
+if DEMO: F, C = {'apiKey': ''}, {**C, 'sec_url': '', 'owner_uid': ''}
+if not DEMO and not (F.get('apiKey') and F.get('projectId') and str(C.get('sec_url', '')).startswith('https://')): sys.exit('essai.json incomplet (firebase.apiKey, firebase.projectId, sec_url).')
 tmp = tempfile.mkdtemp(); src = os.path.join(tmp, 's'); shutil.copytree(R, src, ignore=shutil.ignore_patterns('.git', 'node_modules', '_site', 'app-android', 'app-ios'))
 p = os.path.join(src, 'js/config.js'); s = open(p, encoding='utf-8').read()
 s = re.sub(r'export const FIREBASE = \{.*?\};', lambda m: 'export const FIREBASE = ' + json.dumps(F) + ';', s, flags=re.S)
@@ -19,13 +21,25 @@ s = re.sub(r'^\s*//.*$', '', s, flags=re.M); open(p, 'w', encoding='utf-8').writ
 BAN = '<div style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#b00020;color:#fff;font:700 11px/16px system-ui;text-align:center;pointer-events:none">ESSAI · نسخة تجريبية · TEST</div>'
 for f in ('index.html', 'support.html'):
     q = os.path.join(src, f); h = open(q, encoding='utf-8').read().replace('</body>', BAN + '</body>', 1).replace('<head>', '<head>\n<meta name="robots" content="noindex,nofollow">', 1); open(q, 'w', encoding='utf-8').write(h)
-subprocess.run([sys.executable, os.path.join(src, 'scripts/build_site.py'), out, 'essai'], check=True)
+subprocess.run([sys.executable, os.path.join(src, 'scripts/build_site.py'), out, 'essai' + str(int(time.time()))], check=True)
+for f in ('rules.html', 'CNAME'):  # page des règles de production, nom de domaine
+    if os.path.exists(os.path.join(out, f)): os.remove(os.path.join(out, f))
 bad = []
 for d, _, L in os.walk(out):
     if '/vendor' in d: continue
     for f in L:
         if f.endswith(('.js', '.html', '.json', '.webmanifest')):
             t = open(os.path.join(d, f), encoding='utf-8', errors='ignore').read(); bad += [f'{f} : {x}' for x in PROD[1:] if x in t] + ([f'{f} : projet de production'] if re.search(r'projectId["\']?\s*:\s*["\']osgo-soueida', t) else [])
+# service Cloudflare d'essai : même code, autre projet, autre nom (jamais speed-security)
+if len(sys.argv) > 3 and not DEMO:
+    w = os.path.abspath(sys.argv[3]); shutil.rmtree(w, ignore_errors=True); os.makedirs(w)
+    for d in ('workers', 'js'): shutil.copytree(os.path.join(src, d), os.path.join(w, d))
+    for d, _, L in os.walk(os.path.join(w, 'workers')):
+        for f in L:
+            q = os.path.join(d, f); t = open(q, encoding='utf-8', errors='ignore').read(); t2 = t.replace('osgo-soueida', F['projectId']); open(q, 'w', encoding='utf-8').write(t2) if t2 != t else None
+    q = os.path.join(w, 'workers/security/wrangler.toml'); t = open(q, encoding='utf-8').read(); t = t.replace('name = "speed-security"', 'name = "speed-essai"'); t = re.sub(r'API_KEY = "[^"]*"', 'API_KEY = ' + json.dumps(F['apiKey']) + '\nPROJECT = ' + json.dumps(F['projectId']) + '\nEXTRA_ORIGIN = ' + json.dumps(C.get('origin', '')), t)
+    if 'name = "speed-essai"' not in t or 'speed-security"' in t.split('[vars]')[0].split('compatibility_date')[0]: sys.exit('REFUSÉ : service d’essai mal nommé.')
+    open(q, 'w', encoding='utf-8').write(t)
 shutil.rmtree(tmp, ignore_errors=True)
 if bad: shutil.rmtree(out, ignore_errors=True); sys.exit('REFUSÉ, adresse de production trouvée : ' + ', '.join(sorted(set(bad))[:8]))
-print('Version d’essai prête :', out, '· projet', F['projectId'])
+print('Version d’essai prête :', out, '· projet', F.get('projectId') or 'aucun (démonstration)')

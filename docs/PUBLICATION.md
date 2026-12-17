@@ -1,36 +1,42 @@
 # Publication de la version finale
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. Après la publication, **l'attribution automatique, le regroupement V2 et la formule des espèces sont éteints**.
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé.
 
-> **Point de départ.** #68 a été fusionnée dans `main` le 16/12/2026 à 22 h 50. Sa première version de l'attribution automatique est **allumée par défaut**.
-> La version finale la remplace par un seul système, éteint par défaut. À sa publication, l'attribution par le serveur s'arrête donc et les téléphones reprennent l'envoi,
-> jusqu'à ce que le propriétaire coche la case. Les offres déjà envoyées restent valables jusqu'à leur fin.
+**État après publication, sans rien cocher :** attribution automatique **allumée, comme aujourd'hui** ; regroupement V2 **en simulation seulement, mode réel verrouillé** ; nouvelle formule des espèces **éteinte**.
 
-## Ordre
-1. **Sauvegarde.** GitHub › Actions › « Sauvegarde » (`backup.yml`). Noter le commit en ligne (`126e47c`, soit #68, au 16/12/2026). La branche `retour/avant-68` pointe sur `897d02e`, la version d'avant.
-2. **Règles Firebase.** Ouvrir `speedsweida.com/rules.html` et la console Firebase : noter la version en ligne. Garder une copie. Si elle est plus récente que v29, s'arrêter et comparer.
-3. **Fusionner la version finale.** GitHub publie alors seul le site et le service `speed-security`, après ses tests. À faire à une heure creuse.
-4. **Publier les règles v30**, copiées depuis `firestore.rules`. Elles acceptent les anciennes pages encore ouvertes.
-5. **Contrôles** (30 min) : une commande de taxi et une de repas, suivi, messagerie, Speed Admin, page Surveillance.
-6. **Finances**, plus tard et séparément : fusionner la branche des finances. Aucun montant dû ne change à la fusion.
-
-Les règles v30 peuvent passer avant ou après le site. Entre les deux, rien ne casse ; seule la protection « propriétaire seulement » attend.
-
-## Trois interrupteurs indépendants
-| Interrupteur | Où | Effet | Arrêt |
+## Ordre exact
+| # | Étape | Qui | Durée |
 |---|---|---|---|
-| Attribution automatique | Speed Admin › Smart Dispatch, case « Attribution automatique » | Le serveur propose taxis et repas | Décocher : une minute au plus, les téléphones reprennent |
-| Regroupement V2 réel | Verrouillé : variable `DISPATCH_LIVE` absente du service | Aucun aujourd'hui | Déjà éteint |
-| Formule des espèces | Speed Admin › Espèces (branche finances) | Nouvelles commandes seulement | Définitif : ne l'activer qu'après vérification |
+| 1 | **Sauvegarde** : GitHub › Actions › « Sauvegarde ». Version en ligne à noter : `126e47c` (#68) | Claude, après accord | 5 min |
+| 2 | **Copie des règles en ligne** : console Firebase › Firestore › Règles, tout copier dans un fichier. `speedsweida.com/rules.html` doit dire v29 ; sinon s'arrêter | propriétaire | 2 min |
+| 3 | **Fusionner #70**, à une heure creuse | accord écrit | 1 min |
+| 4 | Le service `speed-security` s'installe seul, puis le site après les tests | automatique | 30 à 40 min |
+| 5 | **Contrôles** ci-dessous | propriétaire | 15 min |
+| 6 | **Publier les règles v30**, seulement quand le nouveau site est en ligne : `speedsweida.com/rules.html`, Copier, Ouvrir la console, Publier | accord séparé | 2 min |
+| 7 | Vérifier que `rules.html` affiche v30 en vert, puis un employé de flotte et le propriétaire ouvrent Speed Fleet | propriétaire | 5 min |
+| 8 | Plus tard : fusionner #72 (finances). Aucun montant ne change à la fusion | accord séparé | 1 min |
+| 9 | Plus tard encore : Speed Admin › Espèces › « Activer le calcul unique » | propriétaire | 1 min |
 
-Allumer l'attribution automatique d'abord une heure, aux heures creuses, avec l'équipe présente. Regarder : commandes sans offre, durée de recherche, Cloudflare › Metrics (calcul sous 10 ms), lectures Firebase.
+**Pourquoi les règles passent après le site :** v30 interdit à un employé de flotte sans le droit « Comptes » de lire directement les commandes et les finances. Le nouveau site passe par le serveur ; l'ancien, non. Publier v30 avant lui laisserait ces employés devant un écran vide. Dans l'ordre ci-dessus, personne n'est coupé. Un onglet Speed Fleet ouvert depuis la veille se recharge à la prochaine ouverture.
+
+## Attribution automatique : aucun paramètre à convertir
+- Même réglage qu'en production (`config/dispatch.auto`), même sens : absent ou vrai = allumée, faux = éteinte. La publication ne l'écrit pas.
+- Une offre envoyée par #68 reste valable jusqu'à sa fin ; la nouvelle version prend ensuite la suite sans reproposer le même chauffeur. Une course acceptée n'est jamais touchée.
+- Pendant l'installation, les téléphones gardent leur rôle de secours.
+
+## Contrôles après l'étape 4
+1. Un taxi, Speed Admin fermé : offre en moins de 10 s. 2. Un repas, 20 min de préparation : offre environ 10 min avant. 3. Speed Admin › Smart Dispatch : case cochée, V2 non réel. 4. Espèces : mêmes montants qu'avant. 5. Cloudflare › speed-security › Metrics : calcul sous 10 ms, aucune erreur « exceeded ».
 
 ## Retour en arrière
-- Attribution : décocher la case.
-- Site : GitHub › Actions › « Retour » (`rollback.yml`), version précédente.
-- Service `speed-security` : Cloudflare › Deployments › version précédente › Rollback.
-- Règles : republier la copie gardée à l'étape 2.
-- Les commandes en cours ne sont pas touchées : les nouveaux champs (`dm`) et collections (`dq`, `dlock`) sont ignorés par l'ancienne version.
+| Partie | Comment |
+|---|---|
+| Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent en une minute |
+| Règles | **en premier** si l'on revient à l'ancien site : recoller la copie de l'étape 2, Publier |
+| Site | GitHub › Actions › « Revenir à une version précédente », `126e47c` |
+| Service | Cloudflare › speed-security › Deployments › version précédente › Rollback, **puis** Settings › Triggers : une seule tâche `*/2 * * * *` |
+| Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant |
 
-## Surveillance après publication
-La surveillance existante reste active (toutes les 30 min). Pendant 48 h, regarder aussi les erreurs du centre technique et le quota Firebase.
+Les nouveaux champs et collections (`dm`, `dlock`, `grpSw`, `commH`) sont ignorés par l'ancienne version. Après activation de la formule des espèces, ne pas revenir au site d'avant #72 : utiliser la suspension, sinon l'ancien calcul s'applique à l'affichage de toutes les commandes.
+
+## Surveillance
+La surveillance existante reste active. Pendant 48 h, regarder aussi le quota Firebase et le centre technique.

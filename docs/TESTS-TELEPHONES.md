@@ -3,14 +3,35 @@
 Les tests automatiques simulent les téléphones dans un navigateur. **Aucun point de cette page n'a encore été vérifié sur un vrai téléphone.**
 Elle se fait dans une version d'essai : mêmes applis, autre base, aucune vraie commande, aucun vrai solde.
 
-## 1. Préparer la version d'essai (gratuit, une seule fois)
-1. Console Firebase : nouveau projet `speed-essai` (formule Spark, sans carte). Activer Authentication (e-mail et anonyme) et Firestore.
-2. Copier `firestore.rules`, remplacer l'identifiant du propriétaire (`ownerUid`) par celui du compte d'essai, publier **dans `speed-essai` seulement**.
-3. Cloudflare : deuxième service gratuit `speed-essai` avec le code de `workers/security`, la variable `PROJECT = "speed-essai"`, la clé `GCP_SA` **du projet d'essai** et une nouvelle `CODE_KEY`.
-4. Remplir `essai.json`, puis `python3 scripts/build_test.py _essai essai.json`. Le script refuse de construire s'il reste une adresse de production.
-5. Déposer `_essai` sur un projet Cloudflare Pages séparé. Un bandeau rouge « ESSAI » s'affiche en bas de chaque écran : s'il n'y est pas, arrêter.
+## 1. Mettre la version d'essai en ligne (gratuit)
+Le montage est automatique (`.github/workflows/essai.yml`). Il ne démarre que si une branche `essai/…` est envoyée. Autre site (`speed-essai.pages.dev`), autre service (`speed-essai`), autre base ; il s'arrête s'il trouve une adresse de production.
 
-Limite : les notifications quand l'appli est fermée demandent aussi l'envoi Firebase (FCM) du projet d'essai. Les APK publiés sont liés à la production : pour tester un APK, en construire un avec l'adresse d'essai, sans le publier.
+**A. Démonstration, sans aucune préparation.** Chaque téléphone garde ses propres données fictives. Permet d'essayer : clavier, écriture arabe, affichage, carte, GPS du téléphone. Pas les échanges entre deux téléphones, ni les notifications.
+
+**B. Version complète, pour les 19 essais.** À faire une fois par le propriétaire, environ 10 minutes :
+1. `console.firebase.google.com` › Ajouter un projet › nom `speed-essai` › sans Google Analytics. Garder la formule gratuite Spark.
+2. Authentication › Commencer › activer « Adresse e-mail/Mot de passe » et « Anonyme ». Onglet Users › Add user : une adresse et un mot de passe réservés aux essais. Ce sera le propriétaire d'essai.
+3. Firestore Database › Créer une base › région Europe › mode production.
+4. Paramètres du projet › Général › Vos applications › icône Web › nom `essai` › copier le bloc `firebaseConfig`.
+5. Paramètres du projet › Comptes de service › Générer une nouvelle clé privée. Ne l'envoyer à personne.
+6. GitHub › dépôt speed › Settings › Secrets and variables › Actions › New repository secret, trois fois : `ESSAI_FIREBASE_CONFIG` (bloc de l'étape 4), `ESSAI_GCP_SA` (contenu du fichier de l'étape 5), `ESSAI_OWNER_EMAIL` (adresse de l'étape 2).
+7. Prévenir Claude : le site, le service et les règles v30 d'essai se mettent en place seuls.
+
+| Appli | Lien (actif après la mise en ligne) |
+|---|---|
+| Speed Go | `https://speed-essai.pages.dev/?app=go` |
+| Speed Driver | `https://speed-essai.pages.dev/?app=driver` |
+| Speed Store | `https://speed-essai.pages.dev/?app=store` |
+| Speed Fleet | `https://speed-essai.pages.dev/?app=fleet` |
+| Speed Pro | `https://speed-essai.pages.dev/?app=pro` |
+| Speed Support | `https://speed-essai.pages.dev/support.html` |
+| Speed Admin | `https://speed-essai.pages.dev/#gestion-be34863c` |
+
+**Bandeau rouge « ESSAI » en bas de chaque écran : s'il n'y est pas, arrêter.** Ouvrir dans Chrome (Android, Huawei) ou Safari (iPhone), puis « Ajouter à l'écran d'accueil » et accepter position et notifications.
+
+Comptes : s'inscrire dans chaque appli avec une adresse différente, puis valider restaurant, chauffeurs et flotte dans Speed Admin avec le compte propriétaire d'essai.
+
+Limites : les APK publiés sont liés à la production ; ces essais portent sur les applis web installées. Les e-mails de confirmation ne partent pas de la version d'essai.
 
 ## 2. Téléphones
 Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur Android avec Google, Android Huawei, puis iPhone. Noter le modèle et la version.
@@ -39,3 +60,6 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 19 | Cloudflare, service d'essai, Metrics, après une heure d'essais | Calcul sous 10 ms, aucune erreur « exceeded » |
 
 Pour chaque échec : heure exacte, numéro de commande, capture d'écran des deux téléphones.
+
+## Speed Fleet (confidentialité, en plus des 19 essais)
+Avec un employé « Chauffeurs » seulement : il voit les chauffeurs, les courses et les véhicules, **aucun montant**. Lui retirer son droit : il perd l'accès en une minute au plus.
