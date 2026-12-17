@@ -29,7 +29,10 @@ jobs:
           SUB=$(curl -s "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["subdomain"])')
           ESSAI_SEC_URL="https://speed-essai.$SUB.workers.dev" node scripts/essai_firebase.mjs essai.json
       - name: Construire (arrêt si une adresse de production reste)
-        run: python3 scripts/build_test.py _essai essai.json _service
+        run: |
+          K=$(openssl rand -hex 16 | tr a-f A-F); echo "::add-mask::$K"; echo "ESSAI_CODE=$K" >> $GITHUB_ENV
+          export ESSAI_CI_HASH=$(K=$K python3 -c "import os,hashlib;h=lambda s:hashlib.sha256(s.encode()).hexdigest();print(h(h('speed-essai|'+os.environ['K'])))")
+          python3 scripts/build_test.py _essai essai.json _service
       - name: Service d'essai
         if: hashFiles('_service/workers/security/wrangler.toml') != ''
         working-directory: _service/workers/security
@@ -48,3 +51,7 @@ jobs:
           U=https://speed-essai.pages.dev; sleep 15
           for p in / /support /index.html /driver/ '/?app=go'; do S=$(curl -sL -o /tmp/p.html -w '%{http_code}' "$U$p"); echo "$p $S"; [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $p"; exit 1; }; grep -q 'data-app\|js/app.js' /tmp/p.html && exit 1 || true; done
           ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
+      - name: Les sept applis en ligne (bandeau, ouverture, production injoignable)
+        run: |
+          pip install -q playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
+          python3 essai/controle.py https://speed-essai.pages.dev

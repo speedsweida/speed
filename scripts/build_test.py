@@ -16,6 +16,7 @@ tmp = tempfile.mkdtemp(); src = os.path.join(tmp, 's'); shutil.copytree(R, src, 
 p = os.path.join(src, 'js/config.js'); s = open(p, encoding='utf-8').read()
 s = re.sub(r'export const FIREBASE = \{.*?\};', lambda m: 'export const FIREBASE = ' + json.dumps(F) + ';', s, flags=re.S)
 s = re.sub(r"(export const SEC_URL = )'[^']*'", lambda m: m[1] + json.dumps(C['sec_url']), s); s = re.sub(r"(export const TOPUP_URL = )'[^']*'", lambda m: m[1] + json.dumps(C.get('topup_url') or C['sec_url']), s)
+if DEMO: s = re.sub(r"passSha256: '[0-9a-f]{64}'", "passSha256: '" + open(os.path.join(R, 'essai/admin.txt')).read().strip() + "'", s)
 if C.get('owner_uid'): s = re.sub(r"(export const OWNER_UID = )'[^']*'", lambda m: m[1] + json.dumps(C['owner_uid']), s)
 s = re.sub(r'^\s*//.*$', '', s, flags=re.M); open(p, 'w', encoding='utf-8').write(s)
 BAN = '<div style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#b00020;color:#fff;font:700 11px/16px system-ui;text-align:center;pointer-events:none">ESSAI · نسخة تجريبية · TEST</div>'
@@ -32,7 +33,7 @@ for d, _, L in os.walk(out):
 MAPS = 'https://server.arcgisonline.com https://tile.openstreetmap.org https://router.project-osrm.org https://routing.openstreetmap.de https://nominatim.openstreetmap.org https://cdnjs.cloudflare.com'
 FB = '' if DEMO else ' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com ' + C['sec_url']
 CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; font-src 'self' data:; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' blob: https://www.google.com https://maps.google.com; connect-src 'self' data: blob: " + MAPS + FB + "; form-action 'self'; base-uri 'self'; object-src 'none'"
-w = open(os.path.join(R, 'essai/_worker.js'), encoding='utf-8').read().replace('__HASH__', open(os.path.join(R, 'essai/empreinte.txt')).read().strip()).replace("'__CSP__'", json.dumps(CSP))
+w = open(os.path.join(R, 'essai/_worker.js'), encoding='utf-8').read().replace('__HASH__', open(os.path.join(R, 'essai/empreinte.txt')).read().strip()).replace("'__CSP__'", json.dumps(CSP)).replace('__HASHCI__', os.environ.get('ESSAI_CI_HASH', '')).replace('__UNTILCI__', str(int(time.time() * 1000) + 15 * 60000) if os.environ.get('ESSAI_CI_HASH') else '0')
 open(os.path.join(out, '_worker.js'), 'w', encoding='utf-8').write(w)
 # seules les pages passent par le contrôle du code : les fichiers (déjà publics sur GitHub) n'usent pas le quota gratuit partagé avec la production
 json.dump({'version': 1, 'include': ['/', '/__essai', '/index*', '/support*', '/share*', '/legal*', '/diag*', '/go*', '/driver*', '/store*', '/fleet*', '/pro*'], 'exclude': []}, open(os.path.join(out, '_routes.json'), 'w'))
