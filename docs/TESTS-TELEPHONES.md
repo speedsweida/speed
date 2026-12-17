@@ -23,7 +23,7 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 3 | Même essai, appli fermée depuis la liste des applis | Android : notification. iPhone : noter le résultat |
 | 4 | Le client ferme Speed Go juste après la commande | Le chauffeur reçoit quand même l'offre |
 | 5 | Un seul repas, 20 min de préparation, aucun taxi | Offre environ 10 min avant |
-| 6 | Le premier chauffeur refuse, le deuxième ne répond pas | Le suivant tout de suite ; après un silence, 1 min 30 au plus |
+| 6 | Le premier chauffeur refuse, le deuxième ne répond pas | Le suivant tout de suite ; après un silence, 2 min au plus (offre de 60 s comprise) |
 | 7 | Aucun chauffeur en ligne, puis un chauffeur se connecte | La course lui arrive sans intervention |
 | 8 | Attribution à la main pendant la recherche | Le choix de Speed Admin reste |
 | 9 | Chauffeur en livraison, puis demande de taxi | Il ne reçoit pas le taxi |
