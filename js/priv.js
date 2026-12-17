@@ -46,13 +46,16 @@ export function plan(kind, id, D, A, o = {}) {
   if (K.length) { ops.push(['migr', kind + '_' + id, { kind, id, hist: [...((A && A.hist) || []), { at, from: pick(src, K), ...(bad.length ? { diff: bad } : {}) }] }], [kind, id, Object.fromEntries(K.map(k => [k, DEL])), true]); }
   return { ops, bad };
 }
-const all = async (st, c) => { const L = []; let after = null; for (;;) { const p = await st.pageId(c, [], 200, after); L.push(...p); if (p.length < 200) return L; after = p[p.length - 1].id; } };
+// liste complète lue sur le SERVEUR : sans Internet, erreur — jamais la mémoire du téléphone, qui peut être vide ou incomplète
+const all = async (st, c) => { const L = []; let after = null; for (;;) { const p = await st.pageId(c, [], 200, after, true); L.push(...p); if (p.length < 200) return L; after = p[p.length - 1].id; } };
 /** Range toutes les fiches (inventaire complet, sans limite), puis relit la base : « done » n'est posé que s'il ne reste rien. Renvoie { n, bad, rest }. */
 export async function tidy(st, kind, o = {}) {
   const r = { n: 0, bad: [], rest: 0 }, dst = id => kind === 'pros' ? [['pros', id], ['prosx', id], ['proswk', id], ['pos', id]] : [['fleets', id], ['fleetx', id]];
-  for (const d of await all(st, kind)) { if (kind === 'fleets' && !left(kind, d).length) continue;
+  const L0 = await all(st, kind);
+  for (const d of L0) { if (kind === 'fleets' && !left(kind, d).length) continue;
     await st.txn([...dst(d.id), ['migr', kind + '_' + d.id]], D => { const p = plan(kind, d.id, D.slice(0, -1), D[D.length - 1], o); if (p.bad.length && !o.keep) r.bad.push(...p.bad); else if (p.ops.length) r.n++; return p.ops; }); }
-  r.rest = (await all(st, kind)).filter(d => left(kind, d).length).length;
+  const L1 = await all(st, kind), ids = new Set(L1.map(d => d.id)); r.rest = L1.filter(d => left(kind, d).length).length;
+  for (const d of L0) if (!ids.has(d.id) && await st.get(kind, d.id)) throw new Error('liste incomplète : à refaire'); // une fiche a pu être supprimée entre-temps, jamais oubliée
   if (!r.rest) await st.put('privstate', kind, { done: true, at: Date.now(), n: r.n });
   return r;
 }
