@@ -1132,7 +1132,7 @@ service cloud.firestore {
       function grpOk() { return id != 'cash' || (request.method == 'delete' ? oldC('grpFrom', 0) == 0
         : (newC('grpFrom', 0) == oldC('grpFrom', 0) || (oldC('grpFrom', 0) == 0 && nowish(newC('grpFrom', 0))))
           && (newC('grpSw', []) == oldC('grpSw', []) || (oldC('grpFrom', 0) > 0 && newC('grpSw', []) is list && newC('grpSw', []).size() == oldC('grpSw', []).size() + 1
-            && newC('grpSw', [])[0:oldC('grpSw', []).size()] == oldC('grpSw', []) && nowish(newC('grpSw', [])[oldC('grpSw', []).size()])))); }
+            && (oldC('grpSw', []).size() == 0 || newC('grpSw', [])[0:oldC('grpSw', []).size()] == oldC('grpSw', [])) && nowish(newC('grpSw', [])[oldC('grpSw', []).size()])))); }
       allow write: if (own() && isOwner() && grpOk() && (id != 'dispatch' || request.method == 'delete' || (request.resource.data.get('liveOn', false) != true && request.resource.data.get('mode', '') != 'live')))
           || (!own() && (can('settings') || (id == 'billing' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
       // contenus d'aide (guide, conseils, messages, questions) : équipe « assistance » aussi
