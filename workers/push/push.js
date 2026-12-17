@@ -126,7 +126,7 @@ export async function pushEvent(env, deps, tok, b) {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
     // le chauffeur à qui la commande est ou a été proposée signale son refus ou l'expiration : le suivant est cherché tout de suite
     const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
-    // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
+    // attribution automatique par le serveur (taxi et repas) : sans attendre la tâche planifiée
     let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id, { o: Object.assign({ _ut: o._ut }, o) })).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
     if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto }];
     // 1) nouvelle commande pour le restaurant

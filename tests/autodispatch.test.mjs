@@ -28,7 +28,7 @@ function mk() {
 const T0 = 1766000000000, C = { lat: 32.709, lon: 36.5695 }, ENV = { EMU: '1', CODE_KEY: KEY, FS_BASE: 'http://x/v1/projects/x/databases/(default)/documents' };
 const world = (n = 3) => { resetCfg(); const w = mk(); w.sent = []; w.set('config/dispatch', ON); for (let i = 1; i <= n; i++) drv(w, 'd' + i, i * 0.005); return w; };
 const drv = (w, id, off, p = {}, pos = {}) => { w.set('pros/' + id, { status: 'approved', online: true, skills: ['taxi', 'food'], rad: 10, seen: T0, at: 'soueida-centre', ...p }); if (pos) w.set('pos/' + id, { lat: C.lat + off, lon: C.lon, on: true, at: T0, vis: [], ...pos }); };
-const deps = (w, now) => ({ fetch: w.fetch, now, notify: async (pid, o) => { w.sent.push(pid + ':' + o.id); } });
+const deps = (w, now) => ({ fetch: w.fetch, now, sleep: async () => {}, notify: async (pid, o) => { w.sent.push(pid + ':' + o.id); } });
 const taxi = x => ({ service: 'taxi', status: 0, cid: 'c1', from: 'soueida-centre', to: 'shahba', createdAt: T0, no: '0231', total: 7.4, ...x });
 const food = x => ({ service: 'food', status: 0, cid: 'c1', rid: 'r1', rstatus: 'accepted', prep: 25, prepAt: T0, from: 'soueida-centre', to: 'shahba', createdAt: T0 - 60e3, no: '0107', total: 6.4, fee: 1.4, sub: 5, ...x });
 
@@ -46,7 +46,7 @@ t('expiration sans réponse : passage automatique au troisième, sans Speed Admi
 await autoTick(ENV, { ...deps(w, T0 + 102e3), passes: 1 }); o = w.get('orders/t1'); const n1 = o.disp;
 for (let k = 1; k < 6; k++) { ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 102e3 + k * 30e3; w.get('pros/' + d).seen = T0 + 102e3 + k * 30e3; }); await autoTick(ENV, { ...deps(w, T0 + 102e3 + k * 30e3), passes: 1 }); }
 t('tous ont laissé passer : nouveau tour automatique, la commande ne reste jamais bloquée', n1 === null && w.get('orders/t1').disp && ['d1', 'd2', 'd3'].includes(w.get('orders/t1').disp.pid) && w.sent.length >= 4, [n1, w.get('orders/t1')]);
-w.set('orders/t1', { ...w.get('orders/t1'), status: 1, pid: 'd1' }); r = await autoOne(ENV, deps(w, T0 + 400e3), 't1'); t('course acceptée : sortie de la file', r.act === 'closed' && !w.get('dq/t1'), r);
+w.set('orders/t1', { ...w.get('orders/t1'), status: 1, pid: 'd1' }); r = await autoOne(ENV, deps(w, T0 + 400e3), 't1'); t('course acceptée : plus aucune proposition', r.act === 'closed', r);
 
 // ---------- doubles attributions ----------
 w = world(1); w.set('orders/a', taxi({ cid: 'c1' })); w.set('orders/b', taxi({ cid: 'c2' }));
@@ -72,7 +72,7 @@ w = world(2); w.get('pros/d1').refAt = T0 - 60e3; w.set('orders/a', taxi()); t('
 
 // ---------- repas ----------
 w = world(); w.set('orders/f', food({ rstatus: 'new', prep: undefined, prepAt: undefined })); r = await autoOne(ENV, deps(w, T0), 'f'); t('repas pas encore accepté par le restaurant : aucun chauffeur dérangé', r.act === 'resto' && !w.sent.length, r);
-w.set('orders/f', food()); r = await autoOne(ENV, deps(w, T0), 'f'); t('prêt dans 25 min : attente, recherche prévue 10 min avant', r.act === 'wait' && r.at === T0 + 15 * 60e3 && w.get('dq/f').at === r.at && !w.sent.length, r);
+w.set('orders/f', food()); r = await autoOne(ENV, deps(w, T0), 'f'); t('prêt dans 25 min : attente, recherche prévue 10 min avant', r.act === 'wait' && r.at === T0 + 15 * 60e3 && !w.sent.length, r);
 await autoTick(ENV, { ...deps(w, T0 + 14 * 60e3), passes: 1 }); t('14 min après : toujours rien', !w.sent.length);
 ['d1', 'd2', 'd3'].forEach(d => { w.get('pos/' + d).at = T0 + 15 * 60e3; }); await autoTick(ENV, { ...deps(w, T0 + 15 * 60e3), passes: 1 }); t('15 min après (10 min avant la fin) : chauffeur proposé automatiquement', w.sent.join() === 'd1:f', w.sent);
 w = world(); w.set('orders/f', food({ prep: 8 })); t('préparation courte (8 min) : tout de suite', (await autoOne(ENV, deps(w, T0), 'f')).act === 'offer');
@@ -91,12 +91,14 @@ t('course programmée : recherche 15 min avant l’heure', dueAt(taxi({ sched: T
   [s] = await ev('intrus'); t('personne étrangère à la commande : refusée', s === 403); const n = sent.length; z.set('orders/t', { ...z.get('orders/t'), status: 3, pid: 'd2', disp: null }); await ev('d2'); t('fin de course : « وصلت بالسلامة », jamais « صحتين »', sent.length === n + 1 && sent[n].title.includes('وصلت') && !sent[n].text.includes('صحتين'), sent.slice(n)); }
 
 // ---------- coûts, arrêt, file ----------
-w = world(20); w.zero(); await autoTick(ENV, { ...deps(w, 1766000060000 - 1766000060000 % 600000 + 60000), passes: 2, sleep: async () => {} }); t('rien à faire : 3 lectures au plus par passage complet, aucune écriture', w.stat().reads <= 3 && w.stat().writes === 0, w.stat());
+w = world(20); w.zero(); for (let i = 0; i < 720; i++) await autoTick(ENV, deps(w, T0 + i * 120e3)); t('journée sans commande : 720 lectures, 0 écriture (une toutes les 2 minutes)', w.stat().reads === 720 && w.stat().writes === 0, w.stat());
+w = world(0); w.set('orders/a', taxi()); await autoOne(ENV, deps(w, T0), 'a'); w.zero(); for (let i = 1; i < 40; i++) await autoOne(ENV, deps(w, T0 + i * 5e3), 'a'); t('commande qui attend un chauffeur : aucune écriture, quel que soit le nombre d’essais', w.stat().writes === 0, w.stat());
+{ const z = world(3), log = []; z.set('orders/t', taxi()); let sl = 0; await autoOne(ENV, deps(z, T0 - 10e3), 't'); await autoTick(ENV, { ...deps(z, T0), sleep: async ms => { sl += ms; log.push(Math.round(sl / 1000)); } }); t('toutes les applis fermées : la tâche se réveille à l’expiration exacte et propose au suivant', z.sent.join() === 'd1:t,d2:t,d3:t' && log[0] <= 37, [z.sent, log]); }
 w = world(); w.set('config/dispatch', { auto: false }); w.set('orders/a', taxi()); t('interrupteur Speed Admin : arrêt immédiat, commande intacte', (await autoOne(ENV, deps(w, T0), 'a')).act === 'off' && !w.get('orders/a').disp && (await autoTick(ENV, deps(w, T0))).off);
-w = world(); w.set('orders/a', taxi()); await autoTick(ENV, { ...deps(w, T0), sweep: true, passes: 1 }); t('événement perdu (réseau coupé) : la commande est retrouvée par le contrôle périodique', w.sent.length === 1, w.sent);
-w = world(0); for (const k of ['a', 'b']) w.set('orders/' + k, taxi({ createdAt: T0 - 120e3 })); r = await autoTick(ENV, { ...deps(w, T0), sweep: true, passes: 1 }); t('2 commandes en attente : aucune « heure de pointe » annoncée', !w.get('rush/now'), r);
-w.set('orders/c', taxi({ createdAt: T0 - 120e3 })); r = await autoTick(ENV, { ...deps(w, T0), sweep: true, passes: 1 }); t('3 commandes réellement en attente depuis plus de 90 s : heure de pointe signalée', w.get('rush/now') && r.rush === 3, r);
-t('vieille commande : essais de plus en plus espacés, puis arrêt', retryIn(60e3) === 20e3 && retryIn(30 * 60e3) === 60e3 && retryIn(2 * 3600e3) === 300e3 && retryIn(5 * 3600e3) === 0);
+w = world(); w.set('orders/a', taxi()); await autoTick(ENV, { ...deps(w, T0), rush: true, passes: 1 }); t('événement perdu (réseau coupé) : la commande est retrouvée en 2 minutes au plus', w.sent.length === 1, w.sent);
+w = world(0); for (const k of ['a', 'b']) w.set('orders/' + k, taxi({ createdAt: T0 - 120e3 })); r = await autoTick(ENV, { ...deps(w, T0), rush: true, passes: 1 }); t('2 commandes en attente : aucune « heure de pointe » annoncée', !w.get('rush/now'), r);
+w.set('orders/c', taxi({ createdAt: T0 - 120e3 })); r = await autoTick(ENV, { ...deps(w, T0), rush: true, passes: 1 }); t('3 commandes réellement en attente depuis plus de 90 s : heure de pointe signalée', w.get('rush/now') && r.rush === 3, r);
+t('vieille commande : essais de plus en plus espacés, puis arrêt', retryIn(60e3) === 20e3 && retryIn(30 * 60e3) === 120e3 && retryIn(2 * 3600e3) === 360e3 && retryIn(5 * 3600e3) === 0);
 w = world(0); w.set('orders/a', taxi()); r = await autoOne(ENV, deps(w, T0), 'a'); drv(w, 'n', 0.004, { seen: T0 + 20e3 }, { at: T0 + 20e3 }); await autoTick(ENV, { ...deps(w, T0 + 21e3), passes: 1 }); t('aucun chauffeur libre, puis un chauffeur arrive : proposé tout seul', r.act === 'none' && w.sent.join() === 'n:a', [r, w.sent]);
 // 200 commandes, 40 chauffeurs, événements simultanés : jamais deux commandes proposées au même chauffeur
 w = world(0); for (let i = 0; i < 40; i++) drv(w, 'k' + i, (i % 20) * 0.002 + 0.001); for (let i = 0; i < 200; i++) w.set('orders/z' + i, taxi({ cid: 'c' + i }));
@@ -106,10 +108,13 @@ w = world(0); for (let i = 0; i < 12; i++) drv(w, 'k' + i, i * 0.002 + 0.001); f
 await Promise.all(Array.from({ length: 8 }, (_, i) => autoOne(ENV, deps(w, T0), 'z' + i))); await autoTick(ENV, { ...deps(w, T0 + 6e3), passes: 1 });
 { const P = [...w.D].filter(([k, d]) => k.startsWith('orders/') && d.o.disp).map(([, d]) => d.o.disp.pid); t('8 commandes simultanées, 12 chauffeurs : toutes proposées, à 8 chauffeurs différents', P.length === 8 && new Set(P).size === 8, P); }
 // ---------- activation réservée au propriétaire, trois interrupteurs indépendants ----------
-const OFF = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); z.set('orders/a', taxi()); z.zero(); const r1 = await autoOne(ENV, deps(z, T0), 'a'), r2 = await autoTick(ENV, { ...deps(z, T0), sweep: true }); return r1.act === 'off' && r2.off === true && !z.get('orders/a').disp && z.stat().writes === 0; };
-t('après la publication, sans réglage : ÉTEINTE, aucune écriture', await OFF(null));
-t('anciens réglages de simulation : ÉTEINTE', await OFF({ mode: 'sim', engine: 'v2' }));
-t('« auto » écrit à la main par un employé (sans sceau) : ÉTEINTE', await OFF({ auto: true }) && await OFF({ ...ON, offerSec: 99 }) && await OFF({ ...ON, by: 'employe' }));
+const OFF = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); z.set('orders/a', taxi()); z.zero(); const r1 = await autoOne(ENV, deps(z, T0), 'a'), r2 = await autoTick(ENV, deps(z, T0)); return r1.act === 'off' && r2.off === true && !z.get('orders/a').disp && z.stat().writes === 0; };
+const RUN = async c => { const z = world(1); if (c === null) z.D.delete('config/dispatch'); else z.set('config/dispatch', c); z.set('orders/a', taxi()); resetCfg(); return (await autoOne(ENV, deps(z, T0), 'a')).act === 'offer'; };
+t('après la publication, sans réglage : reste ALLUMÉE, comme en production', await RUN(null));
+t('anciens réglages de simulation, sans interrupteur : reste ALLUMÉE', await RUN({ mode: 'sim', engine: 'v2' }) && await RUN({ auto: true }));
+t('éteinte par le propriétaire avant la publication : reste ÉTEINTE', await OFF({ auto: false }) && await OFF(await signed({ auto: false })));
+{ const z = world(2); z.D.delete('config/dispatch'); resetCfg(); z.set('orders/a', { ...taxi(), disp: { pid: 'd1', until: T0 + 30e3, srv: 3, at: T0 - 30e3 } }); z.set('orders/b', { ...taxi({ cid: 'c5' }), status: 1, pid: 'd2' }); z.zero(); await autoTick(ENV, { ...deps(z, T0), passes: 1 }); t('publication pendant une commande : l’offre en cours de #68 et la course commencée ne sont pas touchées', z.stat().writes === 0 && z.get('orders/a').disp.pid === 'd1' && z.get('orders/b').status === 1); await autoTick(ENV, { ...deps(z, T0 + 32e3), passes: 1 }); t('offre de #68 expirée : la nouvelle version prend la suite, sans reproposer le même chauffeur', z.get('orders/a').tried.includes('d1') && !z.sent.includes('d1:a'), z.get('orders/a')); }
+t('mode réel V2 écrit à la main (sans sceau) : reste verrouillé, la production continue', await RUN({ auto: true, mode: 'live', liveOn: true, engine: 'v2' }));
 t('V2 (simulation, ou « réel » verrouillé) n’allume pas l’attribution automatique', await OFF(await signed({ auto: false, mode: 'live', liveOn: true, engine: 'v2' })));
 { const z = world(1); z.set('config/dispatch', await signed({ auto: true, mode: 'live', liveOn: true, engine: 'v2' })); resetCfg(); z.set('orders/f', food({ rstatus: 'ready' })); z.set('orders/x', taxi({ cid: 'c9' }));
   t('V2 verrouillé (aucun DISPATCH_LIVE) : l’attribution automatique garde les repas', (await autoOne(ENV, deps(z, T0), 'f')).act === 'offer'); z.set('orders/f', food({ rstatus: 'ready' })); z.D.delete('dlock/d1'); resetCfg();

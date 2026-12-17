@@ -44,6 +44,9 @@ with sync_playwright() as p:
     A = admin(); a1 = cell(A); d1 = driver(); print('Après une nouvelle commande groupée : attendu', round(want, 2), '| Admin', round(a1 / R, 2), '| Driver', round(d1, 2), '| formule (Fleet, relevé)', round(calc, 2))
     assert abs(a1 / R - want) < .02 and abs(d1 - before_drv - plus) < .02 and abs(calc - want) < .001
     A.screenshot(path='/tmp/money_admin.png'); w = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')")); assert not w.get('cashset') and not w.get('wallets') and all(w['orders'][k] == {**OLD[k]} for k in OLD), 'données modifiées'
+    # suspension par le propriétaire : soldes inchangés ; une commande suivante revient à l'ancien calcul
+    A.click('[data-aa="c-grpsw"]'); A.wait_for_timeout(700); c = json.loads(A.evaluate("localStorage.getItem('osgo-demo-db')"))['config']['cash']; assert c['grpFrom'] == fr and len(c['grpSw']) == 1 and A.locator('#cgrpoff').is_visible(), c
+    assert abs(cell(A) - a1) < 1, 'la suspension a changé un solde'; A.screenshot(path='/tmp/money_pause.png'); print('Suspendu : solde inchangé', round(cell(A) / R, 2))
     A.set_viewport_size({'width': 360, 'height': 740}); A.evaluate("localStorage.setItem('osgo-lang','ar')"); A.close()
     print('errs', errs); b.close(); assert not errs
 print('Argent unifié OK')

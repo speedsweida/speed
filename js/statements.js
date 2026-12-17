@@ -36,7 +36,7 @@ export function initStatements(ctx) {
       const food = o.service === 'food' && o.fee != null;
       // commande téléphone / WhatsApp envoyée par le restaurant : pas de commission sur son montant, seulement sur la livraison (chauffeur)
       const gross = role === 'resto' ? (o.src === 'store' ? 0 : +o.sub || 0) : food ? +o.fee || 0 : (+o.total || 0) + (+o.cdisc || 0) - Math.max(0, +o.tip || 0), tip = role === 'resto' ? 0 : Math.max(0, +o.tip || 0);
-      const rcx = role === 'resto' && ctx.restoComm ? ctx.restoComm(uid) : null, cm = role === 'resto' ? r2(gross * (rcx != null ? rcx : rc) / 100) : split(o, c).speed;
+      const rcx = role === 'resto' && ctx.restoComm ? ctx.restoComm(uid) : null, cm = role === 'resto' ? r2(gross * (rcx != null ? rcx : rc) / 100) : split(o, ctx.commOf ? ctx.commOf(o) : c).speed;
       return { at: o.doneAt, no: o.no || '', svc: o.service, gross: r2(gross + tip), comm: cm, net: r2(gross + tip - cm), wal: o.paid === 'wallet' };
     });
     const sum = f => r2(lines.reduce((a, l) => a + f(l), 0));
