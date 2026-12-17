@@ -81,8 +81,8 @@ async function around(db, A, o, skip, now, S) {
   return L.sort((a, b) => a.km - b.km);
 }
 // ce chauffeur peut-il prendre cette commande ? (G : documents relus à l'instant dans la base)
-function fits(c, o, now, G, K, active) {
-  const p = G('pros/' + c.id), lock = G('dlock/' + c.id); if (lock && lock.until > now && lock.oid !== o.id) return null;
+function fits(c, o, now, G, K, active, over) {
+  const p = G('pros/' + c.id), lock = G('dlock/' + c.id); if (lock && lock.until > now && lock.oid !== o.id && !(over && over(lock))) return null;
   if (!p || p.status !== 'approved' || p.online !== true || p.busy || c.km > (+p.rad || 5) || active.has(c.id)) return null;
   const fl = p.fleet || ''; if (!svcState(p, fl && K ? K('fleetperm/' + fl) : null, fl && K ? K('fdsvc/' + c.id) : null)[o.service].on) return null;
   // « vers la maison » : seulement les courses qui le rapprochent de chez lui (même règle que l'appli)
@@ -98,7 +98,7 @@ function fits(c, o, now, G, K, active) {
 async function propose(db, deps, cfg, L, now, S, busy = new Set()) {
   const R = new Map(), until = now + Math.max(15, Math.min(120, +cfg.offerSec || AUTO.offerSec)) * 1000;
   const W = L.map(o => ({ o, A: place(o, 'from'), tried: new Set([...(o.tried || []), ...(o.disp && o.disp.pid ? [o.disp.pid] : [])]), i: 0, n: 0, best: null, alt: null })).filter(w => w.A || (R.set(w.o.id, { act: 'place' }), false));
-  const ids = new Set(L.map(o => o.id)), held = S.held = S.held || new Set([...busy, ...(await db.query('dlock', [['until', 'GREATER_THAN', now]], 300)).filter(x => !ids.has(x.oid)).map(x => x.id)]);
+  const ids = new Set(L.map(o => o.id)), held = S.held = S.held || new Set([...busy, ...(await db.query('dlock', [['until', 'GREATER_THAN', now]], 300)).filter(x => !ids.has(x.oid) && !(deps.over && deps.over(x))).map(x => x.id)]);
   const search = async T => {
     for (const w of T) { w.C = (await around(db, w.A, w.o, w.tried, now, S)).filter(c => !w.tried.has(c.id) && c.km <= 60); w.i = w.n = 0; }
     for (let round = 0; round < 6; round++) {
@@ -109,7 +109,7 @@ async function propose(db, deps, cfg, L, now, S, busy = new Set()) {
       const F = P.map(id => G('pros/' + id)).filter(p => p && p.fleet), Z = P.filter(id => (G('pros/' + id) || {}).homeOn), K = F.length || Z.length ? await db.many([...new Set(F.map(p => 'fleetperm/' + p.fleet)), ...F.map(p => 'fdsvc/' + p.id), ...Z.map(id => 'prosx/' + id)]) : null;
       // dernière vérification, sur les commandes elles-mêmes : jamais une course de taxi et une livraison en même temps
       const active = new Set((await db.query('orders', P.length === 1 ? [['pid', 'EQUAL', P[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', P], ['status', 'IN', [1, 2]]], P.length * 5, ['pid'])).map(x => x.pid));
-      for (const w of ask) { const e = fits(w.c, w.o, now, G, K, active); if (!e) continue; if (e.late) { w.alt = w.alt || e; continue; } w.best = e; held.add(e.id); } // refus récent : servi après les autres
+      for (const w of ask) { const e = fits(w.c, w.o, now, G, K, active, deps.over); if (!e) continue; if (e.late) { w.alt = w.alt || e; continue; } w.best = e; held.add(e.id); } // refus récent : servi après les autres
     }
     for (const w of T) if (!w.best && w.alt && !held.has(w.alt.id)) { w.best = w.alt; held.add(w.alt.id); }
   };
@@ -177,7 +177,9 @@ export async function autoTick(env, deps = {}) {
     // heure de pointe : seulement si au moins 3 commandes attendent réellement un chauffeur depuis plus de 90 s (signalée toutes les 10 minutes au plus)
     if (!pass && (deps.rush || Math.floor(now / 60e3) % 10 < 2)) { const w = due.filter(x => !x.o.disp && now - (+x.o.createdAt || now) > 90e3); if (w.length >= 3) { await db.commit([db.up('rush/now', { at: now, vil: String(w[0].o.from || '').slice(0, 60) })]); out.rush = w.length; } }
     if (due.length) {
-      const T = due.sort((a, b) => a.at - b.at).slice(0, Math.min(deps.max || AUTO.perPass, AUTO.perRun - out.done)).map(x => x.o), R = await propose(db, deps, cfg, T, now, {}, busy);
+      const T = due.sort((a, b) => a.at - b.at).slice(0, Math.min(deps.max || AUTO.perPass, AUTO.perRun - out.done)).map(x => x.o), M = new Map(all.map(o => [o.id, o])),
+        // refus : la commande n'est plus proposée à ce chauffeur, son verrou ne compte plus ; il peut recevoir une autre commande tout de suite
+        over = l => { const o = M.get(l.oid); return !!o && !(o.disp && o.disp.pid === l.id && (o.disp.until || 0) > now); }, R = await propose(db, { ...deps, over }, cfg, T, now, {}, busy);
       for (const r of R.values()) { if (r.act === 'offer') { out.done++; next = Math.min(next, r.until + 1500); } else next = Math.min(next, now + 30e3); }
       if (due.length > T.length) { out.left = due.length - T.length; next = Math.min(next, now + 10e3); } else delete out.left;
     }
