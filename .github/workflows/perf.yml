@@ -1,0 +1,52 @@
+# Mesure du démarrage des 7 applis (avant / après) : émulateur Firestore avec les vraies règles, réseau et téléphone simulés.
+# Ne publie rien, ne lit ni n'écrit aucune donnée de production. Lancé seulement sur les branches perf/… (ou à la main).
+name: Mesurer les performances
+on:
+  push:
+    branches: ['perf/**']
+    paths: ['js/**', 'css/**', 'index.html', 'support.html', 'sw.js', 'scripts/build_site.py', 'tests/perf/**', '.github/workflows/perf.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: perf-${{ github.ref_name }}
+  cancel-in-progress: true
+env:
+  AVANT: cb978fc806a4c5754704bca05f0881e5bf8e1d8d   # version en ligne le 17/12/2026, au moment du ticket #79
+jobs:
+  mesure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nom: wifi, profils: wifi, google: reel, n: 5 }
+          - { nom: 4g, profils: 4g, google: reel, n: 5 }
+          - { nom: lente, profils: lente, google: reel, n: 3 }
+          - { nom: google-bloque, profils: 4g, google: bloque, n: 1 }
+          - { nom: simultane, profils: pc, google: reel, n: 3, simul: 21 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Construire les deux versions comme à la publication
+        run: |
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null
+          git worktree add /tmp/src-avant $AVANT
+          python3 /tmp/src-avant/scripts/build_site.py /tmp/avant ${AVANT::8}
+          python3 scripts/build_site.py /tmp/apres ${GITHUB_SHA::8}
+      - working-directory: tests
+        run: |
+          npm install --no-audit --no-fund > /dev/null
+          npm install --no-save playwright@1.49.1 --no-audit --no-fund > /dev/null
+          npx playwright install --with-deps chromium > /dev/null
+      - working-directory: tests
+        env: { PROFILS: "${{ matrix.profils }}", GOOGLE: "${{ matrix.google }}", N: "${{ matrix.n }}", SIMUL: "${{ matrix.simul }}", SORTIE: /tmp/perf.json, SHOT: /tmp/shots, BOOT: "1" }
+        run: mkdir -p /tmp/shots && npx firebase emulators:exec --only firestore --project osgo-soueida "node perf/bench.mjs avant=/tmp/avant apres=/tmp/apres"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "perf-${{ matrix.nom }}", path: "/tmp/perf.json\n/tmp/shots", retention-days: 14, if-no-files-found: ignore }
