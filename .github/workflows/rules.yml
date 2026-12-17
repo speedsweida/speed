@@ -78,7 +78,7 @@ jobs:
           - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
           - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts taffich"
-          - "ttaxiauto tarabic tlistfood tupdride tentree tmessage"
+          - "ttaxiauto tarabic tlistfood tupdride tentree tmessage tingr"
           - "tsaisie tgps taudit"
     steps:
       - uses: actions/checkout@v4
