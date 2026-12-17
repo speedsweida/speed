@@ -49,7 +49,7 @@ with sync_playwright() as p:
     D.wait_for_timeout(4000); D.screenshot(path='/tmp/e3.png')
     print('offer card', D.query_selector('[data-a="take"]') is not None)
     # refuse -> warning
-    r=D.query_selector('[data-a="refuse"]')
+    r=D.query_selector('[data-a="refuse"]:visible')
     if r: r.click(); D.wait_for_timeout(400); print('warn', D.query_selector('.refwarn') is not None); D.click('[data-a="refNo"]'); D.wait_for_timeout(300)
     if D.query_selector('.ofacc'): D.screenshot(path='/tmp/offer.png'); D.click('.ofacc')
     db=json.loads(D.evaluate("localStorage.getItem('osgo-demo-db')")); print('after take', [(v['status'],v.get('pid')) for v in db['orders'].values()])
