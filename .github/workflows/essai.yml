@@ -53,5 +53,5 @@ jobs:
           ! grep -rlE "osgo-soueida|api\.speedsweida|topup\.speedsweida|463208514442|https://speedsweida\.com" _essai --include=*.js --include=*.html --include=*.json --include=*.webmanifest
       - name: Les sept applis en ligne (bandeau, ouverture, production injoignable)
         run: |
-          pip install -q playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
+          python3 -m pip install -q --break-system-packages playwright==1.49.1 && python3 -m playwright install --with-deps chromium > /dev/null 2>&1
           python3 essai/controle.py https://speed-essai.pages.dev
