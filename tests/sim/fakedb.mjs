@@ -10,7 +10,7 @@ export function fakeDb(seed = {}) {
   const M = new Map(), B = 'http://fake/v1/projects/p/databases/(default)/documents', cnt = { r: 0, w: 0 }, log = []; let ver = 1;
   const set = (p, d) => M.set(p, { d, v: 'v' + ver++ }), J = (b, s = 200) => ({ ok: s < 400, status: s, json: async () => b, text: async () => JSON.stringify(b) });
   Object.entries(seed).forEach(([p, d]) => set(p, d));
-  const ok1 = (w, d) => { const x = dec(w.value), y = d[w.field.fieldPath]; return w.op === 'IN' ? x.includes(y) : w.op === 'GREATER_THAN' ? typeof y === 'number' && y > x : w.op === 'EQUAL' ? y === x : (() => { throw new Error('opérateur ' + w.op); })(); };
+  const ok1 = (w, d) => { const x = dec(w.value), y = d[w.field.fieldPath]; return w.op === 'IN' ? x.includes(y) : w.op === 'GREATER_THAN' ? typeof y === 'number' && y > x : w.op === 'GREATER_THAN_OR_EQUAL' ? typeof y === 'number' && y >= x : w.op === 'EQUAL' ? y === x : (() => { throw new Error('opérateur ' + w.op); })(); };
   const f = async (u, o = {}) => {
     u = String(u); if (u.includes('accounts:lookup')) return J({ users: [{ localId: JSON.parse(o.body).idToken }] });
     if (!u.startsWith(B)) throw new Error('réseau interdit ' + u);
