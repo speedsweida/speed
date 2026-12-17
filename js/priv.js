@@ -18,9 +18,10 @@ export const joinFleet = (st, uid, fleet, fleetName, fleetCode) => st.batch([['p
 export const leaveFleet = (st, uid, me) => { const p = { fleet: '', fleetName: '', fleetVeh: '' };
   return st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }], ['proswk', uid, { fleet: '' }]]).catch(e => { if (!denied(e)) throw e; return me ? st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }]]) : st.put('pros', uid, p, true); }); };
 /** finances d'une flotte : champs remplacés en entier (une clé retirée d'une liste l'est vraiment) */
-export async function putFin(st, uid, d) {
-  let cur; try { cur = await st.get('fleetx', uid); } catch (e) { if (!denied(e)) throw e; return st.put('fleets', uid, d, true); }
-  return cur ? st.put('fleetx', uid, d, true) : st.put('fleetx', uid, d);
+//  fn(comptes actuels, relus au moment d'écrire) → champs à changer : deux personnes qui notent en même temps ne s'effacent jamais
+export async function putFin(st, uid, fn) {
+  let old = false; try { await st.get('fleetx', uid); } catch (e) { if (!denied(e)) throw e; old = true; }
+  return st.txn(old ? [['fleets', uid]] : [['fleetx', uid], ['fleets', uid]], ([a, b]) => { const d = fn({ ...pick(b || {}, FIN), ...pick(a || {}, FIN) }); return [old ? ['fleets', uid, d, true] : ['fleetx', uid, d, !!a]]; });
 }
 // ---------- rangement des anciennes fiches (Speed Admin, propriétaire, règles v30 en ligne) ----------
 // Une transaction par fiche : source, destinations et archive relues au moment d'écrire ; tout passe, ou rien ne change. Recommencer ne change rien.

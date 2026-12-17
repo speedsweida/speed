@@ -22,9 +22,9 @@ service cloud.firestore {
     function stf(rid, p) { return authed() && rid != '' && exists(/databases/$(db)/documents/staff/$(me()))
       && get(/databases/$(db)/documents/staff/$(me())).data.rid == rid && p in get(/databases/$(db)/documents/staff/$(me())).data.get('perms', []); }
     // employé d'une flotte : droit p (« drivers », « map », « vehicles », « accounts ») donné par le propriétaire de la flotte
-    // flotte supprimée par l'équipe : les anciens employés n'ont plus aucun accès
+    // flotte supprimée, suspendue ou pas encore validée : ses employés n'ont plus aucun accès, comptes compris (le propriétaire de la flotte garde la lecture de ses comptes)
     function fsm(fl) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl
-      && exists(/databases/$(db)/documents/fleets/$(fl)) && !exists(/databases/$(db)/documents/deleted/$(fl)); }
+      && exists(/databases/$(db)/documents/fleets/$(fl)) && get(/databases/$(db)/documents/fleets/$(fl)).data.get('status', '') == 'approved' && !exists(/databases/$(db)/documents/deleted/$(fl)); }
     function fstf(fl, p) { return fsm(fl) && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
     // règlements des chauffeurs : « setok » vérifie et approuve, « setpay » confirme le virement fait à la main ; droits donnés un par un par le propriétaire
     function setR() { return canR('finance') || can('setok') || can('setpay'); }
@@ -564,7 +564,7 @@ service cloud.firestore {
       // le chauffeur ne peut changer ni son statut ni son nom (verrouillé ; l'admin le modifie sur demande)
       // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
       function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
-                                   || get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet; }
+                                   || (get(/databases/$(db)/documents/fleetcodes/$(getAfter(/databases/$(db)/documents/prosx/$(uid)).data.get('fleetCode', '-'))).data.fleet == d.fleet && fleetOn(d.fleet)); } // jamais vers une flotte supprimée ou suspendue
       function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
       // quitter ou changer de flotte : la position GPS et les heures lui sont retirées dans la même opération, sinon tout est refusé
       function freed(c) { return !existsAfter(/databases/$(db)/documents/$(c)/$(uid)) || getAfter(/databases/$(db)/documents/$(c)/$(uid)).data.get('fleet', '') != resource.data.fleet; }

@@ -86,6 +86,7 @@ async function firebaseStore() {
     // données fusionnées ; maj = champs remplacés en entier, DEL = champ (ou document) supprimé
     async txn(refs, fn) { const R = ([c, id]) => F.doc(db, c, id), del = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === DEL ? F.deleteField() : v]));
       return F.runTransaction(db, async tx => { const D = []; for (const r of refs) { const s = await tx.get(R(r)); D.push(s.exists() ? s.data() : null); } const L = fn(D) || []; L.forEach(([c, id, d, up]) => d === DEL ? tx.delete(R([c, id])) : up ? tx.update(R([c, id]), del(d)) : tx.set(R([c, id]), d, { merge: true })); return L.length; }); },
+    watchUid(cb) { return A.onAuthStateChanged(auth, u => cb(u ? u.uid : null)); },
     // droit retiré : copies gardées par ce téléphone effacées avant de recharger la page
     async wipe() { try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch (e) { console.warn('wipe', e && e.code); } },
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },

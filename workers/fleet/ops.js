@@ -4,14 +4,16 @@
 // un nom ou un numéro de client, une adresse précise, ni les données d'une autre flotte.
 // Seule écriture : { veh: { op, v } } — UN véhicule ajouté, retiré ou modifié par un employé « Véhicules », sur la fiche relue (précondition Firebase).
 // Les règles Firebase v30 refusent à ces employés la lecture directe des documents d'origine.
+import { PLD } from '../../js/places.js';
 import { idt, gtoken, PROJECT } from '../security/core.js';
 import { dec } from '../push/push.js';
 import { vehApply } from '../../js/priv.js';
 
+const VIL = new Set(PLD.map(p => p[0])); // villages du catalogue seulement
 const V = ['id', 'plate', 'model', 'type', 'ins', 'reg'], O = ['fleet', 'pid', 'status', 'service', 'from', 'to', 'km', 'createdAt', 'doneAt'];
 const okv = x => typeof x === 'number' ? Number.isFinite(x) : typeof x === 'boolean' || (typeof x === 'string' && x.length <= 80); // valeurs simples et courtes : jamais un objet ni un long texte
 const pick = (o, K) => Object.fromEntries(K.filter(k => okv(o[k])).map(k => [k, o[k]]));
-const place = (o, K) => Object.fromEntries(K.filter(k => typeof o[k] === 'string' && /^[a-z0-9_-]{1,40}$/i.test(o[k])).map(k => [k, o[k]])); // identifiant de village, jamais une adresse
+const place = (o, K) => Object.fromEntries(K.filter(k => VIL.has(o[k])).map(k => [k, o[k]])); // identifiant de village, jamais une adresse
 export const opsFleet = (id, f) => ({ id, name: String(f.name || ''), status: f.status || '', vehicles: (Array.isArray(f.vehicles) ? f.vehicles : []).map(v => pick(v || {}, V)) });
 export const opsOrder = o => ({ ...pick(o, ['id', 'fleet', 'pid', 'status', 'service', 'createdAt', 'doneAt']), km: typeof o.km === 'number' ? o.km : 0, ...([1, 2].includes(o.status) ? place(o, ['from', 'to']) : {}) }); // trajet : seulement pendant la course, et au village près
 
