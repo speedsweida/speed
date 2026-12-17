@@ -18,6 +18,8 @@ with sync_playwright() as p:
         D.click('#phmb'); D.wait_for_timeout(400); assert D.is_visible('#pdrawer'), 'menu'
         D.click('#pdrawer [data-pd="%s"]'%id); D.wait_for_timeout(500); assert D.is_visible('#'+id), id
         D.click('#'+id+' [data-pback]') if D.query_selector('#'+id+' [data-pback]') else D.evaluate("document.querySelector('#v-pro .tabs [data-t=p-map]').click()"); D.wait_for_timeout(400); assert D.is_visible('.drive'), 'retour carte '+id
+    # plus de demande de retrait : Speed verse le solde tous les 7 jours
+    assert not D.query_selector('#wdamt') and not D.query_selector('[data-w="wd"]') and 'كل 7 أيام' in D.inner_html('#pwal') and 'شام كاش' not in D.inner_html('#pwal'), 'retrait supprimé'
     # outils du menu : chacun actionne le bouton d'origine
     tool=lambda k:(D.click('#phmb'),D.wait_for_timeout(400),D.click('#pdrawer [data-dtool="%s"]'%k),D.wait_for_timeout(700))
     s0=D.evaluate("document.querySelector('#pmap').dataset.sty"); tool('sat'); assert D.evaluate("document.querySelector('#pmap').dataset.sty")!=s0, 'satellite / plan'
