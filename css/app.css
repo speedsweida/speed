@@ -1600,7 +1600,8 @@ nav.gnav{display:grid;gap:0}
 #ctrackinfo{line-height:1.5;padding-bottom:6px}
 #ctrackw.tx #ctrackinfo{color:var(--ink);font-size:12.5px;padding-bottom:0;-webkit-line-clamp:3}
 /* petits écrans : carte plus basse et sans dessin, pour que le prix reste visible au-dessus du bouton « Commander » (avant : caché dessous) */
-@media (max-height:740px){#cform.taxi .map,#cform.taxi .map .lmap{height:176px;min-height:176px}#cform.taxi .txveh{display:none}#cform.taxi .price{padding:6px 12px 10px}#cform.taxi #ptot{font-size:26px}}
+@media (max-height:740px){#cform.taxi .map,#cform.taxi .map .lmap{height:176px;min-height:176px}#cform.taxi .txveh{width:78px}#cform.taxi .price{padding:6px 12px 10px}#cform.taxi #ptot{font-size:26px}}
+@media (max-height:600px){#cform.taxi .txveh{display:none}} /* très petit écran : le prix d'abord */
 #v-client .body{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
 
 /* Speed Driver */

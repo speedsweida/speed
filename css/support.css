@@ -71,4 +71,4 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
 body.sdesk{height:var(--vvh,100dvh)}
 @media (max-width:480px){.sdtop{padding:8px 10px}.sdlogo{font-size:16px;gap:5px}.sdlogo img{width:26px;height:26px}.sdtools{gap:5px}.sdtools button{padding:0 8px;font-size:12.5px;min-height:38px}
   .dkhead .dkacts{gap:6px}.dkfoot textarea{min-height:46px}}
-@media (max-width:374px){.sdlogo b{display:none}}
+@media (max-width:374px){.sdlogo{font-size:13.5px;gap:4px}.sdlogo img{width:22px;height:22px}.sdtools{gap:4px}.sdtools button{padding:0 6px;font-size:12px}}
