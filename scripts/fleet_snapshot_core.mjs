@@ -40,10 +40,22 @@ function checkDoc(doc, root, collection) {
   if (doc.fields !== undefined && (!doc.fields || typeof doc.fields !== "object" || Array.isArray(doc.fields))) throw new Error("invalid fields");
   return JSON.parse(canonical(doc));
 }
+function normalizedServerStamp(t){
+  if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
+    throw Error('invalid server timestamp');
+  const [whole,fraction='']=t.slice(0,-1).split('.');
+  // Date is used only to validate the Gregorian calendar, not for comparison:
+  // retain all nine fractional digits and reject normalized/impossible dates.
+  const millis=Date.parse(whole+'Z');
+  if(whole.startsWith('0000-')||!Number.isFinite(millis)||new Date(millis).toISOString().slice(0,19)!==whole)
+    throw Error('invalid server calendar timestamp');
+  return whole+'.'+fraction.padEnd(9,'0');
+}
 async function captureSnapshot({root, scope, readTime, readPage}) {
   checkRoot(root);
   const collections = checkScope(scope);
   if (typeof readTime !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(readTime) || typeof readPage !== "function") throw new Error("pinned read time and adapter required");
+  normalizedServerStamp(readTime); // validate even if every collection is empty
   const result = {};
   for (const collection of collections) {
     const pages = new Set(), names = new Set(), docs = [];
@@ -208,6 +220,7 @@ function planFleetWrites(before) {
   const version = d => {
     if (typeof d.updateTime !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(d.updateTime))
       throw new Error('missing document version');
+    normalizedServerStamp(d.updateTime);
     return {updateTime:d.updateTime};
   };
   return before.collections.fleets.flatMap(fleet => {
@@ -261,12 +274,7 @@ function makePinnedQueryReader({root,scope,readTime,runQuery,pageSize=100}) {
   // Compare exact instants, preserving sub-millisecond precision. The
   // requested point-in-time must be echoed by every response row; a
   // different instant cannot certify a multi-page, multi-collection backup.
-  const instant=t=>{
-    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
-      throw Error('invalid query read time');
-    const [whole,fraction='']=t.slice(0,-1).split('.');
-    return whole+'.'+fraction.padEnd(9,'0');
-  };
+  const instant=normalizedServerStamp;
   if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(readTime)||typeof runQuery!=='function'||!Number.isInteger(pageSize)||pageSize<1||pageSize>500) throw new Error('invalid pinned reader configuration');
   const expectedInstant=instant(readTime);
   return async ({root:requestedRoot,collection,pageToken,readTime:pin})=>{
@@ -365,12 +373,7 @@ const fleetMigrationScope = Object.freeze(['fleets','fleetaccounts','fleetPrivac
   'deleted','ctpl','contracts','ctrsig','onb','ctrlog','ctrend','ctrcnt','pdocs','ids','dsim','dstat']);
 // Normalize server timestamps for the independent inventory/capture comparison.
 function hierarchyVersion(doc, readTime) {
-  const stamp=t=>{
-    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
-      throw Error('invalid hierarchy timestamp');
-    const [whole,fraction='']=t.slice(0,-1).split('.');
-    return whole+'.'+fraction.padEnd(9,'0');
-  };
+  const stamp=normalizedServerStamp;
   const created=stamp(doc.createTime), updated=stamp(doc.updateTime);
   if(created>updated||updated>stamp(readTime))throw Error('hierarchy version outside pinned snapshot');
   return [created,updated];
@@ -381,6 +384,7 @@ async function inventoryHierarchy({root,scope,readTime,listDocuments,listCollect
   let selected=fullDatabase?null:checkScope(scope);
   if(typeof readTime!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(readTime)||
     typeof listDocuments!=='function'||typeof listCollectionIds!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1)throw Error('invalid hierarchy inventory configuration');
+  normalizedServerStamp(readTime);
   let requests=0;
   const collections=[],documents=[],missing=[],versions=[];
   const validSegment=s=>typeof s==='string'&&s.length>0&&s!=='.'&&s!=='..'&&!s.includes('/');
@@ -841,12 +845,7 @@ async function demoFleetMigrationStep({original,current,commitAtomic,captureCurr
   original=JSON.parse(canonical(original));
   current=JSON.parse(canonical(current));
   // Compare fractional seconds without losing Firestore microsecond precision.
-  const stamp=t=>{
-    if(typeof t!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(t))
-      throw Error('invalid migration read time');
-    const [whole,fraction='']=t.slice(0,-1).split('.');
-    return whole+'.'+fraction.padEnd(9,'0');
-  };
+  const stamp=normalizedServerStamp;
   if(stamp(current.readTime)<stamp(original.readTime))throw Error('migration snapshot precedes backup');
   const before=planFleetHierarchyResume(original,current);
   // Validate both inventories, even when resuming an already completed split.
@@ -1097,6 +1096,11 @@ async function snapshotEnvelopeSelfTest() {
   await rejects(()=>run(async()=>({documents:[{...doc,updateTime:"2026-12-16T00:00:00.000001Z"}]})));
   await rejects(()=>run(async()=>({documents:[{...doc,createTime:"2026-12-16T00:00:00.000001Z"}]})));
   await rejects(()=>captureSnapshot({...base,readTime:"invalid",readPage:async()=>({})}));
+  await rejects(()=>captureSnapshot({...base,readTime:"2026-02-29T00:00:00Z",readPage:async()=>({})}));
+  await rejects(()=>captureSnapshot({...base,readTime:"2026-12-16T24:00:00Z",readPage:async()=>({})}));
+  await rejects(()=>run(async()=>({documents:[{...doc,createTime:"2026-04-31T00:00:00Z"}]})));
+  await rejects(()=>run(async()=>({documents:[{...doc,createTime:"0000-01-01T00:00:00Z"}]})));
+  assert(normalizedServerStamp("2024-02-29T23:59:59.123456789Z")==="2024-02-29T23:59:59.123456789");
   await rejects(()=>run(async()=>Object.create({documents:[doc]})));
   const child=name+'/history/b';
   const snapshot=await run(async()=>({documents:[doc]}));
@@ -1163,7 +1167,7 @@ async function emptyLegacyAccountSelfTest(){
 }
 async function selfTest() {
   if(await emptyLegacyAccountSelfTest()!==26)throw Error('empty legacy account fixture count mismatch');
-  if(await snapshotEnvelopeSelfTest()!==14)throw Error('snapshot envelope fixture count mismatch');
+  if(await snapshotEnvelopeSelfTest()!==19)throw Error('snapshot envelope fixture count mismatch');
   if(retiredFleetSelfTest()!==12)throw Error('retired fleet fixture count mismatch');
   if(await demoMigrationStepSelfTest()!==47)throw Error('demo migration step fixture count mismatch');
   if(hierarchyResumeSelfTest()!==16)throw Error('hierarchy resume fixture count mismatch');
