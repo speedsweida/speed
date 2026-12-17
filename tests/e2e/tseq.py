@@ -23,7 +23,7 @@ with sync_playwright() as p:
         C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(300); C.click('#cgrid [data-s="food"] >> nth=0'); C.wait_for_timeout(600)
         C.click(f'[data-fr="{rid}"] >> visible=true'); C.wait_for_timeout(500)
         for k in items: C.click(f'[data-q="{rid}:{k}"][data-d="1"] >> visible=true'); C.wait_for_timeout(200)
-        C.click('#v-client .gnav [data-gx="cart"]'); C.wait_for_timeout(700); C.click('#csend'); C.wait_for_timeout(1500)
+        C.click('[data-fc]'); C.wait_for_timeout(700); C.click('#csend'); C.wait_for_timeout(1500)
     def mine(): return sorted([(k, v) for k, v in db(C)['orders'].items() if v.get('cid') == 'cliX' and k != 'old1'], key=lambda x: x[1].get('createdAt', 0))
     food('rA', ['a1']); food('rA', ['a2']); food('rB', ['b1'])
     O = mine(); print([(v['rid'], v.get('rno'), v['no']) for k, v in O])

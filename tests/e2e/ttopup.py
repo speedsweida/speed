@@ -9,7 +9,7 @@ with sync_playwright() as p:
     C=ctx.new_page(); C.on('pageerror',lambda e:errs.append(str(e)[:200])); route(C)
     C.add_init_script("sessionStorage.setItem('osgo-demo-uid','cliX');sessionStorage.setItem('osgo-demo-user','lina@exemple.com')")
     C.goto('http://localhost:8766/?app=go'); C.wait_for_timeout(2500)
-    C.click('#cwal [data-w="panel"][data-p="buy"]'); C.wait_for_timeout(300); C.click('#cwal [data-w="pick"][data-v="10"]'); C.wait_for_timeout(300)
+    C.click('#cgrid [data-gx="wal"]'); C.wait_for_timeout(300); C.click('#cwal [data-w="panel"][data-p="buy"]'); C.wait_for_timeout(300); C.click('#cwal [data-w="pick"][data-v="10"]'); C.wait_for_timeout(300)
     assert 'lina@exemple.com' in C.inner_text('#cwal'), 'e-mail annoncé au client'
     C.fill('#wref', 'SC-TEST-1'); C.click('#cwal [data-w="buy"]'); C.wait_for_timeout(800)
     R=[ (k,v) for k,v in db(C)['buyreq'].items()]; print('buyreq', R)
@@ -29,6 +29,7 @@ with sync_playwright() as p:
     A.click(f'[data-aa="b-re"][data-id="{rid}"]'); A.wait_for_timeout(800); assert db(A)['buyreq'][rid]['mailN']==2, 'renvoi compté'
     C.bring_to_front(); C.reload(); C.wait_for_timeout(2500)
     assert 'code envoyé par e-mail' in C.inner_text('#cwal'), 'statut côté client'
+    C.click('#cgrid [data-gx="wal"]'); C.wait_for_timeout(300)
     C.click('#cwal [data-w="panel"][data-p="code"]'); C.wait_for_timeout(300); C.fill('#wcode', code); C.click('#cwal [data-w="redeem"]'); C.wait_for_timeout(1200)
     w=db(C)['wallets'].get('cliX',{}); print('wallet', w); assert w.get('bal')==1000 and w.get('ref')==q['vh'], 'solde crédité'
     C.fill('#wcode', code); C.click('#cwal [data-w="redeem"]'); C.wait_for_timeout(1000)

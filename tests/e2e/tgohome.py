@@ -38,11 +38,16 @@ with sync_playwright() as p:
     assert C.query_selector('#cgrid .gcats [data-k="pizza"]') and not C.query_selector('#cgrid .gcats [data-k="burger"]'), 'catégories réelles seulement'
     assert C.query_selector('#cgrid .grow2 [data-id="rA"] .gpromo'), 'offre réelle (promotion du restaurant) sur l’accueil'
     # carte du solde plus petite, recharge toujours là
-    h = C.evaluate("document.querySelector('#cwal .wcard').getBoundingClientRect().height"); assert h < 110, h
+    # solde : pastille sur l'accueil, carte complète (recharge et code) dans « Mon compte »
+    C.click('#cgrid [data-gx="wal"]'); C.wait_for_timeout(300); assert C.query_selector('#c-me.on #cwal .wcard').is_visible(), 'solde dans le compte'
     assert C.query_selector('#cwal [data-p="buy"]') and C.query_selector('#cwal [data-p="code"]'), 'recharge conservée'
     # aide dans la barre du haut, cloche, barre du bas à 5 boutons
-    assert C.query_selector('#v-client .top [data-g="help"]').is_visible() and C.query_selector('#v-client .top [data-gx="bell"]').is_visible()
-    assert len(C.query_selector_all('#v-client .gnav > button')) == 5 and C.query_selector('#v-client .gnav > button:nth-child(3)[data-gx="cart"]'), 'panier au centre'
+    assert C.query_selector('#c-me .gmenu [data-g="help"]').is_visible() and C.query_selector('#c-me .gset [data-lang]').is_visible(), 'aide et langue dans le compte'
+    C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(300)
+    vis = lambda q: C.query_selector(q).is_visible()
+    assert vis('#v-client .top [data-gx="bell"]') and vis('#v-client .gnav [data-t="c-list"]') and vis('#v-client .gnav [data-t="c-me"]'), 'cloche, commandes et compte en haut'
+    assert C.evaluate("[...document.querySelectorAll('#v-client .gnav button')].filter(b=>b.offsetParent&&b.getBoundingClientRect().top>200).length") == 0, 'plus de barre du bas'
+    assert not vis('#v-client .gnav .gcart') and not vis('#glive'), 'panier vide et aucune commande : bas de l’écran libre'
     assert C.evaluate("document.documentElement.dir") == 'rtl', 'RTL'
     # 2) recherche : plat, restaurant, catégorie
     C.click('[data-gx="search"]'); C.wait_for_timeout(300); C.fill('#gsq', 'مارغريتا'); C.wait_for_timeout(300)
@@ -53,13 +58,13 @@ with sync_playwright() as p:
     assert C.query_selector('[data-fcat="pizza"][aria-pressed="true"]') and C.query_selector('[data-fr="rB"]') and not C.query_selector('[data-fr="rA"]'), 'catégorie ouverte'
     C.click('#cfback'); C.wait_for_timeout(400); C.click('[data-gx="search"]'); C.wait_for_timeout(300)
     assert 'بيتزا' in C.inner_text('#gsres'), 'recherches récentes'; C.click('#gxsearch [data-gx="sclose"]')
-    # 3) panier vide → message ; ajout de plats → nombre sur le bouton central → panier
-    C.click('#v-client .gnav [data-gx="cart"]'); C.wait_for_timeout(600); assert C.query_selector('[data-fr="rA"]'), 'panier vide : liste des restaurants'
+    # 3) ajout de plats → nombre sur le panier flottant (hors commande) → panier
+    C.click('#cgrid [data-s="food"]'); C.wait_for_timeout(700)
     C.click('[data-fr="rA"] >> visible=true'); C.wait_for_timeout(600)
     assert C.query_selector('.gstp li.on') and '2' in C.inner_text('.gstp li.on'), 'étape 2 : plats'
     for k in ['a1', 'a1', 'a5']: C.click(f'[data-q="rA:{k}"][data-d="1"] >> visible=true'); C.wait_for_timeout(250)
     assert C.inner_text('#v-client .gnav .gcn') == '3', 'nombre d’articles sur le panier'
-    C.click('#v-client .gnav [data-t="c-list"]'); C.wait_for_timeout(300); C.click('#v-client .gnav [data-gx="cart"]'); C.wait_for_timeout(800)
+    C.evaluate("document.querySelector('#v-client .gnav [data-t=\"c-list\"]').click()"); C.wait_for_timeout(300); assert vis('#v-client .gnav .gcart'), 'panier flottant'; C.click('#v-client .gnav [data-gx="cart"]'); C.wait_for_timeout(800)
     assert C.query_selector('#crecap:not([hidden])'), 'récapitulatif avant confirmation'
     rc = C.inner_text('#crecap'); print(rc.replace('\n', ' | '))
     rows = [num(x.inner_text().split('\n')[-1]) for x in C.query_selector_all('#crecap .sumrow')]
@@ -70,6 +75,7 @@ with sync_playwright() as p:
     C.click('#csend'); C.wait_for_timeout(1500)
     o = [v for v in db(C)['orders'].values() if v.get('cid') == 'cliX'][0]
     print('order total', o['total'], 'recap', tot); assert abs(round(o['total'] * rate) - tot) <= 2, 'montant envoyé = montant affiché'
+    C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(400); assert vis('#glive'), 'commande en cours en bas de l’accueil'; C.click('#glive'); C.wait_for_timeout(400); assert C.query_selector('#c-list.on')
     # 4) notifications : le restaurant accepte, puis livraison → 2 notifications, marquer comme lu, supprimer
     oid = [k for k, v in db(C)['orders'].items() if v.get('cid') == 'cliX'][0]
     setdb(C, f"d.orders['{oid}'].rstatus='accepted'"); C.reload(); C.wait_for_timeout(2300)
@@ -84,14 +90,16 @@ with sync_playwright() as p:
     C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(500); assert C.query_selector('#cgrid .gag [data-gx="again"]'), 'commander à nouveau'
     C.click('#cgrid .gag [data-gx="again"]'); C.wait_for_timeout(800); assert C.query_selector('#crecap:not([hidden])') and C.inner_text('#v-client .gnav .gcn') == '3', 'panier refait'
     # 6) offres : seulement les vraies promotions ; aucune → message
-    C.click('#v-client .gnav [data-t="c-offers"]'); C.wait_for_timeout(500); assert C.query_selector('#c-offers [data-id="rA"] .gpromo') and not C.query_selector('#c-offers [data-id="rB"]'), 'offres réelles'
-    setdb(C, "delete d.restos.rA.promo"); C.reload(); C.wait_for_timeout(2300); C.click('#v-client .gnav [data-t="c-offers"]'); C.wait_for_timeout(400)
+    C.click('#cfback'); C.click('#cfback'); C.click('#cfback'); C.wait_for_timeout(300)
+    C.click('#cgrid [data-gx="goff"] >> nth=0'); C.wait_for_timeout(500); assert C.query_selector('#c-offers [data-id="rA"] .gpromo') and not C.query_selector('#c-offers [data-id="rB"]'), 'offres réelles'
+    setdb(C, "delete d.restos.rA.promo"); C.reload(); C.wait_for_timeout(2300); C.click('#cgrid [data-gx="goff"] >> nth=0'); C.wait_for_timeout(400)
     assert C.query_selector('#c-offers .gempty'), 'aucune fausse offre'
     # 7) mode clair au choix, sombre par défaut (identité Speed)
     bg = lambda: C.evaluate("getComputedStyle(document.querySelector('#v-client')).backgroundColor")
     assert bg() == 'rgb(10, 17, 40)', bg()
-    C.click('#v-client [data-theme-tog]'); C.wait_for_timeout(300); assert bg() == 'rgb(243, 247, 253)', bg()
-    C.click('#v-client [data-theme-tog]'); C.wait_for_timeout(300); assert bg() == 'rgb(10, 17, 40)'
+    C.click('#v-client .gnav [data-t="c-me"]'); C.wait_for_timeout(300)
+    C.click('#c-me [data-theme-tog]'); C.wait_for_timeout(300); assert bg() == 'rgb(243, 247, 253)', bg()
+    C.click('#c-me [data-theme-tog]'); C.wait_for_timeout(300); assert bg() == 'rgb(10, 17, 40)'
     # 8) petit écran : rien ne dépasse
     C.set_viewport_size({'width': 340, 'height': 700}); C.click('#v-client .gnav [data-t="c-new"]'); C.wait_for_timeout(500)
     ov = C.evaluate("document.documentElement.scrollWidth - window.innerWidth"); assert ov <= 1, ('débordement horizontal', ov)

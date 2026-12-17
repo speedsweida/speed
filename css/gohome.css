@@ -169,12 +169,6 @@
 .gcimg[src],#v-client .mimg[src],.rcovi[src]{animation:gfade .35s ease-out}
 .gcov.hasimg i{opacity:.35}
 /* menu : grandes photos des plats, bouton « + » posé sur la photo */
-#v-client .mitem{position:relative;align-items:center;padding:12px;min-height:84px;border:1px solid var(--line)}
-#v-client .mitem>div:not(.qty){order:1}
-#v-client .mitem>.mimg{order:3;width:104px;height:104px;border-radius:14px;box-shadow:var(--gsh)}
-#v-client .mitem>.mimg~button{position:absolute;bottom:16px;inset-inline-end:16px;width:38px;height:38px;min-height:0;border-radius:50%;padding:0;box-shadow:0 3px 10px rgba(0,0,0,.3)}
-#v-client .mitem>.mimg~.qty{order:2;position:absolute;bottom:14px;inset-inline-end:14px;gap:6px;padding:3px;border-radius:999px;background:var(--card);box-shadow:0 3px 10px rgba(0,0,0,.3)}
-#v-client .mitem>.mimg~.qty button{width:32px;height:32px;font-size:17px}
 #v-client .mitem b{font-size:16px;line-height:1.45}
 #v-client .mitem .mp{font-size:15px}
 /* prix : livres syriennes d'abord, dollars en plus petit */
