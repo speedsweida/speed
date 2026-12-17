@@ -3,7 +3,7 @@ name: Mesurer le site en ligne
 on:
   push:
     branches: ['perf/**']
-    paths: ['tests/perf/enligne.mjs', '.github/workflows/perf-enligne.yml']
+    paths: ['tests/perf/enligne.mjs', 'tests/perf/blocages.mjs', '.github/workflows/perf-enligne.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: { machine: [1, 2, 3], mode: [normal, sans-http3] }
+      matrix: { machine: [1, 2, 3], mode: [normal] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +26,7 @@ jobs:
         run: |
           npm install --no-save playwright@1.49.1 --no-audit --no-fund > /dev/null
           npx playwright install --with-deps chromium > /dev/null
+          node perf/blocages.mjs
           node perf/enligne.mjs https://speedsweida.com
           echo "--- speedsweida.pages.dev"
           node perf/enligne.mjs https://speedsweida.pages.dev
