@@ -23,7 +23,7 @@ with sync_playwright() as p:
         m, pr, bt = box('#cmap'), box('#ptot'), box('#csend')
         assert m[2] >= 240, ('grande carte', m)
         assert pr[1] <= bt[0] + 1 and pr[0] > 0, ('prix visible sans défiler, au-dessus du bouton', pr, bt)
-        assert bt[1] <= 844 - 70, ('bouton de réservation visible au-dessus de la barre du bas', bt)
+        assert bt[1] <= 844 - 8, ('bouton de réservation entièrement visible (plus de barre du bas)', bt)
         assert C.evaluate("getComputedStyle(document.querySelector('#csend')).backgroundColor") == 'rgb(255, 196, 0)', 'bouton jaune'
         assert C.evaluate("getComputedStyle(document.querySelector('#cform .txveh')).display") != 'none', 'véhicule'
         assert C.evaluate("getComputedStyle(document.querySelector('#cform .txveh')).transform") != 'none', 'véhicule dans le sens arabe'

@@ -1,6 +1,6 @@
 # Publication de la version finale (PR #71)
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, et la confidentialité prévue par #41 et #65.
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, la confidentialité prévue par #41 et #65, et le nouveau design de Speed Go (#75, déjà fusionné le 17/12).
 
 **État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
@@ -11,7 +11,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 ## Ordre exact
 | # | Étape | Qui | Durée |
 |---|---|---|---|
-| 1 | **Sauvegarde complète** : GitHub › Actions › « Sauvegarde Speed » › Run workflow (case « tout » = 1 une fois #71 fusionnée ; avant, la sauvegarde quotidienne contient 8 jours). Fichier chiffré, gardé 30 jours | Claude, après accord | 5 min |
+| 1 | **Sauvegarde complète** : GitHub › Actions › « Sauvegarde Speed » › Run workflow (case « tout » = 1 une fois #71 fusionnée ; avant, la sauvegarde quotidienne contient 8 jours). Fichier chiffré, gardé 30 jours. Noter la version en ligne (Speed Admin, ou `speedsweida.com/v.json`) | Claude, après accord | 5 min |
 | 2 | **Copie des règles en ligne** : console Firebase › Firestore › Règles, tout copier dans un fichier. La version en ligne doit être **v29-2026-12-15** (constaté le 17/12/2026) ; sinon s'arrêter | propriétaire | 2 min |
 | 3 | **Fusionner #71**, heure creuse (matin, hors repas) | après accord écrit | 1 min |
 | 4 | Le service `speed-security` s'installe seul, puis le site après les tests | automatique | 30 à 40 min |
@@ -36,7 +36,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | Attribution seule | Speed Admin › Smart Dispatch, décocher : les téléphones reprennent | 1 min |
 | Formule des espèces | Speed Admin › Espèces › « Suspendre pour les prochaines commandes ». Les commandes déjà comptées gardent leur montant | 1 min |
 | Règles | Console › Règles, recoller la copie de l'étape 2, Publier. **En premier** si l'on revient aussi à l'ancien site | 2 min |
-| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro `bb3e3790` | 5 min |
+| Applications (site) | GitHub › Actions › « Revenir à une version précédente », numéro noté à l'étape 1 (`6d75cb3f` si #75 est en ligne, sinon `bb3e3790`) | 5 min |
 | Serveur | Cloudflare › Workers › speed-security › Deployments › version précédente › Rollback. **Puis** Settings › Triggers : remettre les deux tâches `* * * * *` et `*/2 * * * *` | 3 min |
 | Tout | dans l'ordre : règles, site, serveur | 10 min |
 
