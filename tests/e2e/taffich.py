@@ -24,7 +24,7 @@ with sync_playwright() as p:
     db=lambda g: json.loads(g.evaluate("localStorage.getItem('osgo-demo-db')"))
     # 1) chauffeur en ligne, une seule commande comptée dans l'histoire : pas de « demande moyenne », pas de graphique
     ctx,g=page('driver',seed({})); s=g.inner_text('#psheet'); assert 'منخفض' in s and 'متوسط' not in s and not g.query_selector('.dchart'), s[:300]
-    for q in ['#precenter','#gfab','.dgbtn','#phmb','#pdem']: x=g.evaluate(VIS,q); assert not x, x
+    for q in ['#precenter','#ppref','#phmb','#v-pro .drive>.pill']: x=g.evaluate(VIS,q); assert not x, x
     # curseur : le bouton part de la droite en arabe et la flèche montre la gauche (sens du geste)
     k=g.evaluate("""()=>{const s=document.querySelector('#psheet .slide').getBoundingClientRect(),e=document.querySelector('#psheet .slide .slk'),r=e.getBoundingClientRect();return [r.left+r.width/2>s.left+s.width/2,getComputedStyle(e.querySelector('bdi')).direction,new DOMMatrix(getComputedStyle(e).transform).a]}"""); assert k==[True,'ltr',-1], k
     g.evaluate("document.querySelector('#v-pro [data-t=\"p-stats\"],[data-ql=\"p-stats\"]').click()"); g.wait_for_timeout(800); assert not g.is_visible('.dgbtn'); ctx.close()
