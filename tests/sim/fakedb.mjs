@@ -24,6 +24,6 @@ export function fakeDb(seed = {}) {
       for (const w of b.writes) { const p = nm(w), e = M.get(p), d = { ...(e ? e.d : {}) }, m = w.updateMask ? w.updateMask.fieldPaths : Object.keys(w.update.fields); cnt.w++; m.forEach(k => { d[k] = w.update.fields[k] ? dec(w.update.fields[k]) : undefined; });
         (w.updateTransforms || []).forEach(x => { const [a, c] = x.fieldPath.split('.'); if (c) d[a] = { ...(d[a] || {}), [c]: ((d[a] || {})[c] || 0) + dec(x.increment) }; else d[a] = (d[a] || 0) + dec(x.increment); });
         set(p, d); if (p.startsWith('orders/')) log.push({ p, keys: m, d }); } return J({ writeResults: b.writes.map(w => ({ updateTime: M.get(nm(w)).v })) }); }
-    cnt.r++; const e = M.get(pth.slice(1)); return e ? J({ fields: F(e.d), updateTime: e.v }) : J({}, 404); };
+    cnt.r++; const e = M.get(pth.slice(1).split('?')[0]); return e ? J({ fields: F(e.d), updateTime: e.v }) : J({}, 404); };
   return { f, M, B, cnt, log, set, get: p => (M.get(p) || {}).d, upd: (p, x) => set(p, { ...(M.get(p) || {}).d, ...x }) };
 }

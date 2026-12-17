@@ -1,61 +1,92 @@
-# Sauvegarde quotidienne CHIFFRÉE des données Speed : commandes, comptes, soldes et trésorerie (apports, dépenses, justificatifs).
+# Sauvegarde quotidienne CHIFFRÉE des données Speed : comptes, soldes, commandes, trésorerie, contrats (et tout le reste avec BACKUP_ALL=1).
 # Lecture seule avec le compte « Robot » (droits « tech » + « audit », aucun droit « finance » : il ne peut rien modifier).
 # Le fichier est chiffré (AES-256) avec la clé SPEED_BACKUP_KEY que seul le propriétaire connaît : sans elle, le fichier
 # conservé dans GitHub est illisible. Sans clé configurée, rien n'est sauvegardé (jamais de fichier en clair).
+# Format 2 : chaque valeur garde son type exact (5 et 5,0 sont distincts) + une empreinte par collection, vérifiée à la restauration.
+# Une lecture refusée ou interrompue sur une collection importante fait ÉCHOUER l'exécution : un résultat vert = sauvegarde complète.
 # Coût Firebase : une lecture par document sauvegardé (voir le rapport en fin d'exécution).
-import gzip, json, os, subprocess, sys, time
+import gzip, hashlib, json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from robot_sync import http, val, KEY, FS, EMAIL, PW
 
 BK = os.environ.get('SPEED_BACKUP_KEY', '')
 if len(BK) < 20: print('::warning::Clé SPEED_BACKUP_KEY absente ou trop courte (20 caractères minimum) : sauvegarde non faite.'); sys.exit(0)
-if not (EMAIL and PW): print('::warning::Compte Robot non configuré : sauvegarde non faite.'); sys.exit(0)
-a = http('POST', f'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={KEY}', {'email': EMAIL, 'password': PW, 'returnSecureToken': True})
-if not a: sys.exit('connexion du robot impossible')
-tok, now = a['idToken'], int(time.time() * 1000)
+T = os.environ.get('SPEED_TEST_BASE', '')  # essais : base locale (émulateur) seulement
+if T:
+    if not T.startswith(('http://127.0.0.1:', 'http://localhost:')): sys.exit('SPEED_TEST_BASE : adresse locale seulement')
+    FS, tok = T, os.environ.get('SPEED_TEST_TOKEN', '')
+else:
+    if not (EMAIL and PW): print('::warning::Compte Robot non configuré : sauvegarde non faite.'); sys.exit(0)
+    a = http('POST', f'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={KEY}', {'email': EMAIL, 'password': PW, 'returnSecureToken': True})
+    if not a: sys.exit('connexion du robot impossible')
+    tok = a['idToken']
+now = int(time.time() * 1000)
+ALL = os.environ.get('BACKUP_ALL') == '1'   # avant une publication : toute la base, tout l'historique
 FULL = time.gmtime().tm_wday == 6          # dimanche : 35 jours de commandes et d'opérations ; sinon les 8 derniers jours
 # 8 jours (et non 3) : une semaine de facturation entière + 1 jour, pour pouvoir recalculer la facture de la semaine en cours après une restauration
 DAYS = 35 if FULL or os.environ.get('BACKUP_FULL') == '1' else 8
 
-def doc(d): return {'id': d['name'].split('/')[-1], **{k: val(v) for k, v in d.get('fields', {}).items()}}
+# importantes : comptes, argent, contrats (échec si une seule est refusée)
+CORE = ['private', 'pros', 'restos', 'fleets', 'staff', 'fstaff', 'fleetperm', 'fdsvc', 'fleetlog', 'fleetcodes', 'pos', 'reviews',
+        'wallets', 'wd', 'cashset', 'buyreq', 'vouchers', 'coupons', 'config', 'inv', 'invlog', 'invprev', 'refresp', 'commlog',
+        'ctpl', 'contracts', 'ctrsig', 'onb', 'ctrlog', 'ctrend', 'stmts', 'topuplog', 'cpnuse', 'treso', 'tresoproof']
+# créées par les règles v30 : refusées tant qu'elles ne sont pas publiées (elles n'existent pas encore)
+V30 = ['fleetx', 'prosx', 'proswk', 'migr', 'privstate', 'fleetarch']
+# le reste de la base (BACKUP_ALL) : aide, messages, pièces, avis, réglages d'affichage, journaux techniques
+REST = ['contacts', 'dphone', 'tickets', 'dsim', 'dstat', 'sup', 'agents', 'assist', 'secacct', 'seclog', 'banners', 'announce', 'sos', 'perf', 'hcodes', 'dcodes', 'chats',
+        'offers', 'alerts', 'chreq', 'rush', 'demand', 'errlog', 'bugs', 'vcard', 'vcallstats', 'connectusage']
+# illisibles par le Robot, exprès (codes secrets, liste et journal de l'équipe, notifications) : aucune n'est touchée par la publication ni par le rangement ; aucun montant
+NOT = ['deleted', 'admins', 'adminlog', 'teamlog', 'fsinv', 'sinv', 'push', 'pushlog', 'seccode', 'secip', 'vcallsec', 'ocard', 'calls', 'shares', 'vcall', 'invgen', 'ctrcnt']
+
+refused, out = [], {}
+def rec(d): return {'id': d['name'].split('/')[-1], 'f': d.get('fields', {})}
 def all_docs(c):
-    out, page = [], ''
+    L, page = [], ''
     while True:
-        r = http('GET', f'{FS}/{c}?pageSize=300' + (f'&pageToken={page}' if page else ''), None, tok)
-        if r is None: print(f'::warning::{c} : lecture refusée'); return out
-        out += [doc(d) for d in r.get('documents', [])]; page = r.get('nextPageToken')
-        if not page: return out
+        r = http('GET', f'{FS}/{c}?pageSize=300' + (f'&pageToken={page}' if page else ''), None, tok) or (time.sleep(2) or http('GET', f'{FS}/{c}?pageSize=300' + (f'&pageToken={page}' if page else ''), None, tok))
+        if r is None: refused.append(c); return None     # jamais une page manquante passée sous silence
+        L += [rec(d) for d in r.get('documents', [])]; page = r.get('nextPageToken')
+        if not page: return L
 def since(c, field, days):
     q = {'structuredQuery': {'from': [{'collectionId': c}], 'where': {'fieldFilter': {'field': {'fieldPath': field}, 'op': 'GREATER_THAN_OR_EQUAL', 'value': {'integerValue': str(now - days * 86400000)}}}}}
     r = http('POST', FS + ':runQuery', q, tok)
-    if r is None: print(f'::warning::{c} : lecture refusée'); return []
-    return [doc(x['document']) for x in r if 'document' in x]
+    if r is None: refused.append(c); return None
+    return [rec(x['document']) for x in r if 'document' in x]
+def add(c, L):
+    if L is not None: out[c] = L
 
-out = {'_at': now, '_days': DAYS}
-# comptes
-for c in ['private', 'pros', 'restos', 'fleets', 'fleetx', 'prosx', 'proswk', 'staff', 'fstaff']: out[c] = all_docs(c)
-# soldes et argent
-for c in ['wallets', 'wd', 'cashset', 'buyreq', 'vouchers', 'coupons', 'config']: out[c] = all_docs(c)
-# facturation hebdomadaire (factures, historique, anciens soldes, remboursements, commissions, état du service)
-for c in ['inv', 'invlog', 'invprev', 'refresp', 'commlog', 'invgen']: out[c] = all_docs(c)
-# contrats électroniques : modèles, contrats, signatures, dossiers et journal (archive)
-for c in ['ctpl', 'contracts', 'ctrsig', 'onb', 'ctrlog', 'ctrend']: out[c] = all_docs(c)
-# relevés hebdomadaires figés, historique des recharges, coupons utilisés (lisibles par le droit « audit » du Robot)
-for c in ['stmts', 'topuplog', 'cpnuse']: out[c] = all_docs(c)
-# trésorerie du propriétaire (apports, dépenses, remboursements) et justificatifs : sauvegardés en entier, chaque jour
-for c in ['treso', 'tresoproof']: out[c] = all_docs(c)
-# commandes et opérations récentes
-# BACKUP_ALL=1 (avant une publication touchant les finances) : tout l'historique des commandes, paiements et écritures
-if os.environ.get('BACKUP_ALL') == '1':
-    for c in ['orders', 'ledger', 'tx']: out[c] = all_docs(c)
-    out['_days'] = 'all'
+for c in CORE + V30: add(c, all_docs(c))
+core2 = ['orders', 'ledger', 'tx']
+if ALL:
+    for c in core2 + REST: add(c, all_docs(c))
+    # sous-collections : pièces des partenaires (restaurants, flottes), photos d'identité, messages et notes
+    for x in out.get('private', []):
+        F = x['f']; uid = x['id']
+        if val(F.get('role', {'nullValue': None})) in ('resto', 'fleet'): add(f'pdocs/{uid}/f', all_docs(f'pdocs/{uid}/f'))
+    for x in out.get('pros', []): add(f"ids/{x['id']}/photos", all_docs(f"ids/{x['id']}/photos"))
+    for c, S in (('sup', ('m', 'f', 'notes')), ('chats', ('msgs', 'f'))):
+        for x in out.get(c, []):
+            for s in S: add(f"{c}/{x['id']}/{s}", all_docs(f"{c}/{x['id']}/{s}"))
+    # compteurs des numéros de commande (lus un par un : la liste est fermée)
+    cnt = [http('GET', f'{FS}/counters/{k}', None, tok) for k in ['taxi'] + ['r_' + x['id'] for x in out.get('restos', [])]]
+    out['counters'] = [rec(d) for d in cnt if d and 'name' in d]
 else:
-    out['orders'] = since('orders', 'createdAt', DAYS)
-    for c in ['ledger', 'tx']: out[c] = since(c, 'at', DAYS)
+    add('orders', since('orders', 'createdAt', DAYS))
+    for c in ['ledger', 'tx']: add(c, since(c, 'at', DAYS))
+out = {c: L for c, L in out.items() if L or '/' not in c}
+sha = lambda L: hashlib.sha256(json.dumps(sorted(L, key=lambda d: d['id']), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+data = {'_v': 2, '_at': now, '_end': int(time.time() * 1000), '_days': 'all' if ALL else DAYS, '_refused': sorted(set(refused)), '_not': NOT, '_sha': {c: sha(L) for c, L in out.items()}, 'data': out}
 
 os.makedirs('backup', exist_ok=True)
-name = f"backup/speed-{time.strftime('%Y-%m-%d')}{'-tout' if out['_days'] == 'all' else '-complet' if DAYS > 8 else ''}"
-raw = gzip.compress(json.dumps(out, ensure_ascii=False).encode())
+name = f"backup/speed-{time.strftime('%Y-%m-%d')}{'-tout' if ALL else '-complet' if DAYS > 8 else ''}"
+raw = gzip.compress(json.dumps(data, ensure_ascii=False).encode())
 subprocess.run(['openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000', '-salt', '-pass', 'env:SPEED_BACKUP_KEY', '-out', name + '.enc'], input=raw, check=True)
-n = sum(len(v) for v in out.values() if isinstance(v, list))
-print(f'Sauvegarde chiffrée : {name}.enc — {n} documents (≈ {n} lectures Firebase) :', {k: len(v) for k, v in out.items() if isinstance(v, list)})
+n = sum(len(v) for v in out.values()); tot = {}
+for c, L in out.items(): k = c.split('/')[0] + ('/…' if '/' in c else ''); tot[k] = tot.get(k, 0) + len(L)
+print(f'Sauvegarde chiffrée : {name}.enc — {n} documents (≈ {n} lectures Firebase) :', tot)
+print('Non lisibles par le Robot (exprès) :', ', '.join(NOT))
+miss = [c for c in set(refused) if c in CORE + core2]; v30 = [c for c in V30 if c in refused]; other = sorted(set(refused) - set(miss) - set(v30))
+if v30: print('::notice::Règles v30 pas encore en ligne, collections sans données : ' + ', '.join(v30)) if len(v30) == len(V30) else miss.extend(v30)
+if other: print('::warning::Lecture refusée (sans montant) : ' + ', '.join(c.split('/')[0] for c in other))
+if miss: print('::error::SAUVEGARDE INCOMPLÈTE : ' + ', '.join(sorted(miss))); sys.exit(1)
+print('SAUVEGARDE COMPLÈTE')

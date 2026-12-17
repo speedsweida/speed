@@ -29,8 +29,26 @@ jobs:
       - name: Vérifier qu'aucun fichier en clair n'est conservé
         run: find backup -type f ! -name '*.enc' -delete 2>/dev/null || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sauvegarde-chiffree
           path: backup/*.enc
           retention-days: 30
           if-no-files-found: ignore
+      # Avant une publication : la sauvegarde est restaurée dans une base isolée (émulateur), relue champ par champ, puis le rangement des données privées
+      # et son retour arrière sont répétés SUR CETTE COPIE, avec les règles de cette branche. Aucune valeur n'est affichée ; la vraie base n'est jamais écrite.
+      - if: inputs.tout == '1'
+        uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - if: inputs.tout == '1'
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - if: inputs.tout == '1'
+        name: Restaurer et répéter la migration sur une copie isolée
+        env:
+          SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
+        run: |
+          F=$PWD/$(ls backup/*.enc | head -1)
+          (openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass pass:mauvaise-cle -in "$F" > /dev/null 2>&1 && echo "LISIBLE SANS CLÉ (problème)" && exit 1) || echo "✔ illisible sans la clé"
+          cd tests && npm install --no-audit --no-fund > /dev/null
+          npx firebase emulators:exec --only firestore --project speed-restore "python3 ../scripts/restore_backup.py $F && node migration.test.mjs copie"

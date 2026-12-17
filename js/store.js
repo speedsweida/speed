@@ -9,6 +9,7 @@
 //   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
+import { DEL } from './priv.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
@@ -81,8 +82,12 @@ async function firebaseStore() {
     async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
     async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
-    // déplace des champs vers un autre document, dans une seule opération (tout ou rien)
-    async move(c, id, L) { const b = F.writeBatch(db), x = {}; L.forEach(m => { if (Object.keys(m.data).length) b.set(F.doc(db, m.dst, id), m.data, { merge: true }); m.keys.forEach(k => { x[k] = F.deleteField(); }); }); b.update(F.doc(db, c, id), x); await b.commit(); },
+    // transaction : documents relus au moment d'écrire, fn([docs]) → [[collection, id, données | DEL, maj?], ...] ; tout passe ou rien ne change (une erreur dans fn annule tout).
+    // données fusionnées ; maj = champs remplacés en entier, DEL = champ (ou document) supprimé
+    async txn(refs, fn) { const R = ([c, id]) => F.doc(db, c, id), del = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === DEL ? F.deleteField() : v]));
+      return F.runTransaction(db, async tx => { const D = []; for (const r of refs) { const s = await tx.get(R(r)); D.push(s.exists() ? s.data() : null); } const L = fn(D) || []; L.forEach(([c, id, d, up]) => d === DEL ? tx.delete(R([c, id])) : up ? tx.update(R([c, id]), del(d)) : tx.set(R([c, id]), d, { merge: true })); return L.length; }); },
+    // droit retiré : copies gardées par ce téléphone effacées avant de recharger la page
+    async wipe() { try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch (e) { console.warn('wipe', e && e.code); } },
     async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
     async get(c, id) { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
@@ -91,6 +96,8 @@ async function firebaseStore() {
     async page(c, filters, field, dir, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(field, dir || 'desc'), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // lecture unique (pas d'écoute) : on paie seulement les documents renvoyés, une fois
     async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
+    // réponse du serveur seulement (jamais une copie locale) : droits d'accès
+    watchLive(c, id, cb) { return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, s => { if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) cb(s.exists() ? { id: s.id, ...s.data() } : null); }, e => console.warn(c, e.code)); },
     watchDoc(c, id, cb, onErr) { return F.onSnapshot(F.doc(db, c, id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn(c, e.code); if (onErr) onErr(e); }); },
     // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur
     // Firebase avec la commande elle-même ; les règles vérifient « ancien + 1 » et le lien compteur ↔ commande : jamais deux fois le même.
@@ -184,11 +191,13 @@ function demoStore() {
     },
     async signOut() { try { sessionStorage.removeItem('osgo-demo-admin'); } catch (e) {} },
     watch(c, f, cb) { const s = { c, f, cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
+    watchLive(c, id, cb) { return this.watchDoc(c, id, cb); },
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
     async bump(c, id, k) { M.w++; fresh(); data[c] = data[c] || {}; const d = (data[c][id] = data[c][id] || {}); d[k] = (+d[k] || 0) + 1; save(); },
-    async move(c, id, L) { fresh(); L.forEach(m => { M.w++; if (Object.keys(m.data).length) { data[m.dst] = data[m.dst] || {}; data[m.dst][id] = { ...(data[m.dst][id] || {}), ...m.data }; } m.keys.forEach(k => { delete data[c][id][k]; }); }); M.w++; save(); },
+    async txn(refs, fn) { fresh(); const L = fn(refs.map(([c, id]) => (data[c] && data[c][id] && JSON.parse(JSON.stringify(data[c][id]))) || null)) || []; L.forEach(([c, id, d]) => { M.w++; data[c] = data[c] || {}; if (d === DEL) { delete data[c][id]; return; } const x = { ...(data[c][id] || {}), ...d }; Object.keys(d).forEach(k => { if (d[k] === DEL) delete x[k]; }); data[c][id] = x; }); save(); return L.length; },
+    async wipe() {},
     async batch(ops) { M.w += ops.length; fresh(); ops.forEach(([c, id, d]) => { data[c] = data[c] || {}; data[c][id] = { ...(data[c][id] || {}), ...d }; }); save(); },
     async pageId(c, filters, lim, after) { fresh(); let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0); if (after != null) L = L.filter(d => d.id > after); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },
     async page(c, filters, field, dir, lim, after) { fresh(); const sg = dir === 'asc' ? 1 : -1; let L = Object.entries(data[c] || {}).map(([id, d]) => ({ id, ...d })).filter(d => ok(d, filters) && d[field] != null).sort((a, b) => sg * (a[field] - b[field])); if (after != null) L = L.filter(d => sg * (d[field] - after) > 0); L = L.slice(0, lim || 50); mr(c, Math.max(1, L.length)); return L; },

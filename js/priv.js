@@ -14,25 +14,62 @@ export const putPriv = (st, uid, d) => st.put('prosx', uid, d, 'set').catch(e =>
 export const putHours = (st, uid, fleet, wk) => st.put('proswk', uid, { fleet: fleet || '', wk }).catch(e => { if (!denied(e)) throw e; return st.put('pros', uid, { wk }, true); });
 /** rejoindre une flotte : le code reste privé ; les règles le vérifient dans la même écriture */
 export const joinFleet = (st, uid, fleet, fleetName, fleetCode) => st.batch([['prosx', uid, { fleetCode }], ['pros', uid, { fleet, fleetName }]]).catch(e => { if (!denied(e)) throw e; return st.put('pros', uid, { fleet, fleetName, fleetCode }, true); });
-export const leaveFleet = async (st, uid, me) => { await st.put('pros', uid, { fleet: '', fleetName: '', fleetVeh: '' }, true); await st.put('proswk', uid, { fleet: '' }, me ? 'set' : true).catch(() => {}); };
+/** quitter une flotte (ou en être retiré) : affiliation, position GPS et heures retirées à la flotte dans UNE opération ; les heures restent au chauffeur */
+export const leaveFleet = (st, uid, me) => { const p = { fleet: '', fleetName: '', fleetVeh: '' };
+  return st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }], ['proswk', uid, { fleet: '' }]]).catch(e => { if (!denied(e)) throw e; return me ? st.batch([['pros', uid, p], ['pos', uid, { fleet: '' }]]) : st.put('pros', uid, p, true); }); };
 /** finances d'une flotte : champs remplacés en entier (une clé retirée d'une liste l'est vraiment) */
 export async function putFin(st, uid, d) {
   let cur; try { cur = await st.get('fleetx', uid); } catch (e) { if (!denied(e)) throw e; return st.put('fleets', uid, d, true); }
   return cur ? st.put('fleetx', uid, d, true) : st.put('fleetx', uid, d);
 }
-/** Ce qui reste à l'ancien emplacement d'une fiche : { dst, data, keys } ; valeurs copiées telles quelles, jamais recalculées. */
-export function left(kind, d, x) {
-  const K = (kind === 'pros' ? PRO : FIN).filter(k => k in d); const out = []; x = x || {};
-  if (K.length) out.push({ dst: kind === 'pros' ? 'prosx' : 'fleetx', keys: K, data: pick(d, K.filter(k => !(k in x) && !['lat', 'lon', 'gpsAt', 'hd'].includes(k))) });
-  if (kind === 'pros' && 'wk' in d) out.push({ dst: 'proswk', keys: ['wk'], data: { wk: d.wk, fleet: d.fleet || '' }, keep: true });
-  return out;
+// ---------- rangement des anciennes fiches (Speed Admin, propriétaire, règles v30 en ligne) ----------
+// Une transaction par fiche : source, destinations et archive relues au moment d'écrire ; tout passe, ou rien ne change. Recommencer ne change rien.
+//  migr/{fiche} : valeurs d'origine (propriétaire seul), jamais effacées · privstate/{pros|fleets} : « done » quand plus aucune ancienne fiche ne reste
+export const DEL = Symbol('del'), POSK = ['lat', 'lon', 'gpsAt', 'hd'];
+const norm = v => Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, norm(v[k])])) : v;
+export const same = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+const KEYS = { pros: [...PRO, 'wk'], fleets: FIN };
+/** champs privés encore à l'ancien emplacement */
+export const left = (kind, d) => KEYS[kind].filter(k => k in d);
+/** Calcul pur d'un rangement. D : documents lus [source, destination, (heures, position)], A : archive. Renvoie les écritures, ou les divergences (rien n'est alors écrit). */
+export function plan(kind, id, D, A, o = {}) {
+  const src = D[0], K = src ? left(kind, src) : [], at = o.at || Date.now(); if (!K.length && !(kind === 'pros' && src && D[3] && D[3].fleet && D[3].fleet !== (src.fleet || ''))) return { ops: [], bad: [] };
+  const ops = [], bad = [], put = (c, to, want) => { const x = {}; Object.entries(want).forEach(([k, v]) => { if (!to || !(k in to)) x[k] = v; else if (!same(to[k], v)) bad.push(`${c}/${id}.${k}`); }); if (Object.keys(x).length) ops.push([c, id, x]); };
+  put(kind === 'pros' ? 'prosx' : 'fleetx', D[1], pick(src, K.filter(k => k !== 'wk' && !POSK.includes(k))));
+  if (K.includes('wk')) { // heures : minutes cumulées par jour, la plus grande valeur est la plus récente
+    const a = src.wk || {}, b = (D[2] && D[2].wk) || {}, wk = { ...b }; Object.keys(a).forEach(k => { if (!(k in b) || +a[k] > +b[k]) wk[k] = a[k]; });
+    if (!D[2] || !same(wk, b)) ops.push(['proswk', id, { wk, ...(D[2] && 'fleet' in D[2] ? {} : { fleet: src.fleet || '' }) }]); }
+  if (kind === 'pros' && D[3] && D[3].fleet && D[3].fleet !== (src.fleet || '')) ops.push(['pos', id, { fleet: '' }]); // ancienne affiliation GPS
+  // valeur déjà présente ET différente à destination : rien n'est effacé ; le propriétaire confirme (keep) : la plus récente (destination) reste, l'ancienne est archivée
+  if (bad.length && !o.keep) return { ops: [], bad };
+  if (K.length) { ops.push(['migr', kind + '_' + id, { kind, id, hist: [...((A && A.hist) || []), { at, from: pick(src, K), ...(bad.length ? { diff: bad } : {}) }] }], [kind, id, Object.fromEntries(K.map(k => [k, DEL])), true]); }
+  return { ops, bad };
 }
-/** Rangement des anciennes fiches, par Speed Admin ouvert avec le compte propriétaire, une seule fois et seulement quand les règles v30 sont en ligne.
- *  Copie et effacement dans la même opération : tout passe, ou rien ne change. */
-export async function tidy(st, kind, list) {
-  let n = 0;
-  for (const d of list) { const L = left(kind, d); if (!L.length) continue;
-    const ops = []; for (const m of L) { const cur = await st.get(m.dst, d.id); const data = Object.fromEntries(Object.entries(m.data).filter(([k]) => !cur || !(k in cur))); ops.push({ ...m, data }); }
-    await st.move(kind, d.id, ops); n++; }
+const all = async (st, c) => { const L = []; let after = null; for (;;) { const p = await st.pageId(c, [], 200, after); L.push(...p); if (p.length < 200) return L; after = p[p.length - 1].id; } };
+/** Range toutes les fiches (inventaire complet, sans limite), puis relit la base : « done » n'est posé que s'il ne reste rien. Renvoie { n, bad, rest }. */
+export async function tidy(st, kind, o = {}) {
+  const r = { n: 0, bad: [], rest: 0 }, dst = id => kind === 'pros' ? [['pros', id], ['prosx', id], ['proswk', id], ['pos', id]] : [['fleets', id], ['fleetx', id]];
+  for (const d of await all(st, kind)) { if (kind === 'fleets' && !left(kind, d).length) continue;
+    await st.txn([...dst(d.id), ['migr', kind + '_' + d.id]], D => { const p = plan(kind, d.id, D.slice(0, -1), D[D.length - 1], o); if (p.bad.length && !o.keep) r.bad.push(...p.bad); else if (p.ops.length) r.n++; return p.ops; }); }
+  r.rest = (await all(st, kind)).filter(d => left(kind, d).length).length;
+  if (!r.rest) await st.put('privstate', kind, { done: true, at: Date.now(), n: r.n });
+  return r;
+}
+/** Retour arrière après rangement, pour une ancienne version du site : les finances ACTUELLES (pas celles d'avant) sont recopiées dans « fleets ».
+ *  Les règles v30 restent en ligne : même recopiées, elles ne sont lisibles que par le propriétaire de la flotte, ses employés « Comptes » et l'équipe « Finances ».
+ *  Les données privées des chauffeurs ne sont jamais recopiées dans la fiche publique. Rien n'est effacé ; un nouveau rangement reste possible. */
+export async function untidy(st) {
+  let n = 0; await st.put('privstate', 'fleets', { done: false, at: Date.now(), n: 0 });
+  for (const m of (await all(st, 'fleetx'))) await st.txn([['fleets', m.id], ['fleetx', m.id], ['migr', 'fleets_' + m.id]], ([f, x, a]) => { if (!f || !x) return []; const now = pick(x, FIN), was = pick(f, FIN); if (!Object.keys(now).length || same(now, was)) return []; n++;
+    return [...(a ? [] : [['migr', 'fleets_' + m.id, { kind: 'fleets', id: m.id, hist: [{ at: Date.now(), from: was }] }]]), ['fleets', m.id, now, true]]; });
   return n;
+}
+/** Suppression d'une flotte par le propriétaire : fiche complète archivée (véhicules, contrats, finances), marque définitive et suppression, en une opération. « fleetx », commandes et journal ne sont pas touchés. */
+export const retireFleet = (st, uid, by) => st.txn([['fleets', uid], ['deleted', uid]], ([f, d]) => f ? [['fleetarch', uid, { at: Date.now(), by, f }], ['deleted', uid, { ...(d || {}), at: Date.now(), by, fleetRetired: true }], ['fleets', uid, DEL]] : []);
+/** un véhicule ajouté, retiré ou modifié dans la liste relue : les autres gardent tous leurs champs, même inconnus */
+export function vehApply(list, op, v) {
+  const L = Array.isArray(list) ? list : [], i = L.findIndex(x => x && x.id === v.id);
+  if (op === 'add') { if (i >= 0) return L; if (L.length >= 500) throw new Error('limite'); return [...L, v]; }
+  if (op === 'del') return L.filter((x, n) => n !== i);
+  if (i < 0) throw new Error('véhicule absent'); return L.map((x, n) => n === i ? { ...x, ...v } : x);
 }

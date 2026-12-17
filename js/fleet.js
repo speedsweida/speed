@@ -1,7 +1,7 @@
 // Speed Fleet : les propriétaires de flotte gèrent leurs chauffeurs et véhicules (comme Uber Fleet).
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { fleetSvc } from './fleetsvc.js?v=__V__';
-import { join, putFin, joinFleet, leaveFleet } from './priv.js?v=__V__';
+import { join, putFin, joinFleet, leaveFleet, vehApply } from './priv.js?v=__V__';
 // - inscription (compte « fleet »), validation par l'admin
 // - code d'invitation : le chauffeur le tape dans Speed Driver pour rejoindre la flotte
 // - tableau de bord : chauffeurs (en ligne, position, course en cours), gains, véhicules, relevés hebdomadaires PDF
@@ -126,18 +126,26 @@ export function initFleet(ctx) {
   const log = (a, d) => st().put('fleetlog', lid(), { fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
   // ---- vue de travail de l'employé sans le droit « Comptes » : lue par le serveur, sans aucun montant (workers/fleet/ops.js)
   const limited = () => !P('accounts') && st().mode === 'firebase';
-  let OPS = [], opsErr = false, opsFull = 0, opsT = null, opsBusy = false;
+  let OPS = [], opsErr = false, opsFull = 0, opsT = null, opsBusy = false, opsOk = 0, opsGen = 0;
+  const opsDrop = () => { OPS = []; F = null; opsFull = 0; }; // plus aucune donnée à l'écran
   async function opsLoad(full) {
-    if (opsBusy || !limited() || (document.hidden && !full)) return; opsBusy = true; const now = Date.now(); if (now - opsFull > 30 * 60e3) full = true;
-    try { const tk = await st().token(), r = await fetch(ctx.secUrl + '/f/ops', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify(full ? { full: true } : { ids: OPS.filter(o => [1, 2].includes(o.status)).map(o => o.id).slice(0, 30) }) }), j = await r.json();
-      if (r.status === 403) { OPS = []; F = null; opsFull = 0; throw new Error('403'); } if (!r.ok || !j.ok) throw new Error(String(r.status));
-      F = j.fleet; opsErr = false; if (j.full) { OPS = j.orders; opsFull = now; } else { const m = new Map(OPS.map(o => [o.id, o])); j.orders.forEach(o => m.set(o.id, o)); OPS = [...m.values()]; }
-    } catch (e) { console.warn('ops', e); opsErr = true; } finally { opsBusy = false; } ctx.rerender();
+    if (opsBusy || !limited() || (document.hidden && !full)) return; opsBusy = true; const now = Date.now(), gen = opsGen, who = uid; if (now - opsFull > 30 * 60e3) full = true;
+    try { const tk = await st().token(), r = await fetch(ctx.secUrl + '/f/ops', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify(full ? { full: true } : { ids: OPS.filter(o => [1, 2].includes(o.status)).map(o => o.id).slice(0, 30) }) }), j = await r.json().catch(() => ({}));
+      if (gen !== opsGen || who !== uid) return; // réponse tardive : droits ou flotte changés entre-temps
+      if (r.status === 401 || r.status === 403) { opsDrop(); throw new Error(String(r.status)); } if (!r.ok || !j.ok) throw new Error(String(r.status));
+      if (j.fleet.id !== uid) { opsDrop(); throw new Error('flotte'); }
+      F = j.fleet; opsErr = false; opsOk = now; if (j.full) { OPS = j.orders; opsFull = now; } else { const m = new Map(OPS.map(o => [o.id, o])); j.orders.forEach(o => m.set(o.id, o)); OPS = [...m.values()]; }
+    } catch (e) { console.warn('ops', e); opsErr = true; if (now - opsOk > 3 * 60e3) opsDrop(); } finally { opsBusy = false; } ctx.rerender(); // droits non vérifiés depuis 3 min : écran vidé
+  }
+  /** véhicules : un seul véhicule ajouté, retiré ou modifié, sur la fiche relue au moment d'écrire ; les autres (et leurs champs) ne sont jamais réécrits */
+  async function vehEdit(op, v) {
+    if (!own() && st().mode === 'firebase') { const r = await fetch(ctx.secUrl + '/f/ops', { method: 'POST', headers: { Authorization: 'Bearer ' + await st().token(), 'Content-Type': 'application/json' }, body: JSON.stringify({ veh: { op, v } }) }), j = await r.json().catch(() => ({})); if (!r.ok || !j.ok) throw new Error(j.error || String(r.status)); if (limited()) opsLoad(); return; }
+    await st().txn([['fleets', uid]], ([f]) => { if (!f) throw new Error('flotte'); return [['fleets', uid, { vehicles: vehApply(f.vehicles, op, v) }, true]]; });
   }
   function start(id) {
     uid = id;
     if (limited()) { opsLoad(true); clearInterval(opsT); opsT = setInterval(() => opsLoad(), 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) opsLoad(); }); }
-    else { let a = null, x = null; const mix = () => { F = join(a, x); ctx.rerender(); }; st().watchDoc('fleets', uid, d => { a = d; mix(); }); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => {}); } // finances : document privé
+    else { let a = null, x = null; const mix = () => { F = join(a, x); ctx.rerender(); }, off = e => { if (/permission/i.test(String((e && e.code) || e))) { a = x = null; mix(); } }; st().watchDoc('fleets', uid, d => { a = d; mix(); }, off); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => { x = null; mix(); }); } // finances : document privé
     if (own()) { st().watch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); st().watch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
     let raw = [], POS = {}, HRS = {}; const mix = () => { drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     st().watch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
@@ -366,9 +374,9 @@ export function initFleet(ctx) {
     if (a === 'vadd') {
       const plate = $('#fvp').value.trim().slice(0, 20), model = $('#fvm').value.trim().slice(0, 40); if (!plate) { $('#fvp').focus(); return; }
       const v = { id: 'v' + Date.now().toString(36), plate, model, type: +$('#fvt').value };
-      await st().put('fleets', uid, { vehicles: [...(F.vehicles || []), v] }, true).then(() => { log('veh-add', plate + ' ' + model); opsLoad(); }).catch(x => console.warn(x)); $('#fvp').value = ''; $('#fvm').value = ''; document.activeElement.blur && document.activeElement.blur(); render();
+      await vehEdit('add', v).then(() => log('veh-add', plate + ' ' + model)).catch(x => console.warn(x)); $('#fvp').value = ''; $('#fvm').value = ''; document.activeElement.blur && document.activeElement.blur(); render();
     }
-    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; await st().put('fleets', uid, { vehicles: (F.vehicles || []).filter(v => v.id !== b.dataset.id) }, true).then(() => { log('veh-del', pl); opsLoad(); }).catch(x => console.warn(x)); }
+    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; await vehEdit('del', { id: b.dataset.id }).then(() => log('veh-del', pl)).catch(x => console.warn(x)); }
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-fac]'); if (!b || !F) return; const a = b.dataset.fac, R = ctx.rate ? ctx.rate() : 1;
@@ -396,7 +404,7 @@ export function initFleet(ctx) {
     const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
     const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); const S2 = { ...(F.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; await putFin(st(), uid, { shares: S2 }).catch(x => console.warn(x)); return; }
-    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await st().put('fleets', uid, { vehicles: (F.vehicles || []).map(v => v.id === vd.dataset.id ? { ...v, [vd.dataset.fvd]: vd.value } : v) }, true).then(() => opsLoad()).catch(x => console.warn(x)); return; }
+    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await vehEdit('set', { id: vd.dataset.id, [vd.dataset.fvd]: vd.value }).catch(x => console.warn(x)); return; }
   });
   document.addEventListener('change', e => {
     const s = e.target.closest('[data-fv]'); if (!s) return;
@@ -495,7 +503,8 @@ export function initFleet(ctx) {
     b.disabled = false; if (!ok) { er.textContent = ctx.t('refused'); return; }
     ctx.setFstaff(n);
   }
-  return { start, render, fleet: () => F };
+  const lock = () => { opsGen++; clearInterval(opsT); opsDrop(); drivers = []; revs = []; LOG = []; LOGX = []; STAFF = []; INV = []; const b = $('#fleetbody'); if (b) b.innerHTML = ''; }; // droit retiré : tout disparaît avant le rechargement
+  return { start, render, lock, fleet: () => F };
 }
 
 // ---------- côté chauffeur (Speed Driver › Profil) : rejoindre ou quitter une flotte ----------
