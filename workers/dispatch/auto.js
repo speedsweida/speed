@@ -82,12 +82,13 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   // verrou d'un chauffeur : valable tant que SA commande lui est encore proposée ; après un refus ou une annulation il est libre tout de suite (verrou posé il y a moins de 10 s : toujours respecté)
   const locked = async (L, pid, oid) => { if (!L || (L.until || 0) <= now || L.oid === oid) return false; if (L.until - OFFER_S * 1000 > now - 10e3) return true; const o = open.find(x => x.id === L.oid) || (opt.id ? (await many(['orders/' + L.oid]))['orders/' + L.oid] : null); return !!(o && o.status === 0 && o.disp && o.disp.pid === pid && (o.disp.until || 0) > now); };
   // à chaque tour, un chauffeur différent par commande (le plus proche d'abord), vérifié en direct dans la base : libre, en ligne, service autorisé, sans autre offre
-  const mine = new Set(); if (MEM.hold.size > 500) for (const [k, u] of MEM.hold) if (u <= now) MEM.hold.delete(k);
+  const mine = new Set(); if (MEM.hold.size > 500) for (const [k, h] of MEM.hold) if (h.u <= now) MEM.hold.delete(k);
+  const heldBy = (id, oid) => { const h = MEM.hold.get(id); return !!h && h.oid !== oid && h.u > now; };
   for (let round = 0; round < 5; round++) {
     const ask = [], taken = new Set();
     for (const w of W) { if (w.best || w.end) continue; const all = rankDrivers(w.o, MEM.pros, now, held).filter(x => !w.out.has(x.p.id));
       if (all.length && all.every(x => w.tried.includes(x.p.id))) w.tried = []; // tous ont laissé passer : on recommence le tour, la commande n'est jamais bloquée
-      const c = all.find(x => !w.tried.includes(x.p.id) && !taken.has(x.p.id) && !((MEM.hold.get(x.p.id) || 0) > now)); if (!c) { if (!all.some(x => taken.has(x.p.id))) w.end = true; continue; } w.c = c.p.id; taken.add(w.c); MEM.hold.set(w.c, now + 4e3); mine.add(w.c); ask.push(w); }
+      const c = all.find(x => !w.tried.includes(x.p.id) && !taken.has(x.p.id) && !heldBy(x.p.id, w.o.id)); if (!c) { if (!all.some(x => taken.has(x.p.id))) w.end = true; continue; } w.c = c.p.id; taken.add(w.c); MEM.hold.set(w.c, { u: now + 4e3, oid: w.o.id }); mine.add(w.c); ask.push(w); }
     if (!ask.length) { if (cached && W.some(w => !w.best)) { MEM.pros = await online(); MEM.prAt = now; cached = false; W.forEach(w => { w.end = false; }); continue; } break; }
     const ids = ask.map(w => w.c), G = await many(ids.flatMap(i => ['pros/' + i, 'dlock/' + i, 'push/' + i])), fl = ids.filter(i => (G['pros/' + i] || {}).fleet), K = await many(fl.flatMap(i => ['fleetperm/' + G['pros/' + i].fleet, 'fdsvc/' + i]));
     const run = new Set((await query('orders', ids.length === 1 ? [['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', ids], ['status', 'IN', [1, 2]]], ids.length * 6, ['pid'])).map(o => o.pid));
@@ -100,7 +101,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   const wr = w => [up('orders/' + w.o.id, { disp: { pid: w.best, until, srv: 3, at: now }, tried: w.tried }, { updateTime: w.o._ut }), up('dlock/' + w.best, { oid: w.o.id, until }, w.lock ? { updateTime: w.lock._ut } : { exists: false })];
   const win = W.filter(w => w.best); out.none = W.length - win.length; let sure = [];
   if (win.length) { if (await commit(win.flatMap(wr))) sure = win; else if (win.length > 1) for (const w of win) { if (await commit(wr(w))) sure.push(w); } }
-  mine.forEach(i => MEM.hold.delete(i)); sure.forEach(w => MEM.hold.set(w.best, now + 10e3)); // offre écrite : réservé 10 s comme son verrou ; sinon il redevient libre tout de suite
+  mine.forEach(i => MEM.hold.delete(i)); sure.forEach(w => MEM.hold.set(w.best, { u: now + 10e3, oid: w.o.id })); // offre écrite : réservé 10 s comme son verrou ; sinon il redevient libre tout de suite
   out.lost = win.length - sure.length; out.offers = sure.length;
   // notification envoyée ici, une seule fois (srv: 3 → push.js ne la renvoie pas) : le chauffeur est prévenu même si Speed Driver est en arrière-plan
   await Promise.all(sure.map(w => sendTo(env, deps, { get: async () => w.push, dropTokens: (...a) => db.dropTokens(...a) }, w.best, wordOf('offer', w.o), w.o.no || '', { id: w.o.id, url: '/?app=driver' }).catch(() => {})));
