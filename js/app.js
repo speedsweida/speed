@@ -2022,8 +2022,8 @@ function needMods(v) {
 function render() { const v = view(); needMods(v); ctrSync(); if (v === 'partner') { renderPartner(); return; } if (v === 'fleet') { FLEET.render(); return; } if (v === 'spro') { SPRO.render(); return; } if (['client', 'pro', 'resto'].includes(v) && renderReg(v)) return; if (v === 'client') renderClient(); if (v === 'resto') renderResto(); if (v === 'pro') renderPro(); if (v === 'admin') renderAdmin(); }
 function route_() { const v = view(); $$('body>[id^=v-]').forEach(e => e.hidden = e.id !== 'v-' + v); window.scrollTo(0, 0); render(); }
 window.addEventListener('hashchange', route_);
-// clavier Android ouvert ou fermé : seule la hauteur change, rien à redessiner (le redessin effaçait un texte pas encore enregistré)
-let rz, rzW = innerWidth; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.values(maps).forEach(m => m.m.invalidateSize()); if (innerWidth !== rzW) { rzW = innerWidth; render(); } }, 150); });
+// Speed Admin, clavier Android ouvert ou fermé (seule la hauteur change) : pas de redessin, il effaçait un texte pas encore enregistré
+let rz, rzW = innerWidth; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.values(maps).forEach(m => m.m.invalidateSize()); if (innerWidth !== rzW || view() !== 'admin') { rzW = innerWidth; render(); } }, 150); });
 
 // ---------- données ----------
 let syncState = 'connecting', syncOn = false;
