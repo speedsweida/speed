@@ -14,7 +14,8 @@
 // ALLUMÉ, comme depuis #68, sans rien à cocher après une mise à jour. Le propriétaire peut l'arrêter dans Speed Admin › Smart Dispatch
 // (config/dispatch.auto = false) ; ce choix est gardé d'une version à l'autre. Arrêté : les téléphones envoient les commandes, comme avant.
 import { hav } from './engine.js';
-import { svcState } from '../../js/svcperm.js';
+import { svcState, canWork, pubOk } from '../../js/svcperm.js';
+import { motoVeh } from '../../js/moto.js';
 import { PLD } from '../../js/places.js';
 import { gtoken, PROJECT } from '../security/core.js';
 import { isAuto, isLive } from './guard.js';
@@ -28,7 +29,8 @@ const obj = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, 
 
 // offre de 60 s et signe de vie de 15 min : valeurs déjà en service depuis #68 (« offerSec » de Speed Admin ne concerne que la simulation V2)
 export const AUTO = { lead: 10, offerSec: 60, stale: 15 * 60e3, refuse: 10 * 60e3 };
-export const SVC = ['taxi', 'food'];
+export const SVC = ['taxi', 'food', 'moto']; // moto : Speed Moto Taxi, cherché tout de suite comme un taxi, proposé seulement aux motos
+const dkey = o => o.service === 'taxi' ? 't' : o.service === 'food' ? 'f' : ''; // statistiques horaires : taxi et repas seulement (Moto Taxi ne les fausse pas, aucune écriture en plus)
 const place = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat: +g.lat, lon: +g.lon } : PLACES[o[w]] || null; };
 const inZone = p => p && p.lat > 32.2 && p.lat < 33.25 && p.lon > 36.1 && p.lon < 37.25;
 
@@ -86,7 +88,7 @@ export function rank(o, pros, now) {
   const A = place(o, 'from'), L = [];
   for (const p of pros) {
     if (p.id === o.cid || p.status !== 'approved' || p.online !== true || p.busy || now - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) > AUTO.stale) continue;
-    if (!svcState(p, null, null)[o.service].on || (Array.isArray(p.wsvc) && !p.wsvc.includes(o.service)) || (o.nveh && !(VEH_OK[o.nveh] || []).includes(+p.veh || 0))) continue;
+    if (!canWork(svcState(p, null, null), o.service) || !pubOk(p.wsvc, o.service) || !motoVeh(p, o.service) || (o.nveh && !(VEH_OK[o.nveh] || []).includes(+p.veh || 0))) continue;
     const q = posOf(p); if (!q) continue; const km = hav(q, A); if (km > (+p.rad || 5)) continue;
     if (p.homeOn && !homeOk(o, p.home)) continue; // ancien emplacement du domicile ; le document privé (prosx) est vérifié plus bas
     L.push({ p, id: p.id, km, k: km + (p.refAt && now - p.refAt < AUTO.refuse ? 1e4 : 0) });
@@ -130,7 +132,7 @@ export async function assign(env, deps, list, cfg, again = 0) {
         const { id, o } = x, A = place(o, 'from'); let best = null;
         for (const c of x.L) {
           if (!U.has(c.id) || used.has(c.id) || busy.has(c.id)) continue; const l = G('dlock/' + c.id); if (l && l.until > now && l.oid !== id) continue;
-          if (c.p.fleet && !svcState(c.p, G('fleetperm/' + c.p.fleet), G('fdsvc/' + c.id))[o.service].on) continue;
+          if (c.p.fleet && !canWork(svcState(c.p, G('fleetperm/' + c.p.fleet), G('fdsvc/' + c.id)), o.service)) continue;
           if (c.p.homeOn && !homeOk(o, (G('prosx/' + c.id) || {}).home)) continue;
           const P = G('pos/' + c.id), km = P && inZone(P) && now - (+P.at || 0) < AUTO.stale ? hav(P, A) : c.km, k = km + c.k - c.km; if (km > (+c.p.rad || 5)) continue;
           if (!best || k < best.k) best = { id: c.id, k, l };
@@ -143,7 +145,7 @@ export async function assign(env, deps, list, cfg, again = 0) {
     for (const x of T) {
       const { id, o, best } = x;
       // demande réelle par heure (Speed Driver) : chaque commande comptée UNE fois, par le serveur, taxi et repas séparés (heure de Syrie)
-      const cnt = o.dm ? null : `demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, dm = o.dm ? {} : { dm: 1 };
+      const cnt = o.dm || !dkey(o) ? null : `demand/${dkey(o)}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, dm = !cnt ? {} : { dm: 1 };
       if (best) { const until = now + AUTO.offerSec * 1000; offers.push({ x, pid: best.id, until, cnt, W: [
         db.up('orders/' + id, { disp: { pid: best.id, until, srv: 1 }, tried: [...x.tried], ...dm }, { updateTime: o._ut }), db.up('dlock/' + best.id, { oid: id, until }, best.l ? { updateTime: best.l._ut } : { exists: false }),
         q(id, until + 1500, 'offer')] }); continue; } // notification envoyée une seule fois : avec cette écriture, qui ne peut réussir qu'une fois (« srv »)
@@ -181,7 +183,7 @@ export async function release(env, deps, pid) {
 
 /** Attribution éteinte : la demande réelle est quand même comptée une fois par commande (taxi et repas séparés), pour les statistiques. */
 export async function countDemand(env, deps, o) {
-  if (o.dm || !SVC.includes(o.service)) return false; const db = rest(env, deps.fetch || fetch), k = `demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || Date.now()) + 3 * 3600e3).getUTCHours()}`;
+  if (o.dm || !dkey(o)) return false; const db = rest(env, deps.fetch || fetch), k = `demand/${dkey(o)}${new Date((+o.createdAt || Date.now()) + 3 * 3600e3).getUTCHours()}`;
   return db.commit([db.up(`pushlog/${o.id}_dm`, { at: Date.now() }, { exists: false }), db.inc(k, 'n')]); // la commande elle-même n'est pas touchée
 }
 

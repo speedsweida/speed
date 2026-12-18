@@ -1,4 +1,5 @@
 import { noW } from './num.js?v=__V__';
+import { motoOn } from './moto.js?v=__V__';
 // Speed Admin › Speed Support : console des employés de l'assistance.
 //  - disponibilité de l'employé et équipe d'assistance (conversations ouvertes par employé) ;
 //  - boîte de réception (conversations des clients, chauffeurs, restaurants, flottes) ;
@@ -63,7 +64,7 @@ export function initSupport(ctx) {
     return `<p class="note">${esc(T('aHow'))}</p><div class="card spform">
       <label><span>${esc(T('aCli'))}</span><input data-spf="cq" value="${esc(A.cq)}" autocomplete="off"></label>
       ${cl.length ? `<div class="chips">${cl.map(p => `<button type="button" data-spa="cli" data-id="${esc(p.id)}" class="${A.cli === p.id ? 'on' : ''}">${esc((p.client.fn || '') + ' ' + (p.client.ln || ''))} · ${esc(p.client.ph || '')}</button>`).join('')}</div>` : ''}
-      <label><span>${esc(T('aSvc'))}</span><select data-spf="svc">${['food', 'taxi', 'parcel'].map(k => `<option value="${k}" ${A.svc === k ? 'selected' : ''}>${esc((ctx.t('svc') || {})[k] || k)}</option>`).join('')}</select></label>
+      <label><span>${esc(T('aSvc'))}</span><select data-spf="svc">${['food', 'taxi', ...(motoOn(ctx.cfg && ctx.cfg()) ? ['moto'] : []), 'parcel'].map(k => `<option value="${k}" ${A.svc === k ? 'selected' : ''}>${esc((ctx.t('svc') || {})[k] || k)}</option>`).join('')}</select></label>
       ${A.svc === 'food' ? `<label><span>${esc(T('aRst'))}</span><select data-spf="rid"><option value=""></option>${R.map(x => `<option value="${esc(x.id)}" ${A.rid === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
         ${r ? `<b>${esc(T('aItems'))}</b>${(r.menu || []).filter(m => m.av !== false).map(m => `<div class="row spitem"><span>${esc(m.n)} · ${esc(ctx.eur(m.p || 0))}</span><input type="number" min="0" max="20" data-spi="${esc(m.id || m.n)}" value="${A.items[m.id || m.n] || 0}"></div>`).join('')}` : ''}`
         : `<div class="row"><label><span>${esc(T('aFrom'))}</span>${sel('from', A.from)}</label><label><span>${esc(T('aTo'))}</span>${sel('to', A.to)}</label></div>`}

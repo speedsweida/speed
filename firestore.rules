@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v31-2026-12-17 — 31e version (règlement hebdomadaire des chauffeurs : approbation et paiement par droits séparés, jamais deux fois) ; précédente : v30 — (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v32-2026-12-18 — 32e version (Speed Moto Taxi : service allumé par le propriétaire, prix minimum et commission propres, motos seulement ; taxi et repas inchangés) ; précédente : v31 — (règlement hebdomadaire des chauffeurs : approbation et paiement par droits séparés, jamais deux fois) ; précédente : v30 — (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -58,8 +58,9 @@ service cloud.firestore {
     function wsFl(s, f) { return f == '' || ((!exists(/databases/$(db)/documents/fleetperm/$(f)) || s in get(/databases/$(db)/documents/fleetperm/$(f)).data.get('svc', ['taxi', 'food']))
         && (!exists(/databases/$(db)/documents/fdsvc/$(me())) || get(/databases/$(db)/documents/fdsvc/$(me())).data.get('fleet', '') != f
             || s in get(/databases/$(db)/documents/fdsvc/$(me())).data.get('svc', ['taxi', 'food']))); }
-    function wsOk(s) { let p = get(/databases/$(db)/documents/pros/$(me())).data;
-      return !(s in ['taxi', 'food']) || ((!('skills' in p) || s in p.skills) && (!('pref' in p) || s in p.pref) && wsFl(s, p.get('fleet', ''))); }
+    // Moto Taxi : même autorisation que le taxi, et seulement un chauffeur inscrit avec une moto (veh = 1) ; même fiche déjà lue : aucune lecture en plus
+    function wsOk(x) { let p = get(/databases/$(db)/documents/pros/$(me())).data; let s = x == 'moto' ? 'taxi' : x;
+      return (x != 'moto' || p.get('veh', -1) == 1) && (!(s in ['taxi', 'food']) || ((!('skills' in p) || s in p.skills) && (!('pref' in p) || s in p.pref) && wsFl(s, p.get('fleet', '')))); }
 
     match /orders/{id} {
       // prix minimum vérifié côté serveur (tarifs de l'admin) : un client ne peut pas envoyer un prix trop bas
@@ -85,12 +86,20 @@ service cloud.firestore {
         return amtOk(o) && cdOk(o) && cityOn(o) && tip is number && tip >= 0 && tip <= o.total * 0.2 && (o.get('service', '') != 'taxi' || tot >= (ctf(o, 'tb', 1) + ctf(o, 'tk', 0.35) * km) * 0.9 - 0.05)
             && (o.get('service', '') != 'food' || (o.fee is number && o.sub is number && o.fee >= (ctf(o, 'fb', 0.5) + ctf(o, 'fk', 0.15) * km) * 0.9 - 0.05
                                          && tot >= o.sub + o.fee - 0.05 && tot <= o.sub + o.fee + 0.05)); }
+      // ---------- Speed Moto Taxi ---------- réglages dans config/tarifs.moto (propriétaire seulement), document déjà lu pour le prix : aucune lecture en plus
+      function ride(o) { return o.get('service', '') in ['taxi', 'moto']; }
+      function mc() { return tf('moto', {}); }
+      function motoOn() { let m = mc(); return m.get('on', false) == true && m.get('tb', null) is number && m.get('tk', null) is number && m.get('tk', 0) > 0 && m.get('comm', null) is number && m.get('comm', -1) >= 0 && m.get('comm', -1) <= 50; }
+      // prix normal d'une course moto : prise en charge + km, jamais sous le prix minimum
+      function motoP(km) { let m = mc(); return m.get('tb', 0) + m.get('tk', 0) * km >= m.get('min', 0) ? m.get('tb', 0) + m.get('tk', 0) * km : m.get('min', 0); }
+      // service allumé, prix au moins égal au tarif (même marge que le taxi), sans articles ni restaurant
+      function motoOk(o) { return o.get('service', '') != 'moto' || (motoOn() && !('rid' in o) && o.total + o.get('cdisc', 0) - o.get('tip', 0) >= motoP(o.get('km', 0)) * 0.9 - 0.05); }
       function myFleet() { return get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', ''); }
       // numéro séquentiel (facultatif : les anciennes versions de l'appli envoient seulement le numéro global) : celui du compteur, écrit avec cette commande
       function seqOk(o) { return !('rno' in o && 'tno' in o)
           && (!('rno' in o) || (o.get('service', '') == 'food' && o.get('rid', '') is string && o.rno is int
               && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.n == o.rno && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.oid == id))
-          && (!('tno' in o) || (o.get('service', '') == 'taxi' && o.tno is int
+          && (!('tno' in o) || (ride(o) && o.tno is int
               && getAfter(/databases/$(db)/documents/counters/taxi).data.n == o.tno && getAfter(/databases/$(db)/documents/counters/taxi).data.oid == id)); }
       // Speed Fleet : la commande contient les prix, la commission et le client → propriétaire et employés « Comptes » de CETTE flotte ;
       // les autres employés reçoivent la vue de travail du serveur, sans montant (workers/fleet/ops.js)
@@ -102,10 +111,10 @@ service cloud.firestore {
                     && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
                     && (!('rid' in request.resource.data) || request.resource.data.get('rstatus', '') == 'new' || request.resource.data.rid.matches('sample.*'))
                     && request.resource.data.total is number && request.resource.data.total >= 0
-                    && priceOk(request.resource.data) && seqOk(request.resource.data)
+                    && priceOk(request.resource.data) && motoOk(request.resource.data) && seqOk(request.resource.data)
                     // anti-abus : la commande inscrit son heure dans le compte du client (une commande toutes les 20 s au plus)
                     && request.resource.data.createdAt is int && getAfter(/databases/$(db)/documents/private/$(me())).data.get('lastOrd', -1) == request.resource.data.createdAt
-                    && (!('stops' in request.resource.data) || (request.resource.data.stops is list && request.resource.data.stops.size() <= 3 && request.resource.data.get('service', '') == 'taxi'))
+                    && (!('stops' in request.resource.data) || (request.resource.data.stops is list && request.resource.data.stops.size() <= 3 && ride(request.resource.data)))
                     && !('wfee' in request.resource.data) && !('dchg' in request.resource.data) && !('si' in request.resource.data)
                     && exists(/databases/$(db)/documents/private/$(me())) && get(/databases/$(db)/documents/private/$(me())).data.get('role', 'client') == 'client'
                     && !exists(/databases/$(db)/documents/deleted/$(me()));
@@ -186,12 +195,12 @@ service cloud.firestore {
             && request.resource.data.ts.diff(resource.data.get('ts', {})).affectedKeys().hasOnly(['arr', 'arc'])
             && request.resource.data.ts.get('arr', 0) is int && request.resource.data.ts.get('arc', 0) is int)
         // taxi à plusieurs arrêts : le chauffeur signale son arrivée (attente) et repart vers l'arrêt suivant
-        || (authed() && resource.data.get('pid', '') == me() && resource.data.status in [1, 2] && resource.data.get('service', '') == 'taxi'
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status in [1, 2] && ride(resource.data)
             && changes(['si','wa','wl','wmin']) && waitOk()
             && request.resource.data.get('si', 0) >= resource.data.get('si', 0) && request.resource.data.get('si', 0) <= resource.data.get('si', 0) + 1
             && request.resource.data.get('si', 0) <= resource.data.get('stops', []).size())
         // le client change la destination de son taxi en acceptant le nouveau prix (5 fois au plus, pas après un paiement par le solde)
-        || (authed() && resource.data.cid == me() && resource.data.status in [1, 2] && resource.data.get('service', '') == 'taxi' && resource.data.get('paid', '') != 'wallet'
+        || (authed() && resource.data.cid == me() && resource.data.status in [1, 2] && ride(resource.data) && resource.data.get('paid', '') != 'wallet'
             && changes(['to','toPos','km','total','dchg','dchgAt']) && request.resource.data.dchg == resource.data.get('dchg', 0) + 1 && request.resource.data.dchg <= 5
             && request.resource.data.km is number && request.resource.data.km >= 0 && request.resource.data.total is number
             && ((resource.data.get('fromPos', null) != null && request.resource.data.get('toPos', null) != null
@@ -200,7 +209,7 @@ service cloud.firestore {
                 // départ choisi par village (sans GPS) : distance non vérifiable ici → baisse limitée à 30 % par changement (5 au plus, le chauffeur voit le nouveau prix)
                 || request.resource.data.total >= resource.data.total * 0.7)
             && request.resource.data.total - request.resource.data.get('tip', 0) - request.resource.data.get('wfee', 0) + request.resource.data.get('cdisc', 0)
-               >= (tf('tb', 1) + tf('tk', 0.35) * request.resource.data.km) * 0.9 - 0.05)
+               >= (resource.data.service == 'moto' ? motoP(request.resource.data.km) : tf('tb', 1) + tf('tk', 0.35) * request.resource.data.km) * 0.9 - 0.05)
         // le chauffeur choisi fait avancer sa mission
         || (authed() && resource.data.get('pid', '') == me() && changes(['status','doneAt','dc','wa','wl','wmin','wfee','total','ts']) && request.resource.data.status in [2, 3]
             && request.resource.data.status == resource.data.status + 1 && waitOk()
@@ -209,9 +218,9 @@ service cloud.firestore {
             && request.resource.data.get('total', 0) == resource.data.get('total', 0) + request.resource.data.get('wfee', 0) - resource.data.get('wfee', 0)
             && (request.resource.data.get('wfee', 0) == resource.data.get('wfee', 0)
                 || (!('wfee' in resource.data) && request.resource.data.status == 3 && resource.data.get('paid', '') != 'wallet' && request.resource.data.wfee is number
-                    && request.resource.data.wfee > 0 && request.resource.data.wfee <= tf('wm', 0) * request.resource.data.get('wmin', 0) + 0.0001))
+                    && request.resource.data.wfee > 0 && request.resource.data.wfee <= (resource.data.get('service', '') == 'moto' ? mc().get('wm', 0) : tf('wm', 0)) * request.resource.data.get('wmin', 0) + 0.0001))
             // livraison validée seulement avec le code à 4 chiffres du client (le chauffeur ne peut pas lire ce code)
-            && (request.resource.data.status != 3 || resource.data.get('service', '') == 'taxi' || !exists(/databases/$(db)/documents/dcodes/$(id))
+            && (request.resource.data.status != 3 || ride(resource.data) || !exists(/databases/$(db)/documents/dcodes/$(id))
                 || request.resource.data.get('dc', '') == get(/databases/$(db)/documents/dcodes/$(id)).data.c)
             && (request.resource.data.status != 2 || resource.data.get('rid', '') == '' || resource.data.rid.matches('sample.*') || resource.data.get('rstatus', '') == 'picked'));
       allow delete: if can('orders');
@@ -363,7 +372,7 @@ service cloud.firestore {
     match /assist/{id} {
       allow read: if authed() && (resource.data.uid == me() || can('support') || can('orders') || can('audit'));
       allow create: if (can('support') || can('orders')) && request.resource.data.by == me() && request.resource.data.st == 'sent'
-                    && request.resource.data.svc in ['food', 'taxi', 'parcel'] && request.resource.data.get('items', []).size() <= 30
+                    && request.resource.data.svc in ['food', 'taxi', 'moto', 'parcel'] && request.resource.data.get('items', []).size() <= 30
                     && request.resource.data.keys().hasOnly(['uid', 'by', 'byName', 'cname', 'svc', 'from', 'to', 'rid', 'rname', 'items', 'note', 'at', 'st']);
       allow update: if (authed() && resource.data.uid == me() && resource.data.st in ['sent', 'opened'] && request.resource.data.st in ['opened', 'accepted', 'declined']
                         && changes(['st', 'oid', 'upd']) && (request.resource.data.st != 'accepted' || exists(/databases/$(db)/documents/orders/$(request.resource.data.oid)) || existsAfter(/databases/$(db)/documents/orders/$(request.resource.data.oid))))
@@ -491,7 +500,7 @@ service cloud.firestore {
       function sqOrd() { return getAfter(/databases/$(db)/documents/orders/$(sq().oid)).data; }
       function sqOk() { return authed() && (cid == 'taxi' || cid.matches('r_.+')) && sq().keys().hasOnly(['n', 'oid']) && sq().n is int && sq().oid is string
           && !exists(/databases/$(db)/documents/orders/$(sq().oid)) && existsAfter(/databases/$(db)/documents/orders/$(sq().oid))
-          && (cid == 'taxi' ? (sqOrd().get('tno', -1) == sq().n && sqOrd().get('service', '') == 'taxi')
+          && (cid == 'taxi' ? (sqOrd().get('tno', -1) == sq().n && sqOrd().get('service', '') in ['taxi', 'moto'])
                             : (sqOrd().get('rno', -1) == sq().n && 'r_' + sqOrd().get('rid', '') == cid)); }
       allow read: if authed() && (cid == 'taxi' || cid.matches('r_.+'));
       allow create: if sqOk() && sq().n == 1;
@@ -905,7 +914,8 @@ service cloud.firestore {
       // taux en vigueur quand la commande a été créée (js/money.js, rateAt) : h = historique [{ at, v }], les deux derniers changements au plus
       // (« let » : chaque taux est calculé une seule fois ; Firebase refuse une écriture au-delà de 1000 calculs)
       function rAt(t, h, cur) { return !(h is list) || h.size() < 2 || t >= h[h.size() - 1].at ? cur : h.size() < 3 || t >= h[h.size() - 2].at ? h[h.size() - 2].v : h[h.size() - 3].v; }
-      function drvRate(t) { let c = exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data : {}; return rAt(t, c.get('commH', null), c.get('comm', 15)); }
+      // Moto Taxi : sa propre commission (config/tarifs.moto), avec son propre historique
+      function drvRate(o, t) { let g = exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data : {}; let c = o.get('service', '') == 'moto' && g.get('moto', {}).get('comm', null) is number ? g.moto : g; return rAt(t, c.get('commH', null), c.get('comm', 15)); }
       // commission propre au restaurant, sinon celle des restaurants, sinon la générale
       function ownRate(o, t) { let r = exists(/databases/$(db)/documents/restos/$(o.rid)) ? get(/databases/$(db)/documents/restos/$(o.rid)).data : {}; return rAt(t, r.get('commH', null), r.get('comm', null)); }
       function allRate(t, dr) { let c = exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data : {}; let g = rAt(t, c.get('rcommH', null), c.get('rcomm', null)); return g is number ? g : dr; }
@@ -913,7 +923,7 @@ service cloud.firestore {
       function wal() { return getAfter(/databases/$(db)/documents/wallets/$(me())).data; }
       // rs : part du restaurant payée (0 sans restaurant), sb : prix des plats, dr / rr : taux du chauffeur et du restaurant
       function ratesOk(o, d, rs, sb) {
-        let t = o.get('createdAt', 0); let dr = drvRate(t); let rr = rs ? restRate(o, t, dr) : 0;
+        let t = o.get('createdAt', 0); let dr = drvRate(o, t); let rr = rs ? restRate(o, t, dr) : 0;
         return (!rs || (d.sh[o.rid] is int && d.sh[o.rid] >= 0 && d.sh[o.rid] >= sb * (100 - rr) - 1 && d.sh[o.rid] <= sb * (100 - rr) + 1))
           // pourboire : 100 % au chauffeur, sans commission
           && d.fee >= (d.amt - sb * 100 - o.get('tip', 0) * 100) * dr / 100 + sb * rr - 2;
@@ -1154,7 +1164,7 @@ service cloud.firestore {
     // historique des commissions (un changement en cours de semaine ne s'applique qu'aux commandes suivantes) : ajout seulement
     match /commlog/{id} {
       allow read: if canR('finance') || canR('restos') || canR('settings');
-      allow create: if request.resource.data.by == me() && request.resource.data.at is int && request.resource.data.k in ['comm', 'rcomm', 'resto']
+      allow create: if request.resource.data.by == me() && request.resource.data.at is int && request.resource.data.k in ['comm', 'rcomm', 'resto', 'moto']
                     && isOwner(); // les commissions ne sont modifiées que par le propriétaire
       allow update, delete: if false;
     }
@@ -1272,7 +1282,7 @@ service cloud.firestore {
       function vme() { return get(/databases/$(db)/documents/vcard/$(me())).data; }
       allow get: if authed() && (ord().get('cid', '') == me() || resource.data.c.uid == me() || canR('orders') || canR('drivers'));
       allow list: if false;
-      allow create, update: if proOk() && ord().get('pid', '') == me() && ord().get('status', -9) in [1, 2] && ord().get('service', '') == 'taxi'
+      allow create, update: if proOk() && ord().get('pid', '') == me() && ord().get('status', -9) in [1, 2] && ord().get('service', '') in ['taxi', 'moto']
                     && exists(/databases/$(db)/documents/vcard/$(me())) && request.resource.data.keys().hasOnly(['c']) && request.resource.data.c == vme().c
                     && vme().c.uid == me() && vme().c.fv == get(/databases/$(db)/documents/pros/$(me())).data.get('fleetVeh', '');
       allow delete: if can('orders') || can('drivers');
@@ -1280,7 +1290,7 @@ service cloud.firestore {
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
     match /rulesv/{v} {
-      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-17', 'v31-2026-12-17'];
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-17', 'v31-2026-12-17', 'v32-2026-12-18'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {

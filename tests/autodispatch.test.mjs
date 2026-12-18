@@ -150,4 +150,28 @@ t('V2 (« réel » verrouillé) ne rallume pas une attribution éteinte', await 
 { const z = world(0); drv(z, 'x', 0, { cl: { lat: C.lat, lon: C.lon } }, { lat: 49.6, lon: 6.1 }); z.set('orders/a', taxi()); t('GPS hors de la zone Speed (téléphone de test) : village choisi, comme dans l’appli', (await autoOne(ENV, deps(z, T0), 'a')).act === 'offer'); }
 { const z = world(0), T = { fetch: z.fetch }; await Promise.all([1, 2, 3].map(() => countDemand(ENV, T, { ...taxi(), id: 'a' }))); await countDemand(ENV, T, { ...food(), id: 'b' }); const D = [...z.D].filter(([k]) => k.startsWith('demand/')).map(([, d]) => d.o.n);
   t('attribution éteinte : demande réelle comptée une seule fois par commande, commande intacte', D.length === 2 && D.every(n => n === 1) && !z.get('orders/a'), D); }
+// ---------- Speed Moto Taxi ----------
+{ const moto = x => taxi({ service: 'moto', total: 3, ...x }), M = { veh: 1 };
+  w = world(3); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm');
+  t('Moto Taxi : jamais proposé à une voiture, même la plus proche, ni à une fiche sans véhicule', r.act === 'none' && !w.sent.length && !(w.get('orders/m') || {}).disp, [r, w.sent]);
+  w = world(2); drv(w, 'b1', 0.03, { veh: 0 }); drv(w, 'm1', 0.02, M); drv(w, 'm2', 0.04, M); drv(w, 'v1', 0.001, { veh: 2 }); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm');
+  t('Moto Taxi : tout de suite à la moto la plus proche (ni voiture, ni vélo)', r.act === 'offer' && r.pid === 'm1' && w.sent.join() === 'm1:m', [r, w.sent]);
+  w.set('orders/m', { ...w.get('orders/m'), disp: null, tried: ['m1'] }); r = await autoOne(ENV, deps(w, T0 + 5e3), 'm'); t('Moto Taxi : après un refus, la moto suivante', r.pid === 'm2', r);
+  r = await autoTick(ENV, { ...deps(w, T0 + 70e3), passes: 1 }); o = w.get('orders/m'); t('Moto Taxi : toutes ont laissé passer, jamais une voiture en remplacement', !o.disp && o.status === 0, o);
+  t('Moto Taxi : prix jamais touché par l’attribution', o.total === 3);
+  w = world(0); drv(w, 'm1', 0.02, { ...M, skills: ['food'] }); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm'); t('Moto Taxi : moto sans la qualification taxi → refusée', r.act === 'none', r);
+  w = world(0); drv(w, 'm1', 0.02, { ...M, wsvc: ['food'], pref: ['food'] }); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm'); t('Moto Taxi : le chauffeur a choisi « repas seulement » → rien', r.act === 'none', r);
+  w = world(0); drv(w, 'm1', 0.02, { ...M, fleet: 'F' }); w.set('fleetperm/F', { svc: ['food'] }); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm'); t('Moto Taxi : flotte non autorisée au taxi → refusé', r.act === 'none', r);
+  w = world(0); drv(w, 'm1', 0.02, M); w.set('orders/f', food({ status: 1, pid: 'm1' })); w.set('orders/m', moto()); r = await autoOne(ENV, deps(w, T0), 'm'); t('Moto Taxi : jamais un passager pendant une livraison', r.act === 'none', r);
+  w = world(0); drv(w, 'm1', 0.02, M); w.set('orders/m', moto({ status: 1, pid: 'm1' })); w.set('orders/f', food({ rstatus: 'ready' })); r = await autoOne(ENV, deps(w, T0), 'f'); t('Moto Taxi : jamais un repas pendant une course moto', r.act === 'none', r);
+  w = world(0); w.set('orders/m', moto()); await autoOne(ENV, deps(w, T0), 'm'); drv(w, 'c1x', 0.001); r = await autoTick(ENV, { ...deps(w, T0 + 3e3), free: 'c1x' }); t('Moto Taxi en attente : une voiture qui se connecte ne la reçoit pas', !r.offers && !w.sent.length, r);
+  drv(w, 'm9', 0.002, M); r = await autoTick(ENV, { ...deps(w, T0 + 4e3), free: 'm9' }); t('Moto Taxi en attente : une moto qui se connecte la reçoit tout de suite', r.offers === 1 && w.sent.join() === 'm9:m', [r, w.sent]);
+  // coût Firebase
+  const cost = async (svc, veh) => { const z = world(0); for (let i = 1; i <= 3; i++) drv(z, 'x' + i, i * 0.005, { veh }); z.set('orders/q', taxi({ service: svc })); z.zero(); await autoOne(ENV, deps(z, T0), 'q'); const s = z.stat(), d = [...z.D.keys()].filter(k => k.startsWith('demand/')); return { ...s, d }; };
+  const ct = await cost('taxi', 0), cm = await cost('moto', 1); console.log('  coût serveur d’une attribution — taxi', ct.reads, 'lectures', ct.writes, 'écritures ; moto', cm.reads, 'lectures', cm.writes, 'écritures');
+  t('coût : une course moto ne lit pas plus et écrit moins qu’un taxi', cm.reads <= ct.reads && cm.writes < ct.writes, [ct, cm]);
+  t('statistiques horaires du taxi et des repas jamais faussées par le Moto Taxi', ct.d.length === 1 && !cm.d.length, [ct, cm]);
+  // taxi et repas inchangés
+  w = world(0); drv(w, 'm1', 0.01, M); drv(w, 'c', 0.02); w.set('orders/t', taxi()); r = await autoOne(ENV, deps(w, T0), 't'); t('taxi : règle d’aujourd’hui inchangée (le plus proche, véhicule non filtré)', r.pid === 'm1', r);
+}
 console.log(`\n${pass} OK, ${fail} FAIL`); process.exit(fail ? 1 : 0);

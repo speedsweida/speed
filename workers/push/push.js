@@ -6,7 +6,8 @@ import { OWNER_UID } from '../../js/config.js';
 // propriétaire : identifiant Firebase fixé (js/config.js) ; les tests de l'émulateur le remplacent par leur compte de test
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
-import { svcState, isWS } from '../../js/svcperm.js';
+import { svcState, canWork, isWS } from '../../js/svcperm.js';
+import { motoVeh } from '../../js/moto.js';
 import { autoOne, autoTick, countDemand, release } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
@@ -23,6 +24,10 @@ export const MSG = {
   ready: { ar: ['طلبك جاهز 🥡', n => `طلب رقم ${n} جاهز بالمطعم`], en: ['Order ready 🥡', n => `Order #${n} is ready`], fr: ['Commande prête 🥡', n => `La commande n° ${n} est prête`] },
   way: { ar: ['السائق بالطريق 🛵', n => `طلبك رقم ${n} بالطريق لعندك`], en: ['On the way 🛵', n => `Order #${n} is on its way`], fr: ['En route 🛵', n => `La commande n° ${n} est en route`] },
   done: { ar: ['وصل طلبك 🎉', n => `طلب رقم ${n}. صحتين!`], en: ['Delivered 🎉', n => `Order #${n}. Enjoy!`], fr: ['Livrée 🎉', n => `Commande n° ${n}. Bon appétit !`] },
+  // Moto Taxi : mots propres quand le véhicule compte ; les autres étapes reprennent ceux du taxi
+  offer_m: { ar: ['رحلة موتو جديدة 🏍️', n => `رحلة الموتو رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New moto ride 🏍️', n => `Moto ride #${n} is waiting for you`], fr: ['Nouvelle course moto 🏍️', n => `La course moto n° ${n} vous attend`] },
+  acc_m: { ar: ['تم قبول رحلتك ✅', n => `الموتو جايي لعندك · الرحلة رقم ${n}. الخوذة إلزامية`], en: ['Ride accepted ✅', n => `Your motorbike is coming · ride #${n}. Helmet required`], fr: ['Course acceptée ✅', n => `Votre moto arrive · course n° ${n}. Casque obligatoire`] },
+  way_m: { ar: ['بدأت رحلتك 🏍️', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🏍️', n => `Ride #${n}`], fr: ['Votre course a commencé 🏍️', n => `Course n° ${n}`] },
   // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
   offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
   acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
@@ -92,7 +97,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
         const j = await r.json().catch(() => ({})); if (j.code === '80000000') sent++; else if (['80300007', '80100000'].includes(j.code)) bad.push(k);
       } else {
         const msg = { token: x.tok, notification: { title, body: text }, data: Object.fromEntries(Object.entries({ ...data, kind }).map(([a, b]) => [a, String(b)])),
-          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
+          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'offer_m' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
           webpush: { headers: { Urgency: 'high' }, notification: { icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: kind + (data.id || '') }, fcm_options: { link: url } } };
         const r = await f(`https://fcm.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/messages:send`, { method: 'POST', headers: { Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg }) });
         if (r.ok) sent++; else { const t = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT|NOT_FOUND/.test(t)) bad.push(k); }
@@ -104,7 +109,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 }
 
 // mots d'une course de taxi quand ils existent
-const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
+export const wordOf = (k, o) => o && o.service === 'moto' && MSG[k + '_m'] ? k + '_m' : o && (o.service === 'taxi' || o.service === 'moto') && MSG[k + '_t'] ? k + '_t' : k;
 const onOff = a => a === null ? null : a === 'off' ? 'off' : 'on'; // même réponse que la version #76 : une appli pas encore mise à jour ne cherche pas en parallèle
 // proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
 // P : jetons du chauffeur, déjà lus par l'attribution (une offre ne s’écrit qu’une fois : une seule notification)
@@ -116,7 +121,7 @@ export async function wsAllowed(db, pid, service) {
   if (!isWS(service)) return true;
   const p = await db.get('pros/' + pid); if (!p) return true; // fiche introuvable : comme avant (l'acceptation reste vérifiée par les règles)
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
-  return svcState(p, fp, fd)[service].on;
+  return motoVeh(p, service) && canWork(svcState(p, fp, fd), service);
 }
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
 export async function pushEvent(env, deps, tok, b) {
