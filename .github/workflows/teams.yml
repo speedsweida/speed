@@ -1,0 +1,86 @@
+# Speed Teams : tests (règles, parcours réels sur émulateur Firebase), puis mise en ligne de la version d'ESSAI seulement.
+# Ne publie jamais sur speedsweida.com, ne publie jamais les règles de production. La mise en ligne d'essai ne part que de la branche « essai/teams ».
+name: Speed Teams (essai)
+on:
+  push:
+    branches: ["service/speed-teams", "essai/teams"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: teams-${{ github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Outils
+        run: |
+          (cd tests && npm ci --no-audit --no-fund > /dev/null) && ln -s ../tests/node_modules teams/node_modules
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null; pip install -q playwright==1.63.0; python -m playwright install --with-deps chromium > /dev/null
+      - name: Règles métier et textes
+        run: node teams/tests/logic.test.mjs && node teams/tests/lint.mjs
+      - name: Permissions (règles Speed + Speed Teams sur émulateur)
+        run: |
+          python3 teams/scripts/rules.py firestore.rules /tmp/teams.rules && cp firebase.json /tmp/fb-rules.json
+          python3 - <<'E'
+          import json; c = json.load(open('firebase.json')); c['firestore']['rules'] = 'teams-merged.rules'; c.pop('hosting', 0); json.dump(c, open('fb-teams.json', 'w'))
+          E
+          cp /tmp/teams.rules teams-merged.rules
+          cd tests && RULES=/tmp/teams.rules npx firebase emulators:exec --config ../fb-teams.json --only firestore --project speed-teams-rules "node ../teams/tests/rules.test.mjs"
+      - name: Règles Speed existantes, inchangées après réunion
+        run: |
+          cp firestore.rules /tmp/orig.rules; cp /tmp/teams.rules firestore.rules
+          (cd tests && npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs") | tail -5; S=${PIPESTATUS[0]}
+          cp /tmp/orig.rules firestore.rules; git diff --exit-code firestore.rules; exit $S
+      - name: Parcours en démonstration
+        run: python3 teams/scripts/build.py /tmp/demo demo && python3 teams/tests/e2e.py demo /tmp/demo
+      - name: Parcours réels (SDK Firebase, 4 personnes, émulateurs Auth et Firestore), sauvegarde et restauration
+        run: |
+          echo '{"firebase":{"apiKey":"essai-local","projectId":"speed-teams-e2e","authDomain":"localhost"},"owner_uid":"ownerE2Eteams0000000000000001"}' > /tmp/e.json
+          python3 teams/scripts/build.py /tmp/emu test /tmp/e.json
+          sed "s/\(function ownerUid() { return '\)[^']*/\1ownerE2Eteams0000000000000001/" /tmp/teams.rules > teams-merged.rules
+          cd tests && npx firebase emulators:exec --config ../fb-teams.json --only firestore,auth --project speed-teams-e2e "python3 ../teams/tests/e2e.py emu /tmp/emu && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/restore.mjs /tmp/teams-backup.json speed-teams-restore"
+  essai:
+    needs: tests
+    if: github.ref == 'refs/heads/essai/teams'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Projet Firebase d'essai (s'il existe ; sinon démonstration sans base)
+        env:
+          TEAMS_ESSAI_FIREBASE: ${{ secrets.TEAMS_ESSAI_FIREBASE }}
+          TEAMS_ESSAI_SA: ${{ secrets.TEAMS_ESSAI_SA }}
+          TEAMS_ESSAI_OWNER: ${{ secrets.TEAMS_ESSAI_OWNER }}
+        run: python3 teams/scripts/rules.py firestore.rules /tmp/teams.rules && RULES=/tmp/teams.rules node teams/scripts/essai_firebase.mjs essai.json
+      - name: Construire (arrêt si une adresse de production reste)
+        run: |
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null
+          K=$(openssl rand -hex 16 | tr a-f A-F); echo "::add-mask::$K"; echo "CI_CODE=$K" >> $GITHUB_ENV
+          export ESSAI_CI_HASH=$(K=$K python3 -c "import os,hashlib;h=lambda s:hashlib.sha256(s.encode()).hexdigest();print(h(h('speed-teams-essai|'+os.environ['K'])))")
+          if grep -q '"demo":true' essai.json; then python3 teams/scripts/build.py _teams demo; else python3 teams/scripts/build.py _teams test essai.json; fi
+      - name: Site d'essai (projet Cloudflare Pages d'essai, gratuit, adresse propre à Speed Teams)
+        run: |
+          npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
+          npx --yes wrangler@3 pages deploy _teams --project-name=speed-essai --branch=teams --commit-dirty=true
+      - name: Contrôle en ligne (code exigé, site ouvert avec le code, aucune adresse de production)
+        run: |
+          U=https://teams.speed-essai.pages.dev; sleep 20
+          S=$(curl -s -o /tmp/p.html -w '%{http_code}' $U/); [ "$S" = 401 ] || { echo "::error::page ouverte sans code : $S"; exit 1; }
+          S=$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary 'FAUX-CODE' $U/__essai); [ "$S" = 403 ] || { echo "::error::faux code accepté : $S"; exit 1; }
+          curl -s -c /tmp/c -o /dev/null -X POST --data-binary "$CI_CODE" $U/__essai; curl -s -b /tmp/c $U/ | grep -q 'teams/js/app.js' || { echo "::error::site non ouvert avec le code"; exit 1; }
+          curl -s $U/v.json; echo; curl -s $U/js/config.js | grep -E 'osgo-soueida|AIzaSyBj2' && { echo "::error::production trouvée"; exit 1; } || echo "aucune adresse de production"

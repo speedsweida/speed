@@ -1,0 +1,18 @@
+// Remet une sauvegarde Speed Teams (Paramètres › Sauvegarde) dans une base, puis relit tout et compare.
+//   node teams/scripts/restore.mjs sauvegarde.json <projet>
+// Émulateur : FIRESTORE_EMULATOR_HOST=127.0.0.1:8080. Vraie base : GCP_TOKEN (jeton d'un compte de service) ; production : en plus ACCORD_PROPRIETAIRE=oui.
+// N'écrit que dans les collections « tm… » ; ne supprime jamais rien.
+import { readFileSync } from 'node:fs'; const [, , file, ID] = process.argv, EM = process.env.FIRESTORE_EMULATOR_HOST, stop = m => { console.error(m); process.exit(1); };
+if (!file || !ID) stop('usage : restore.mjs sauvegarde.json <projet>'); if (!EM && ID === 'osgo-soueida' && process.env.ACCORD_PROPRIETAIRE !== 'oui') stop('REFUSÉ : production sans l’accord écrit du propriétaire.'); if (!EM && !process.env.GCP_TOKEN) stop('GCP_TOKEN absent.');
+const J = JSON.parse(readFileSync(file, 'utf8')); if (J._app !== 'speed-teams') stop('Ce fichier n’est pas une sauvegarde Speed Teams.');
+const root = `projects/${ID}/databases/(default)/documents`, url = `${EM ? 'http://' + EM : 'https://firestore.googleapis.com'}/v1/${root}`, H = { Authorization: 'Bearer ' + (EM ? 'owner' : process.env.GCP_TOKEN), 'Content-Type': 'application/json' };
+const time = (c, k) => k === 'ts' || (c === 'tmPartners' && k === 'upd') || (c === 'tmAudit' && k === 'at'); // dates écrites par le serveur
+const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v }) : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: F(v) } } : { stringValue: v };
+const F = (o, c) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== 'id' || !c).map(([k, v]) => [k, c && time(c, k) && typeof v === 'number' ? { timestampValue: new Date(v).toISOString() } : enc(v)]));
+const W = []; for (const [c, L] of Object.entries(J)) if (/^tm[A-Z]/.test(c) && Array.isArray(L)) for (const d of L) W.push({ p: `${c}/${d.id}`, f: F(d, c) }); for (const [k, b] of Object.entries(J.files || {})) { const i = k.lastIndexOf('/'); W.push({ p: `tmFiles/${k.slice(0, i)}/c/${k.slice(i + 1)}`, f: { b: { bytesValue: b } } }); }
+const post = async (p, b) => { const r = await fetch(url + p, { method: 'POST', headers: H, body: JSON.stringify(b) }); if (!r.ok) stop('écriture refusée : ' + r.status + ' ' + (await r.text()).slice(0, 300)); return r.json(); };
+let q = [], z = 0; const flush = async () => { if (q.length) await post(':commit', { writes: q.map(w => ({ update: { name: `${root}/${w.p}`, fields: w.f } })) }); q = []; z = 0; }; for (const w of W) { const s = JSON.stringify(w.f).length; if (q.length >= 200 || z + s > 8e6) await flush(); q.push(w); z += s; } await flush();
+// contrôle : chaque fiche relue et comparée champ par champ
+const norm = x => JSON.stringify(x, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : k === 'timestampValue' ? Date.parse(v) : k === 'values' && !v.length ? undefined : v); let bad = 0;
+for (let i = 0; i < W.length; i += 100) { const P = W.slice(i, i + 100), R = new Map((await post(':batchGet', { documents: P.map(w => `${root}/${w.p}`) })).filter(x => x.found).map(x => [x.found.name.split('/documents/')[1], x.found.fields || {}])); for (const w of P) if (norm(R.get(w.p)) !== norm(w.f)) { bad++; console.log('différent :', w.p); } }
+console.log(`${W.length} fiches et morceaux de documents restaurés, ${bad} différence(s)`); process.exit(bad ? 1 : 0);
