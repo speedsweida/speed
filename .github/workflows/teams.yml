@@ -36,6 +36,13 @@ jobs:
           E
           cp /tmp/teams.rules teams-merged.rules
           cd tests && RULES=/tmp/teams.rules npx firebase emulators:exec --config ../fb-teams.json --only firestore --project speed-teams-rules "node ../teams/tests/rules.test.mjs"
+      - name: Compatibilité avec les règles des autres sessions (version candidate #71, Moto Taxi #82)
+        run: |
+          for B in finale/version-unique service/moto-taxi; do
+            git fetch -q --depth 1 origin $B || { echo "branche $B absente : sautée"; continue; }
+            git show FETCH_HEAD:firestore.rules > /tmp/o.rules; python3 teams/scripts/rules.py /tmp/o.rules /tmp/o2.rules; cp /tmp/o2.rules teams-merged.rules; echo "== $B"
+            (cd tests && RULES=/tmp/o2.rules npx firebase emulators:exec --config ../fb-teams.json --only firestore --project speed-teams-rules "node ../teams/tests/rules.test.mjs" | tail -4; exit ${PIPESTATUS[0]})
+          done
       - name: Règles Speed existantes, inchangées après réunion
         run: |
           cp firestore.rules /tmp/orig.rules; cp /tmp/teams.rules firestore.rules
