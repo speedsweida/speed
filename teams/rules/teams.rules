@@ -15,6 +15,8 @@
       && getAfter(/databases/$(db)/documents/tmAudit/$(request.resource.data.aud)).data.by == me() && getAfter(/databases/$(db)/documents/tmAudit/$(request.resource.data.aud)).data.ref == ref; }
     function tNew() { return request.resource.data.ts == request.time; }
     function tStr(v, n) { return v is string && v.size() <= n; }
+    // liste où l'on ne peut qu'ajouter une ligne, à son nom, à la fin
+    function tAdd(n, o) { return n.size() == o.size() + 1 && (o.size() == 0 || n[0:o.size()] == o) && n[o.size()].by == me(); }
     function tDay(v) { return v is string && v.matches('20[0-9]{2}-[01][0-9]-[0-3][0-9]'); }
     function tPdoc(pid) { return get(/databases/$(db)/documents/tmPartners/$(pid)).data; }
     function tCanP(pid) { return pid is string && pid != '' && (tp('crm_all') || (tMem() && me() in tPdoc(pid).vis)); }
@@ -105,7 +107,7 @@
                     && (nd().lib == false || tp('library')) && (nd().pid == '' || tCanPA(nd().pid)) && (nd().cid == '' || tInC(nd().cid));
       allow update: if fEdit(resource.data) && shape() && tAud(id) && nd().updBy == me() && nd().uid == resource.data.uid && nd().ts == resource.data.ts && (
                     // nouvelle version : les anciennes restent dans la liste
-                    (nd().v == resource.data.v + 1 && nd().vers.size() == resource.data.vers.size() + 1 && nd().vers[0:resource.data.vers.size()] == resource.data.vers && nd().vers[resource.data.vers.size()].by == me()
+                    (nd().v == resource.data.v + 1 && tAdd(nd().vers, resource.data.vers)
                        && changes(['v', 'vers', 'cur', 'name', 'mime', 'size', 'n', 'words', 'upd', 'updBy', 'aud']))
                     || (changes(['arch', 'upd', 'updBy', 'aud']) && nd().arch is bool)
                     || (changes(['name', 'cat', 'pid', 'pname', 'conf', 'words', 'vis', 'lib', 'upd', 'updBy', 'aud']) && (nd().lib == resource.data.lib || tp('library')) && (nd().pid == resource.data.pid || nd().pid == '' || tCanP(nd().pid))));
@@ -136,7 +138,7 @@
       allow create: if tMem() && nd().uid == me() && id == me() + '_' + nd().per + nd().key && nd().st == 'sent' && nd().com.size() == 0 && !('revBy' in nd()) && tNew() && shape() && tAud(id);
       allow update: if tAud(id) && ((tMem() && resource.data.uid == me() && resource.data.st in ['sent', 'fix'] && nd().st == 'sent' && changes(['x', 'auto', 'st', 'upd', 'aud']) && shape())
                     || (tp('reports') && (resource.data.uid != me() || tOwner()) && nd().st in ['sent', 'fix', 'ok'] && nd().revBy == me() && changes(['st', 'com', 'revBy', 'revAt', 'aud'])
-                        && (nd().com == resource.data.com || (nd().com.size() == resource.data.com.size() + 1 && nd().com[0:resource.data.com.size()] == resource.data.com && nd().com[resource.data.com.size()].by == me()))));
+                        && (nd().com == resource.data.com || tAdd(nd().com, resource.data.com))));
       allow delete: if false;
     }
     match /tmTasks/{id} {
@@ -151,7 +153,7 @@
       allow update: if tAud(id) && shape() && nd().by == resource.data.by && nd().ts == resource.data.ts && (tp('tasks')
                     || (tMem() && me() in resource.data.to && changes(['st', 'log', 'open', 'doneDay', 'upd', 'aud']) && nd().st.diff(resource.data.st).affectedKeys().hasOnly([me()]) && nd().st[me()] is int && nd().st[me()] >= 0 && nd().st[me()] <= 100
                         && (nd().open == resource.data.open || nd().st.values().hasOnly([100]))
-                        && (nd().log == resource.data.log || (nd().log.size() == resource.data.log.size() + 1 && nd().log[0:resource.data.log.size()] == resource.data.log && nd().log[resource.data.log.size()].by == me()))));
+                        && (nd().log == resource.data.log || tAdd(nd().log, resource.data.log))));
       allow delete: if false;
     }
     match /tmGoals/{id} {
