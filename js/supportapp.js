@@ -27,6 +27,8 @@ const applyLang = () => { document.documentElement.lang = lang; document.documen
   const D = initDesk($('#desk'), { store: () => store, uid: () => store.uid, me: () => ({ ...a, email: store.email }), lang: () => lang,
     push: (type, id) => { if (store.mode !== 'firebase') return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }) })).catch(() => {}); } });
   window.__speedDesk = D;
+  // clavier ouvert (iPhone) : hauteur réellement visible, comme dans js/app.js ; sans elle, le champ du message restait derrière le clavier
+  { const vv = window.visualViewport; if (vv) vv.addEventListener('resize', () => { const r = document.documentElement, e = document.activeElement; if (window.innerHeight - vv.height > 90 && vv.scale <= 1.01) { r.style.setProperty('--vvh', Math.round(vv.height) + 'px'); if (e && e.id === 'dkin') window.scrollTo(0, 0); } else r.style.removeProperty('--vvh'); }); }
   $('#sdlang').onclick = () => { lang = lang === 'ar' ? 'fr' : lang === 'fr' ? 'en' : 'ar'; lss('osgo-sdlang', lang); applyLang(); D.draw(); };
   $('#sdtheme').onclick = () => theme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   $('#sdout').onclick = async () => { await store.signOut(); location.reload(); };
