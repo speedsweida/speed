@@ -52,8 +52,8 @@ async function local() {
   const { seed, canRead } = await import('./demo.js?v=__V__');
   const idb = await new Promise((r, j) => { const q = indexedDB.open('speed-teams-demo', 1); q.onupgradeneeded = () => q.result.createObjectStore('d'); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
   const D = new Map(); await new Promise(r => { const c = idb.transaction('d').objectStore('d').openCursor(); c.onsuccess = () => { const x = c.result; if (x) { D.set(x.key, x.value); x.continue(); } else r(); }; c.onerror = r; });
-  const save = (k, v) => { const s = idb.transaction('d', 'readwrite').objectStore('d'); v === undefined ? s.delete(k) : s.put(v, k); };
-  if (!D.size) for (const [k, v] of Object.entries(seed(Date.now()))) { D.set(k, v); save(k, v); }
+  const save = L => new Promise((r, j) => { const t = idb.transaction('d', 'readwrite'), s = t.objectStore('d'); for (const [k, v] of L) v === undefined ? s.delete(k) : s.put(v, k); t.oncomplete = r; t.onerror = t.onabort = () => j(t.error); });
+  if (!D.size) { const L = Object.entries(seed(Date.now())); for (const [k, v] of L) D.set(k, v); await save(L); }
   let uid = null; try { uid = localStorage.getItem('tm-demo'); } catch (e) {} if (uid && !D.has('tmUsers/' + uid)) uid = null;
   const W = new Set(), G = p => D.get(p) || null, ok = (c, id, d) => canRead(c, { id, ...d }, uid, G);
   const run = (c, q) => { chk(q); let L = []; for (const [k, v] of D) { const [a, id] = cut(k); if (a !== c) continue; if (Object.entries(q.eq || {}).some(([f, x]) => v[f] !== x)) continue; if (q.has && !(v[q.has[0]] || []).includes(q.has[1])) continue; if (q.range && !(v[q.range[0]] >= q.range[1] && v[q.range[0]] <= q.range[2])) continue; if (q.ids && !(id >= q.ids[0] && id <= q.ids[1])) continue; if (ok(c, id, v)) L.push({ id, ...v }); }
@@ -70,6 +70,6 @@ async function local() {
     async query(c, q = {}) { const L = run(c, q); mr(c, L.length); return L.map(cl); },
     watch(c, q, cb) { const w = () => cb(run(c, q).map(cl)); W.add(w); setTimeout(w); return () => W.delete(w); },
     async commit(ops) { M.w += ops.length; for (const o of ops) if (/^tmKeys\//.test(o.p) && o.op === 'set' && G(o.p) && G(o.p).pid !== o.d.pid) throw Object.assign(new Error('dup'), { code: 'permission-denied' });
-      for (const o of ops) { if (o.op === 'del') { D.delete(o.p); save(o.p); continue; } const top = o.op === 'set' ? null : G(o.p); let v = ap(top, o.d); if (o.op === 'upd') for (const k in o.d) if (o.d[k] && typeof o.d[k] === 'object' && !o.d[k].__op && !Array.isArray(o.d[k])) v[k] = ap({}, o.d[k]); D.set(o.p, v); save(o.p, v); } setTimeout(() => W.forEach(f => f())); return 'ok'; }
+      const L = []; for (const o of ops) { if (o.op === 'del') { D.delete(o.p); L.push([o.p]); continue; } const top = o.op === 'set' ? null : G(o.p); let v = ap(top, o.d); if (o.op === 'upd') for (const k in o.d) if (o.d[k] && typeof o.d[k] === 'object' && !o.d[k].__op && !Array.isArray(o.d[k])) v[k] = ap({}, o.d[k]); D.set(o.p, v); L.push([o.p, v]); } await save(L); setTimeout(() => W.forEach(f => f())); return 'ok'; }
   };
 }
