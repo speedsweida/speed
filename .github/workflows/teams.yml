@@ -25,7 +25,7 @@ jobs:
       - name: Outils
         run: |
           (cd tests && npm ci --no-audit --no-fund > /dev/null) && ln -s ../tests/node_modules teams/node_modules
-          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null; pip install -q playwright==1.63.0; python -m playwright install --with-deps chromium > /dev/null
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null; pip install -q playwright==1.63.0; python -m playwright install --with-deps chromium webkit > /dev/null
       - name: Règles métier et textes
         run: node teams/tests/logic.test.mjs && node teams/tests/lint.mjs
       - name: Permissions (règles Speed + Speed Teams sur émulateur)
@@ -49,7 +49,7 @@ jobs:
           (cd tests && npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs") | tail -5; S=${PIPESTATUS[0]}
           cp /tmp/orig.rules firestore.rules; git diff --exit-code firestore.rules; exit $S
       - name: Parcours en démonstration
-        run: python3 teams/scripts/build.py /tmp/demo demo && python3 teams/tests/e2e.py demo /tmp/demo
+        run: python3 teams/scripts/build.py /tmp/demo demo && python3 teams/tests/iphone.py /tmp/demo && python3 teams/tests/e2e.py demo /tmp/demo
       - name: Parcours réels (SDK Firebase, 4 personnes, émulateurs Auth et Firestore), sauvegarde et restauration
         run: |
           echo '{"firebase":{"apiKey":"essai-local","projectId":"speed-teams-e2e","authDomain":"localhost"},"owner_uid":"ownerE2Eteams0000000000000001"}' > /tmp/e.json

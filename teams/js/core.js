@@ -57,7 +57,7 @@ export async function findPartners(s) { const L = await myPartners(), f = x => m
 
 // ---------- fenêtre ----------
 let closeFx = null, back = null;
-export function sheet(title, html, o = {}) { const s = $('#sheet'); if (!s.open) back = document.activeElement; s.className = o.wide ? 'wide' : ''; s.innerHTML = `<header><h2>${esc(title)}</h2>${btn('close', '', { i: 'x', c: 'ico', aria: t('close') })}</header><div class="sb">${html}</div>`; closeFx = o.onClose || null; if (!s.open) s.showModal(); $('.sb', s).scrollTop = 0; return s; }
+export function sheet(title, html, o = {}) { const s = $('#sheet'); if (!s.open) back = document.activeElement; s.className = o.wide ? 'wide' : ''; s.innerHTML = `<header><h2 tabindex="-1" autofocus>${esc(title)}</h2>${btn('close', '', { i: 'x', c: 'ico', aria: t('close') })}</header><div class="sb">${html}</div>`; closeFx = o.onClose || null; if (!s.open) s.showModal(); $('.sb', s).scrollTop = 0; return s; }
 export function closeSheet() { const s = $('#sheet'); if (s.open) s.close(); }
 export const sheetClosed = () => { const f = closeFx; closeFx = null; $('#sheet').innerHTML = ''; if (f) f(); if (back && back.isConnected) back.focus(); };
 act.close = closeSheet;
