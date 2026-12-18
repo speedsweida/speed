@@ -48,7 +48,7 @@ class U:
         return s
     def send(s, wait=True):
         s.g.click('#sheet form [type=submit]')
-        if wait: wf(s.g, "!document.querySelector('#sheet').open||document.querySelector('#sheet .err:not(:empty)')", timeout=30000); e = s.g.locator('#sheet .err:not(:empty)'); assert not (e.count() and s.g.evaluate("document.querySelector('#sheet').open&&!!document.querySelector('#sheet form')")), s.n + ' formulaire : ' + e.first.inner_text()
+        if wait: wf(s.g, "!document.querySelector('#sheet').open||!document.querySelector('#sheet form')||document.querySelector('#sheet .err:not(:empty)')", timeout=30000); e = s.g.locator('#sheet .err:not(:empty)'); assert not (e.count() and s.g.evaluate("document.querySelector('#sheet').open&&!!document.querySelector('#sheet form')")), s.n + ' formulaire : ' + e.first.inner_text()
         s.g.wait_for_timeout(250); return s
     def refused(s): s.g.click('#sheet form [type=submit]'); e = s.g.wait_for_selector('#sheet .err:not(:empty)'); t = e.inner_text(); s.g.click('#sheet header [data-a=close]'); return t
     def file(s, F, v='files:file'):
