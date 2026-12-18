@@ -92,6 +92,9 @@ service cloud.firestore {
       function motoOn() { let m = mc(); return m.get('on', false) == true && m.get('tb', null) is number && m.get('tk', null) is number && m.get('tk', 0) > 0 && m.get('comm', null) is number && m.get('comm', -1) >= 0 && m.get('comm', -1) <= 50; }
       // prix normal d'une course moto : prise en charge + km, jamais sous le prix minimum
       function motoP(km) { let m = mc(); return m.get('tb', 0) + m.get('tk', 0) * km >= m.get('min', 0) ? m.get('tb', 0) + m.get('tk', 0) * km : m.get('min', 0); }
+      // tarif d'une course en cours (changement de destination) et de la minute d'attente : ceux du service, taxi inchangé
+      function rideP(o, km) { return o.get('service', '') == 'moto' ? motoP(km) : tf('tb', 1) + tf('tk', 0.35) * km; }
+      function rideW(o) { return o.get('service', '') == 'moto' ? mc().get('wm', 0) : tf('wm', 0); }
       // service allumé, prix au moins égal au tarif (même marge que le taxi), sans articles ni restaurant
       function motoOk(o) { return o.get('service', '') != 'moto' || (motoOn() && !('rid' in o) && o.total + o.get('cdisc', 0) - o.get('tip', 0) >= motoP(o.get('km', 0)) * 0.9 - 0.05); }
       function myFleet() { return get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', ''); }
@@ -209,7 +212,7 @@ service cloud.firestore {
                 // départ choisi par village (sans GPS) : distance non vérifiable ici → baisse limitée à 30 % par changement (5 au plus, le chauffeur voit le nouveau prix)
                 || request.resource.data.total >= resource.data.total * 0.7)
             && request.resource.data.total - request.resource.data.get('tip', 0) - request.resource.data.get('wfee', 0) + request.resource.data.get('cdisc', 0)
-               >= (resource.data.service == 'moto' ? motoP(request.resource.data.km) : tf('tb', 1) + tf('tk', 0.35) * request.resource.data.km) * 0.9 - 0.05)
+               >= rideP(resource.data, request.resource.data.km) * 0.9 - 0.05)
         // le chauffeur choisi fait avancer sa mission
         || (authed() && resource.data.get('pid', '') == me() && changes(['status','doneAt','dc','wa','wl','wmin','wfee','total','ts']) && request.resource.data.status in [2, 3]
             && request.resource.data.status == resource.data.status + 1 && waitOk()
@@ -218,7 +221,7 @@ service cloud.firestore {
             && request.resource.data.get('total', 0) == resource.data.get('total', 0) + request.resource.data.get('wfee', 0) - resource.data.get('wfee', 0)
             && (request.resource.data.get('wfee', 0) == resource.data.get('wfee', 0)
                 || (!('wfee' in resource.data) && request.resource.data.status == 3 && resource.data.get('paid', '') != 'wallet' && request.resource.data.wfee is number
-                    && request.resource.data.wfee > 0 && request.resource.data.wfee <= (resource.data.get('service', '') == 'moto' ? mc().get('wm', 0) : tf('wm', 0)) * request.resource.data.get('wmin', 0) + 0.0001))
+                    && request.resource.data.wfee > 0 && request.resource.data.wfee <= rideW(resource.data) * request.resource.data.get('wmin', 0) + 0.0001))
             // livraison validée seulement avec le code à 4 chiffres du client (le chauffeur ne peut pas lire ce code)
             && (request.resource.data.status != 3 || ride(resource.data) || !exists(/databases/$(db)/documents/dcodes/$(id))
                 || request.resource.data.get('dc', '') == get(/databases/$(db)/documents/dcodes/$(id)).data.c)
