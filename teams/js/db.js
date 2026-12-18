@@ -32,7 +32,7 @@ async function fire(emu) {
     async login(em, pw) { await A.signInWithEmailAndPassword(auth, em, pw); }, async reset(em) { await A.sendPasswordResetEmail(auth, em); },
     async password(old, pw) { const u = auth.currentUser; await A.reauthenticateWithCredential(u, A.EmailAuthProvider.credential(u.email, old)); await A.updatePassword(u, pw); },
     // déconnexion : la réserve locale (données de l'entreprise) est effacée de l'appareil
-    async logout() { await A.signOut(auth); try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch (e) {} },
+    async logout() { await A.signOut(auth); try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch (e) {} await deleteApp(app).catch(() => {}); },
     async createUser(em, pw) { const s = initializeApp(FIREBASE, 'new' + Date.now()), a = A.getAuth(s); if (emu) A.connectAuthEmulator(a, 'http://127.0.0.1:9099', { disableWarnings: true }); try { return (await A.createUserWithEmailAndPassword(a, em, pw)).user.uid; } finally { await A.signOut(a).catch(() => {}); await deleteApp(s).catch(() => {}); } },
     async get(p) { const s = await F.getDoc(F.doc(db, p)); mr(p, 1); return s.exists() ? out(s) : null; },
     async query(c, q = {}) { const s = await F.getDocs(Q(c, q)); mr(c, s.size); return s.docs.map(out); },
