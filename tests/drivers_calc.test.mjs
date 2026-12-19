@@ -1,7 +1,8 @@
 // Règlement hebdomadaire des chauffeurs : calcul et service planifié, base en mémoire (aucun réseau, aucune donnée réelle).
 import { runDrivers, resetMem } from '../workers/invoices/drivers.js';
-import { week, amounts, payOf, offNow, weekStart, dsId, moneyCfg, refKey, accOk, fingerprint, C, DAY, SK } from '../js/drvcalc.js';
-import { cashDue } from '../js/money.js';
+import { week, amounts, payOf, offNow, weekStart, dsId, moneyCfg, refKey, accOk, fingerprint, lates, payeeOf, summary, fixId, C, DAY, SK } from '../js/drvcalc.js';
+import { cashDue, split } from '../js/money.js';
+import { computeInvoice, promoAdj, verify } from '../js/invcalc.js';
 import { mem } from './sim/memio.mjs';
 let pass = 0, fail = 0; const t = (n, ok, x = '') => { ok ? pass++ : fail++; console.log(ok ? '✓' : '✗', n, ok ? '' : JSON.stringify(x).slice(0, 500)); };
 const NOW0 = Date.UTC(2026, 11, 16, 9), W1 = weekStart(NOW0), W0 = W1 - 7 * DAY, W2 = W1 + 7 * DAY, W3 = W2 + 7 * DAY;
@@ -84,4 +85,49 @@ t('A: the Monday ride is in its own week', by('A')[2].shareC === 800 && by('A')[
   const x = mem(sd); await go(x, NOW0); const g = await go(x, W2 + 5 * 36e5); t('60 drivers: one settlement each', x.all('dset').length === 60 && new Set(x.all('dset').map(d => d.uid)).size === 60 && x.all('dset').every(d => d.payC === 800) && g.mx <= 16, [x.all('dset').length, g.mx]); }
 // notification rattrapée
 io.up('dset/' + a.id, { status: 'paid', ntf: 1 }); await go(io, W3 + 8 * DAY); t('“paid” notice sent later if the screen was closed, once', said.filter(i => i === a.id).length === 1 && io.d('dset/' + a.id).ntf === 0);
+// ========== modifications demandées le 19 décembre ==========
+// 1. codes promo : le gain du chauffeur est le même avec ou sans code, quel que soit le paiement
+{ const mk = (x, sh) => ({ id: 'p' + Math.random(), pid: 'D', status: 3, createdAt: at, doneAt: at, ...x, ...(sh === undefined ? {} : { share: sh }) }), wk1 = o => week({ uid: 'D', wk: W1, cfg, orders: [o] }).tot;
+  const wshare = o => { const sub = o.service === 'food' ? C(o.sub) : 0, tip = C(o.tip), net = C(o.total) - sub - tip, f = o.stack ? o.stackPct / 100 : 1; return Math.round((net - Math.round(net * .2)) * f) + tip; }; // js/wallet.js
+  let bad = [], k = 0;
+  for (const fee of [1, 1.37, 5, 9.99]) for (const d of [0.1, 0.33, 1]) for (const tip of [0, 0.5]) for (const svc of ['taxi', 'food']) for (const stack of [false, true]) for (const wal of [false, true]) {
+    if (stack && svc === 'taxi') continue; const b = svc === 'food' ? { service: 'food', rid: 'R', sub: 7.5, fee } : { service: 'taxi' }, base = (svc === 'food' ? 7.5 : 0) + fee + tip, S = stack ? { stack: true, stackPct: 50 } : {};
+    const p0 = { ...b, ...S, tip, total: +base.toFixed(4) }, p1 = { ...b, ...S, tip, total: +(base - d).toFixed(4), cdisc: d, cpn: 'X' }, f = o => wal ? mk({ ...o, paid: 'wallet' }, wshare(o)) : mk(o);
+    const a = wk1(f(p0)), c = wk1(f(p1)); k++; if (Math.abs(a.netC - c.netC) > 1 || c.promoC > C(d) || a.promoC) bad.push([fee, d, tip, svc, stack, wal, a.netC, c.netC]); }
+  t(`promo code: same driver earnings with and without the code (${k} cases, cash and balance, batched, tip)`, !bad.length, bad.slice(0, 4));
+  const cash = wk1(mk({ service: 'food', rid: 'R', sub: 20, fee: 5, total: 23, cdisc: 2, cpn: 'X', cdby: 'R' })); t('cash food with a 2.00 code paid by the restaurant: driver gets 2.00 back, marked as paid by the restaurant', cash.promoC === 200 && cash.proRC === 200 && cash.netC === 400, cash);
+  const A = amounts({ balC: 0, debtC: 1000, promoC: 300 }); t('refund first lowers the cash debt, never invents money', A.offC === 300 && A.payC === 0 && payOf(A) === 0, A); const B = amounts({ balC: 500, debtC: 100, promoC: 300 }); t('refund is paid with the balance', B.payC === 700 && payOf(B) === 700, B);
+  const os = [{ id: '1', rid: 'R', status: 3, sub: 20, fee: 5, total: 23, cdisc: 2, cdby: 'R', doneAt: at, createdAt: at }, { id: '2', rid: 'R', status: 3, sub: 10, fee: 5, total: 14, cdisc: 1, doneAt: at, createdAt: at }, { id: '3', rid: 'R', status: -1, sub: 10, cdisc: 1, cdby: 'R', doneAt: at }];
+  const adj = promoAdj('R', W1, os), i0 = computeInvoice({ rid: 'R', wk: W1, orders: os, rate: 10 }), i1 = computeInvoice({ rid: 'R', wk: W1, orders: os, rate: 10, adj });
+  t('restaurant invoice: only the codes it funds, finished orders only; commission unchanged', i1.netC === i0.netC - 200 && i1.commC === i0.commC && adj.length === 1 && !promoAdj('S', W1, os).length && !verify(i1, computeInvoice({ rid: 'R', wk: W1, orders: os, rate: 10, adj: i1.adj })).length, [i0.netC, i1.netC]);
+}
+// 2. destinataire
+{ const L = [{ fl: 'F' }, { fl: 'F' }], P = { uid: 'D', fleet: 'F', st: 'ok', okAt: W1 - 5 }, b = { uid: 'D', p: P, fleet: 'F', fleetOk: true, wk: W1, lines: L }, f = x => payeeOf({ ...b, ...x }).to;
+  t('fleet receives only with an agreement accepted by the driver before the week', f({}) === 'fleet' && f({ p: null }) === 'driver' && f({ p: { ...P, st: 'ask' } }) === 'driver' && f({ p: { ...P, st: 'off' } }) === 'driver' && f({ p: { ...P, okAt: W1 + 5 } }) === 'driver' && f({ p: { ...P, okAt: 0 } }) === 'driver');
+  t('never the fleet for money not earned for it, after leaving, or when it is suspended', f({ lines: [...L, { fl: '' }] }) === 'driver' && f({ lines: [...L, { fl: 'G' }] }) === 'driver' && f({ fleet: 'G' }) === 'driver' && f({ fleet: '' }) === 'driver' && f({ fleetOk: false }) === 'driver' && f({ prevC: 5 }) === 'driver' && f({ wds: [{}] }) === 'driver' && f({ lines: [] }) === 'driver'); }
+// 4. courses en espèces arrivées en retard + 2 : service planifié
+{ const late = (id, u, at0, x = {}) => O(id, u, at0, { ...x }), base = { 'config/tarifs': { comm: 20 }, 'config/dset': { on: true }, 'fleets/FL': { name: 'Flotte', status: 'approved' }, 'dspay/A': { uid: 'A', fleet: 'FL', st: 'ok', n: 2, okAt: W1 - 1, by: 'A' }, 'pros/A': { name: 'A', fleet: 'FL' }, 'pros/B': { name: 'B' } };
+  const run = async cut => { const x = mem(base); const put = ([p, d]) => x.up(p, d); put(late('w1', 'A', W1 + DAY, { paid: 'wallet', fleet: 'FL' })); put(TX('w1', { A: 800 })); put(late('w2', 'B', W1 + DAY, {})); x.up('wallets/A', { bal: 800 });
+    const G = async now => { if (!cut) return go(x, now); for (let i = 0; i < 400; i++) { resetMem(); x.cut = i % 3 !== 2; try { if ((await runDrivers({}, { io: x, now, force: true, notify: async () => 0, fetch: async () => ({ ok: true }) })).idle) return; } catch (e) {} } throw new Error('boucle'); };
+    await G(NOW0); await G(W2 + 5 * 36e5);
+    // après la clôture : téléphone de A rallumé (espèces, code promo), B (espèces) ; puis une vieille course de 4 semaines
+    put(late('l1', 'A', W1 + 2 * DAY, { fleet: 'FL', total: 9, cdisc: 1 })); put(late('l2', 'B', W1 + 2 * DAY, {})); put(late('n1', 'A', W2 + DAY, { paid: 'wallet', fleet: 'FL' })); put(TX('n1', { A: 800 })); x.up('wallets/A', { bal: 1600 });
+    await G(W3 + 5 * 36e5); await G(W3 + 6 * 36e5); await G(W3 + 7 * DAY + 5 * 36e5); await G(W3 + 14 * DAY + 5 * 36e5); return x; };
+  const x = await run(false), d = (u, w) => x.d('dset/' + dsId(w, u)), a1 = d('A', W1), a2 = d('A', W2), b2 = d('B', W2);
+  t('late cash job: its commission is in the next statement (2.00), with its promo refund (1.00)', a2.late.n === 1 && a2.late.dueC === 200 && a2.offC === 200 && a2.promoC === 100 && a2.payC === 800 + 100 - 200 && a2.n === 1, a2);
+  t('driver with only a late job gets a statement, his debt is complete', b2 && b2.status === 'zero' && b2.debtC === 400 && b2.late.n === 1, b2);
+  t('late commission counted exactly once, also two weeks later', x.d('dacct/A').owedC === 200 && x.d('dacct/B').owedC === 400 && x.all('dset').reduce((s, z) => s + ((z.late || {}).n || 0), 0) === 2, [x.d('dacct/A'), x.d('dacct/B')]);
+  t('first statement is not changed afterwards', a1.n === 1 && a1.payC === 800 && !a1.late);
+  t('fleet agreement: one statement, one recipient, the fleet sees its amount', a2.to === 'fleet' && a2.payee === 'FL' && x.d(`dsfl/${a2.id}_FL`).to === 'fleet' && x.d(`dsfl/${a2.id}_FL`).payC === a2.payC && x.all('dset').filter(z => z.uid === 'A' && z.wk === W2).length === 1 && !x.all('dset').some(z => z.uid === 'FL'), a2);
+  const y = await run(true), K = z => z.all('dset').map(q => [q.id, q.payC, q.offC, q.promoC, (q.late || {}).n || 0, q.to].join()).sort().join('|'); t('network cut at every step: same statements, nothing twice', K(x) === K(y) && y.d('dacct/A').owedC === 200 && y.d('dacct/B').owedC === 400, [K(x), K(y)]); }
+// historique déjà compté au premier règlement : jamais repris comme retardataire
+{ const x = mem({ 'config/tarifs': { comm: 20 }, 'config/dset': { on: true }, 'pros/A': { name: 'A' }, ...Object.fromEntries([O('h1', 'A', W1 - 3 * DAY, {}), O('h2', 'A', W1 - 20 * DAY, {}), O('h3', 'A', W1 + DAY, {})]) }); await go(x, NOW0); for (const w of [W2, W3, W3 + 7 * DAY]) await go(x, w + 5 * 36e5);
+  t('old history is never taken again as “late”', x.d('dacct/A').owedC === 600 && x.all('dset').every(d => !d.late), x.d('dacct/A')); }
+// 5. relevé de la direction : toujours équilibré, corrections comprises
+{ const Z = week({ uid: '', wk: W1, orders: [], cfg }), D = (id, x) => { const d = { id, uid: id, name: id, wk: W1, shareC: 0, offC: 0, adj: [], svc: Z.svc, tot: Z.tot, status: 'pending', debtC: 0, ...x }; d.adjC = d.adj.reduce((a, q) => a + q.amtC, 0); d.payC = payOf(d); if (d.status === 'paid') d.paidC = d.payC; return d; };
+  const L = [D('a', { shareC: 5000, offC: 300, debtC: 500, status: 'paid' }), D('b', { shareC: 2000, promoC: 150, tot: { ...Z.tot, proRC: 50 }, adj: [{ amtC: -100 }, { amtC: 40 }] }), D('c', { shareC: 1000, status: 'paid', to: 'fleet' }), D('d', { shareC: 700, status: 'paid' }), D('e', { status: 'zero', debtC: 900 }), { ...D('c_c', {}), id: fixId('c'), of: 'c', uid: 'c', corrC: 400, payC: 400 }];
+  const R = summary(L, { c: { st: 'done', paidC: 1000, realC: 600 }, d: { st: 'done', paidC: 700, realC: 900 }, a: { st: 'ask', paidC: 4700, realC: 0 } });
+  t('weekly report: dues, payments, debts, discounts, remaining', R.duesC === 8850 && R.paidC === 4700 + 600 + 900 && R.leftC === 2090 + 400 && R.overC === 200 && R.debtC === 200 + 900 && R.promoSC === 100 && R.promoRC === 50 && R.offC === 300 && R.plusC === 40 && R.minusC === 100 && R.fleetC === 1000, R);
+  t('weekly report is balanced: to pay = paid + left − overpaid', R.ok && R.by.reduce((a, x) => a + x.paidC, 0) === R.paidC && R.by.reduce((a, x) => a + x.leftC, 0) === R.leftC); 
+  const R2 = summary([...L.filter(d => !d.of), { ...L[5], status: 'paid', paidC: 400 }], { c: { st: 'done', paidC: 1000, realC: 600 } }); t('once the correction is paid, nothing is left for that driver', R2.ok && R2.by.find(x => x.uid === 'c').leftC === 0 && R2.by.find(x => x.uid === 'c').paidC === 1000, R2.by); }
 console.log(`\n${pass} réussis, ${fail} échoués`); process.exit(fail ? 1 : 0);

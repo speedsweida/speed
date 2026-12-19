@@ -36,7 +36,7 @@ with sync_playwright() as p:
     A = app(c, 'boss', '#gestion-be34863c', admin=True); dlg = []; ans = {'ok': True, 'txt': 'motif test'}
     A.on('dialog', lambda d: (dlg.append(d.message), d.accept(ans['txt']) if d.type == 'prompt' and ans['ok'] else d.accept() if ans['ok'] else d.dismiss()))
     A.set_viewport_size({'width': 1180, 'height': 900}); A.click('[data-asec="drvpay"]'); A.wait_for_timeout(700); F = '#as-drvpay '
-    assert len(A.query_selector_all(F + '.dsad')) == 5, A.inner_text(F); shot(A, 'a_list')
+    assert len(A.query_selector_all(F + '.dsad')) == 7, A.inner_text(F); shot(A, 'a_list')
     ids = {v['uid']: k for k, v in db(A)['dset'].items()}; sel = lambda a, u: F + f'[data-ds="{a}"][data-id="{ids[u]}"]'; st = lambda u: db(A)['dset'][ids[u]]
     tap = lambda g, a, u, w=700: (g.click(sel(a, u)), g.wait_for_timeout(w))
     def staff(uid, perms):
@@ -84,6 +84,6 @@ with sync_playwright() as p:
     bt = G.query_selector('[data-ft="5"]') or G.query_selector('[data-fl="tab"][data-v="5"]') or G.query_selector('[data-v="5"]'); assert bt, G.inner_html('#v-fleet')[:1500]; bt.click(); G.wait_for_timeout(1200)
     T = G.inner_text('#dsfl'); assert 'كمال نصر' in T and 'مدفوع' in T and 'b8e177c04d2a' not in G.inner_text('body') and 'رامي' not in T, T; shot(G, 'f_fleet', True)
     # ================= éteint par le propriétaire : l'ancien affichage revient, rien n'est perdu =================
-    A.click(F + '[data-ds="sw"]'); A.wait_for_timeout(500); assert db(A)['config']['dset']['on'] is False and len(db(A)['dset']) == 5; D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); assert D.query_selector('#pwal .wcard') and not D.query_selector('#pwal .dsdue')
+    A.click(F + '[data-ds="sw"]'); A.wait_for_timeout(500); assert db(A)['config']['dset']['on'] is False and len(db(A)['dset']) == 8; D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); assert D.query_selector('#pwal .wcard') and not D.query_selector('#pwal .dsdue')
     print('erreurs', errs); assert not errs; print('TOUT OK tdrvset')
     b.close()

@@ -1,0 +1,16 @@
+name: tmp-drv
+on: { push: { branches: ["tmp/regl-v2"] } }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - working-directory: tests
+        run: |
+          npm install --no-audit --no-fund > /dev/null
+          npx firebase emulators:exec --only firestore,auth --project speed-test "node drivers_calc.test.mjs && node drivers_rules.test.mjs"

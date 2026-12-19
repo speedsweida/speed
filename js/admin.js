@@ -21,6 +21,7 @@ import { TOPUP_URL, SEC_URL } from './config.js?v=__V__';
 import { estimate as costEst, activity as costAct, budget as costBud, alerts as costAlerts } from './costs.js?v=__V__';
 import { svcState, MODES, modeOf, pubOk, WS } from './svcperm.js?v=__V__';
 
+const spdDisc = o => o.cdby ? 0 : +o.cdisc || 0; // codes payés par un restaurant : pas une dépense de Speed (repris sur sa facture)
 export function initAdmin(ctx) {
   const { $, $$, esc, t, eur, nm, T, SV, SKS } = ctx;
   const S = { tplog: [], tpErr: {}, tpBusy: {}, tpOk: '', tpSeen: null, demoCode: null, edit: {}, sec: (() => { try { return new URLSearchParams(location.search).get('asec') || 'dash'; } catch (e) { return 'dash'; } })(), allPros: [], privs: [], admins: [], reqs: [], vch: [], wds: [], wals: [], buys: [], fleets: [], alerts: [], revs: [], card: null, open: null, confirm: null, f: { orders: 'all', drivers: 'pending', restos: 'pending', svc: 'all', per: '7', secu: 'all', secl: 'all' }, q: {}, msg: '' };
@@ -86,7 +87,7 @@ export function initAdmin(ctx) {
   // Trésorerie et dépenses : apports du propriétaire, dépenses, remboursements (collection séparée « treso »)
   const TR = initTreso({ $, esc, lang: () => lang(), store: () => store(), uid: () => ctx.uid(), isOwner: () => isOwner(), can: p => can(p), isTech: () => hasA('tech'),
     name: () => (adm() || {}).name || (adm() || {}).em || '', sypRate: () => (+(ctx.cfg() || {}).rate || 0) * 100, // ancienne livre
-    revenue: (from, to) => { const a = from ? new Date(from + 'T00:00').getTime() : 0, b = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity; return ctx.orders().filter(x => x.status === 3 && (x.doneAt || x.createdAt || 0) >= a && (x.doneAt || x.createdAt || 0) <= b).reduce((s, x) => s + commOf(x) - (+x.cdisc || 0), 0); },
+    revenue: (from, to) => { const a = from ? new Date(from + 'T00:00').getTime() : 0, b = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity; return ctx.orders().filter(x => x.status === 3 && (x.doneAt || x.createdAt || 0) >= a && (x.doneAt || x.createdAt || 0) <= b).reduce((s, x) => s + commOf(x) - spdDisc(x), 0); },
     rerender: () => { if (S.sec === 'treso') render(); } });
   const day = o => new Date(o.doneAt || o.createdAt || 0);
   const today = () => new Date().toDateString();
@@ -240,7 +241,7 @@ export function initAdmin(ctx) {
   // ---------- comptabilité complète : produits, charges, créances, dettes (sur les données chargées) ----------
   function books() {
     const o = ctx.orders().filter(x => x.status === 3), now = new Date(), months = Array.from({ length: 12 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1); return { k: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), a: d.getTime(), b: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() }; });
-    const M = months.map(m => { const L = o.filter(x => (x.doneAt || x.createdAt || 0) >= m.a && (x.doneAt || x.createdAt || 0) < m.b); const rev = L.reduce((a, x) => a + commOf(x), 0), pr = L.reduce((a, x) => a + (+x.cdisc || 0), 0); return { ...m, n: L.length, gmv: L.reduce((a, x) => a + (+x.total || 0), 0), rev, pr, res: rev - pr }; });
+    const M = months.map(m => { const L = o.filter(x => (x.doneAt || x.createdAt || 0) >= m.a && (x.doneAt || x.createdAt || 0) < m.b); const rev = L.reduce((a, x) => a + commOf(x), 0), pr = L.reduce((a, x) => a + spdDisc(x), 0); return { ...m, n: L.length, gmv: L.reduce((a, x) => a + (+x.total || 0), 0), rev, pr, res: rev - pr }; });
     const { L, RL } = cashData(), rec = L.reduce((a, x) => a + Math.max(0, x.bal), 0) + RL.reduce((a, x) => a + Math.max(0, x.bal), 0), pay = (S.wals || []).reduce((a, w) => a + Math.max(0, +w.bal || 0), 0) / 100;
     const ref = (S.ledger || []).filter(x => x.kind === 'refund').reduce((a, x) => a + (+x.amt || 0), 0), Y = M.reduce((a, m) => ({ rev: a.rev + m.rev, pr: a.pr + m.pr, res: a.res + m.res }), { rev: 0, pr: 0, res: 0 });
     S.booksRows = M;
@@ -595,7 +596,7 @@ export function initAdmin(ctx) {
     const ok = o => (!F.city || o.from === F.city || o.to === F.city) && (!F.rid || o.rid === F.rid) && (!F.fleet || o.fleet === F.fleet);
     const per = all.filter(o => ok(o) && (o.createdAt || 0) >= now - F.per * 864e5), done = per.filter(o => o.status === 3);
     const late = per.filter(o => o.status === 0 && now - (o.createdAt || 0) > 10 * 60e3 || [1, 2].includes(o.status) && now - (o.createdAt || 0) > 75 * 60e3).length;
-    const gmv = done.reduce((a, o) => a + (+o.total || 0), 0), rev = done.reduce((a, o) => a + commOf(o), 0), promo = done.reduce((a, o) => a + (+o.cdisc || 0), 0), tips = done.reduce((a, o) => a + (+o.tip || 0), 0);
+    const gmv = done.reduce((a, o) => a + (+o.total || 0), 0), rev = done.reduce((a, o) => a + commOf(o), 0), promo = done.reduce((a, o) => a + spdDisc(o), 0), tips = done.reduce((a, o) => a + (+o.tip || 0), 0);
     const cities = [...new Set(all.map(o => o.from).filter(Boolean))].sort((a, b) => nm(a).localeCompare(nm(b))), fls = S.fleets || [];
     const sel = (k, opts) => `<select data-df="${k}"><option value="">${esc(t('d_all'))}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${F[k] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     const tl = (l, v, c) => `<div class="tile ${c || ''}"><span>${esc(t(l))}</span><strong>${esc(String(v))}</strong></div>`;
