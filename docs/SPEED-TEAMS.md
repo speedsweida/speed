@@ -58,7 +58,10 @@ Adresse : `https://teams.speed-essai.pages.dev` (code d'accès donné au propri�
 - La recherche de l'équipe se fait sur les 60 premiers débuts de mots de chaque fiche.
 - Non vérifié : vrais téléphones, règles réunies dans un vrai projet Firebase (l'émulateur ne contrôle pas la limite de taille compilée).
 
-## 8. Publication (après accord écrit seulement)
-1. Publier #71 d'abord, puis refaire la réunion des règles et les tests. 2. Sauvegarde Speed. 3. Publier les règles réunies. 4. Créer un projet Cloudflare Pages séparé `speed-teams`, adresse `teams.speedsweida.com`. 5. Se connecter avec le compte propriétaire : sa fiche se crée seule.
-
-Retour arrière : remettre les règles précédentes ; les données `tm…` restent, les sept applis ne sont pas touchées. Restauration : `teams/scripts/restore.mjs`.
+## 8. Version officielle (autorisée par le propriétaire le 19/12/2026)
+- Site : projet Cloudflare Pages `speed-teams` (`speed-teams.pages.dev`, puis `teams.speedsweida.com`), publié par la branche `teams/officiel` après tous les tests. Rien n'est fusionné dans `main`.
+- Base : projet Firebase `speed-teams`. Les données saisies pendant l'essai sont les mêmes.
+- DNS à créer une fois par le propriétaire : CNAME `teams` vers `speed-teams.pages.dev`, proxy activé (le jeton GitHub n'a pas accès aux DNS).
+- Android : `teams/android`, `com.speedsweida.teams`, même clé de signature que les autres applis, téléchargeable à `/apk/SpeedTeams.apk`. Elle ouvre `teams.speedsweida.com` en plein écran dans le navigateur du téléphone.
+- Retour arrière : Cloudflare › speed-teams › Deployments › version précédente › Rollback.
+- Sauvegarde : Paramètres › Sauvegarde (propriétaire) ; restauration : `teams/scripts/restore.mjs`.
