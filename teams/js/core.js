@@ -47,7 +47,8 @@ export async function save(ops, msg) {
   const L = []; for (const o of ops) { const { a, ...w } = o; if (a) { const id = rid(); w.d = { ...w.d, aud: id }; L.push({ p: 'tmAudit/' + id, op: 'set', d: { by: X.me.id, at: NOW, day: dayOf(Date.now()), op: a[0], ref: a[2] || o.p.split('/')[1], txt: String(a[1] || '').slice(0, 300) } }); } L.push(w); }
   const r = await X.db.commit(L); drop(...new Set(ops.map(o => o.p.split('/')[0]))); if (r === 'queued') toast(t('queued')); else if (msg) toast(msg); return r;
 }
-export const notify = (to, kind, txt, go, id) => [...new Set(to)].filter(u => u && u !== X.me.id && X.users[u]).slice(0, 60).map(u => ({ p: 'tmNotif/' + (id ? u + '_' + id : rid()), op: 'set', d: { to: u, by: X.me.id, ts: NOW, kind, txt: String(txt || '').slice(0, 200), go, read: false } }));
+// une alerte par expéditeur : deux personnes qui écrivent à la même ne se remplacent pas (les règles l'interdisent)
+export const notify = (to, kind, txt, go, id) => [...new Set(to)].filter(u => u && u !== X.me.id && X.users[u]).slice(0, 60).map(u => ({ p: 'tmNotif/' + (id ? u + '_' + X.me.id + '_' + id : rid()), op: 'set', d: { to: u, by: X.me.id, ts: NOW, kind, txt: String(txt || '').slice(0, 200), go, read: false } }));
 export const holders = p => Object.values(X.users).filter(u => u.active && (u.role === 'owner' || (u.perms || []).includes(p))).map(u => u.id);
 export async function loadUsers() { const L = await X.db.query('tmUsers', { lim: 500 }); X.users = Object.fromEntries(L.map(u => [u.id, u])); if (X.users[X.me.id]) X.me = X.users[X.me.id]; return L; }
 

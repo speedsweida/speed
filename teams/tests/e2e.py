@@ -120,6 +120,10 @@ def run(p):
     # ---------- messages ----------
     T(A).go('chat').a('cDm'); A.a('cDmGo', did); A.g.wait_for_selector('#ct'); cid = A.g.evaluate("location.hash.split('/')[1]"); A.g.fill('#ct', 'مرحباً رنا'); A.g.click('#cf [type=submit]'); A.g.wait_for_selector('.ms.me'); wf(A.g, "!document.querySelector('#ct').value"); A.g.wait_for_timeout(300); T(D).go('chat/' + cid); D.g.wait_for_selector('.ms:has-text("مرحباً رنا")'); ok('message privé reçu', True)
     if EMU: A.g.wait_for_timeout(500); wf(A.g, "/مقروءة/.test(document.querySelector('.ms.me').innerText)", timeout=30000); ok('confirmation de lecture', True); D.g.fill('#ct', 'أهلاً'); D.g.click('#cf [type=submit]'); A.g.wait_for_selector('.ms:has-text("أهلاً")'); ok('réponse reçue en direct', True)
+    if EMU:
+        D.go('chat').a('cGr'); D.f(name='فريق الاختبار', mem=[sid, lid]).send(); D.g.wait_for_selector('#ct'); gid = D.g.evaluate("location.hash.split('/')[1]")
+        for u, m in ((A, 'رسالة أولى'), (L, 'رسالة ثانية'), (A, 'رسالة ثالثة')): u.go('chat/' + gid); u.g.fill('#ct', m); u.g.click('#cf [type=submit]'); wf(u.g, "!document.querySelector('#ct').value")
+        D.go('home'); D.go('chat/' + gid); D.g.wait_for_selector('.ms:has-text("رسالة ثالثة")'); ok('groupe : plusieurs personnes écrivent à la suite', D.g.locator('.ms:has-text("رسالة")').count() == 3)
     T(L).go('chat/' + cid); ok('message privé fermé aux autres', 'مرحباً' not in L.txt()); L.go('chat/annonces'); ok('annonces : lecture seule pour l’employé', L.g.locator('#ct').count() == 0)
     T(D).go('chat/annonces'); D.g.fill('#ct', 'اجتماع غداً'); D.g.click('#cf [type=submit]'); D.g.wait_for_selector('.ms.me:has-text("اجتماع غداً")'); wf(D.g, "!document.querySelector('#ct').value"); D.g.wait_for_timeout(300); T(L).go('chat/annonces'); L.g.wait_for_selector('.ms:has-text("اجتماع غداً")'); ok('annonce officielle lue par l’équipe', True)
     T(D).go('cal').a('evNew').f(title='اجتماع', mem=[sid]).send(); ok('calendrier : événement partagé', 'اجتماع' in T(A).go('cal').txt()); ok('calendrier : privé pour les autres', 'اجتماع' not in T(L).go('cal').txt())
