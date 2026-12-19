@@ -106,10 +106,12 @@ export function initWallet(ctx) {
     return { amt, sh, fee: fee + (base - dfee - dsh), c };
   }
   async function pay(o, btn) {
-    const { amt, sh, fee, c } = split(o);
-    if (!(amt > 0) || !o.pid) return;
+    if (!(cents(o.total) > 0) || !o.pid) return;
     btn.disabled = true;
     try {
+      // taux propre au restaurant : absent du catalogue public, relu dans Firebase juste avant de répartir (illisible : on ne paie pas, nouvel essai)
+      if (o.rid && ctx.needResto && !ctx.isSample(o.rid)) await ctx.needResto(o);
+      const { amt, sh, fee, c } = split(o);
       const b = await curBal(); if (b < amt) throw new Error('low');
       const now = Date.now();
       await st().batch([

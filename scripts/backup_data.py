@@ -112,6 +112,7 @@ miss = [c for c in set(refused) if c in CORE + core2]; v30 = [c for c in V30 if 
 for L, m in ((v30, 'rulesv/v30-2026-12-17'), (v31, 'rulesv/v31-2026-12-19')):
     if L and status(m) != 403: miss.extend(L); L.clear()
 if ALL and other: miss.extend(other)
+if ALL and bkp: print('::error::Avant une publication ou une migration, la sauvegarde doit être TOTALE. Illisibles : ' + ', '.join(bkp) + '. Publier d’abord les règles « v29-sauvegarde » et donner au Robot le droit « Sauvegarde ».'); miss.extend(bkp)
 if bkp:
     if status('rulesv/v29-sauvegarde-2026-12-19') == 403: print('::warning::Pas encore lisibles (règles « v29-sauvegarde » à publier d’abord) : ' + ', '.join(bkp))
     else:

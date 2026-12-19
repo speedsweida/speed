@@ -9,7 +9,7 @@
 //   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { noStore, markStaff } from './rights.js?v=__V__';
-import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
+import { FIREBASE, DEMO_ADMIN, SEC_URL } from './config.js?v=__V__';
 import { wait, backoff, isBusy, busyBar } from './resil.js?v=__V__';
 import { DEL } from './priv.js?v=__V__';
 
@@ -30,6 +30,15 @@ export async function createStore() {
   }
   return demoStore();
 }
+
+const val = v => 'stringValue' in v ? v.stringValue : 'integerValue' in v ? +v.integerValue : 'doubleValue' in v ? +v.doubleValue : 'booleanValue' in v ? v.booleanValue : 'mapValue' in v ? flds(v.mapValue.fields) : 'arrayValue' in v ? (v.arrayValue.values || []).map(val) : 'timestampValue' in v ? v.timestampValue : null;
+const flds = f => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, val(v)]));
+/** réponse brute de Firebase (transmise par le catalogue, workers/security/pub.js) → fiches de l'appli */
+export const rows = L => (L || []).filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), ...flds(x.document.fields) }));
+export function catalog(j) { const M = new Map(rows(j.base).map(r => [r.id, r])); rows(j.delta).forEach(r => r.status === 'approved' ? M.set(r.id, r) : M.delete(r.id));
+  return { at: j.v, restos: [...M.values()], config: rows(j.config), banners: rows(j.banners), announce: rows(j.announce) }; }
+/** Historique coupé en deux : jours récents (écoute en direct) et plus ancien (relu une fois par jour, puis gardé par le téléphone). cut = début du jour, il y a « days » jours. */
+export const histCut = (now, days) => Math.floor((now - days * 864e5) / 864e5) * 864e5;
 
 // Données publiques (règles : lecture pour tous) : lues sans compte. Le reste attend qu'un compte existe.
 const PUBLIC = new Set(['restos', 'config', 'banners', 'announce', 'rush', 'demand', 'mimg', 'rulesv']);
@@ -65,6 +74,10 @@ async function firebaseStore() {
   if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); if (markStaff(!!admin && admin.role !== 'owner', !mem)) { await F.terminate(db); await clean(db); db = open(true); } } catch (e) {} }
   // déconnexion : les copies de ce compte ne restent pas sur le téléphone ; une action pas encore envoyée (réseau coupé) est d'abord envoyée, sinon gardée
   const leave = async () => { const sent = await Promise.race([F.waitForPendingWrites(db).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 4000))]); await A.signOut(auth); markStaff(false); if (sent) try { await F.terminate(db); await clean(db); } catch (e) {} };
+  // catalogue gardé par Cloudflare (workers/security/pub.js) ; injoignable : Firebase directement, nouvel essai 5 min plus tard
+  let pubNo = 0; const pubOn = () => !!SEC_URL && Date.now() > pubNo;
+  const pub = async path => { const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 9000); try { const r = await fetch(SEC_URL + path, { signal: ac.signal }); if (!r.ok) throw new Error('http ' + r.status); return await r.json(); } catch (e) { pubNo = Date.now() + 5 * 60e3; throw e; } finally { clearTimeout(tm); } };
+  const IQ = { w: null, m: new Map() }, W_ = (f, op, v) => F.where(f === '@id' ? F.documentId() : f, op, v);
   return ST = {
     mode: 'firebase', guest: !!G, onUid: null, fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
@@ -100,10 +113,52 @@ async function firebaseStore() {
     async changePassword(pw) { await A.updatePassword(auth.currentUser, pw); },
     watch(c, filters, cb, lim, onErr) {
       const open = () => { const FL = id(filters || []); let q = F.collection(db, id(c));
-        q = F.query(q, ...FL.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
+        q = F.query(q, ...FL.map(([f, op, v]) => W_(f, op, v)), F.limit(lim || 300));
         return alive((ok, ko) => F.onSnapshot(q, s => { ok(); try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() })), s.metadata.fromCache); }, ko),
           e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + (FL.length ? ' · ' + FL.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} }); };
       return priv(c) ? hold([], open, cb) : open();
+    },
+    // Catalogue des restaurants (et, pour un visiteur, réglages, bannières, annonce) sans lecture Firebase : relu toutes les « every() » ms, écran allumé seulement.
+    // on(sorte, fiches). Si le catalogue ne répond pas : écoutes Firebase d'avant, fermées dès qu'il revient ; only() = vrai : jamais de lecture directe (protection des dépenses, visiteurs).
+    // kinds : tableau lu à chaque tour (on peut en retirer : un visiteur qui s'inscrit relit ses réglages en direct)
+    watchCat(kinds, on, every = () => 90e3, only = () => false) {
+      let off = false, tm = 0, at = 0, fb = null, n = 0; const last = {}, Q = { restos: [['status', '==', 'approved']], banners: [['on', '==', true]] };
+      const direct = () => { if (!fb && !only()) fb = kinds.map(k => this.watch(k, Q[k] || [], (d, cached) => { if (!off && fb && kinds.includes(k) && !(cached && !d.length)) on(k, d); }, k === 'banners' ? 10 : 300)); };
+      const run = async () => { clearTimeout(tm); if (off) return; const ev = every(); tm = setTimeout(run, Math.round(ev * (.85 + Math.random() * .3)));
+        if (document.hidden || Date.now() - at < ev * .5) return; if (!pubOn()) return direct(); at = Date.now();
+        try { const C = catalog(await pub('/pub/cat')); n = 0; if (off) return; if (fb) { fb.forEach(x => x()); fb = null; } kinds.forEach(k => { const j = JSON.stringify(C[k]); if (last[k] === j) return; last[k] = j; on(k, C[k]); }); }
+        catch (e) { console.warn('catalogue', e && e.message); at = 0; direct(); if (!fb) { pubNo = 0; clearTimeout(tm); tm = setTimeout(run, backoff(n++, 5000, 60000)); } } };
+      const vis = () => { if (!document.hidden && Date.now() - at >= every()) run(); }; document.addEventListener('visibilitychange', vis); run();
+      return () => { off = true; clearTimeout(tm); document.removeEventListener('visibilitychange', vis); if (fb) fb.forEach(x => x()); };
+    },
+    // photo d'un plat : demandes regroupées (60 ms) vers la réserve de Cloudflare ; sinon lecture Firebase, comme avant
+    async img(h) {
+      const fbImg = async () => { const d = await this.get('mimg', h); return d ? d.d : ''; }; if (!pubOn()) return fbImg();
+      const v = await new Promise(res => { IQ.m.set(h, res); const send = () => { clearTimeout(IQ.w); IQ.w = null; const L = [...IQ.m].slice(0, 12); L.forEach(([k]) => IQ.m.delete(k)); if (IQ.m.size) IQ.w = setTimeout(send, 60);
+        pub('/pub/img?h=' + L.map(x => x[0]).sort().join(',')).catch(() => ({})).then(j => L.forEach(([k, r]) => r(j[k] || ''))); }; if (IQ.m.size >= 12) send(); else if (!IQ.w) IQ.w = setTimeout(send, 60); });
+      return v || fbImg();
+    },
+    // Historique complet à moindre coût : RIEN n'est coupé ni effacé, cb reçoit toujours la liste entière.
+    //   récent (o.days jours) : écoute en direct ; plus ancien : lu sur le serveur une fois par jour, puis relu dans la copie que Firebase garde déjà sur ce téléphone (0 lecture).
+    //   Avant : tout l'historique (jusqu'à 2 000 commandes) était repayé à chaque ouverture ; au-delà de la limite, ce sont même les commandes RÉCENTES qui manquaient.
+    //   o.by : 'id' (les identifiants « o… » suivent la date : aucun index à créer) ou 'createdAt' avec o.from. Employé (rien n'est gardé sur l'appareil), copie incomplète, requête refusée : lecture normale.
+    hist(c, filters, cb, o = {}) {
+      const days = o.days || 8, lim = o.lim || 2000, cut = histCut(Date.now(), days), byId = o.by !== 'createdAt', all = [...(filters || []), ...(byId ? [] : [['createdAt', '>=', o.from]])];
+      if (priv(c)) return this.watch(c, all, cb, lim);
+      const K = byId ? ['@id', 'o' + cut.toString(36)] : ['createdAt', cut], oldF = [...all, [K[0], '<', K[1]]], newF = [...(filters || []), [K[0], '>=', K[1]]];
+      const key = 'speed-hist:' + real + ':' + c + ':' + JSON.stringify(byId ? filters : 'createdAt'); let L = null, O = null, off = false, shown = false; const stops = [];
+      const emit = force => { if (off || (!force && !shown && !(L && O))) return; shown = true; cb([...(L || []), ...(O || [])]); };
+      const whole = () => { if (off) return; stops.splice(0).forEach(f => f()); stops.push(this.watch(c, all, (d, x) => cb(d, x), lim)); };
+      const tm = setTimeout(() => emit(true), 8000); stops.push(() => clearTimeout(tm));
+      stops.push(this.watch(c, newF, d => { L = d; emit(); }, lim, e => { if (!isBusy(e)) whole(); }));
+      const q = F.query(F.collection(db, c), ...id(oldF).map(x => W_(...x)), F.limit(Math.max(lim, 5000))), rowsOf = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+      const local = min => new Promise(res => { let first = true; const stop = F.onSnapshot(q, { source: 'cache' }, s => { if (off) return; if (first) { first = false; if (s.docs.length < min) { stop(); return res(false); } stops.push(stop); res(true); } O = rowsOf(s); emit(); }, () => res(false)); });
+      const load = async i => { if (off) return; let m = null; try { m = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) {}
+        if (mem) { stops.push(this.watch(c, oldF, d => { O = d; emit(); }, Math.max(lim, 5000), e => { if (!isBusy(e)) whole(); })); return; }
+        try { if (m && m.cut === cut && await local(m.n)) return;
+          const s = await F.getDocsFromServer(q); if (off) return; O = rowsOf(s); emit(); try { localStorage.setItem(key, JSON.stringify({ cut, n: s.docs.length })); } catch (e) {} await local(0); }
+        catch (e) { if (off) return; if (!isBusy(e)) return whole(); if (!O) await local(1); stops.push((t => () => clearTimeout(t))(setTimeout(() => load(i + 1), backoff(i, 3000, 120000)))); } };
+      load(0); return () => { off = true; stops.splice(0).forEach(f => f()); };
     },
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
     async put(c, id0, data, merge) { if (!real) { if (c === 'errlog' || c === 'perf') return; await need(); } data = id(data); const r = F.doc(db, id(c), id(id0)); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },

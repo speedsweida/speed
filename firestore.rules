@@ -645,7 +645,7 @@ service cloud.firestore {
       // px : « fiche sans finance », impossible à poser (ou à garder) sur une fiche qui en contient. Vérifié fiche par fiche, jamais par un état global.
       function pxOk(d) { return d.get('px', false) == false || (d.px == true && clean(d)); }
       function finAdm() { return canR('drivers') && canR('finance'); }
-      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && canR('drivers')));
+      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && resource.data.get('px', false) == true && canR('drivers'))); // « px » exigé : une fiche pas encore rangée peut cacher un prix dans un véhicule (vehicles[].price), que les règles ne savent pas chercher
       allow list: if finAdm() || (canR('drivers') && resource.data.px == true); // équipe sans « Finances » : seulement les fiches marquées sans finance
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && clean(request.resource.data) && pxOk(request.resource.data) && !exists(/databases/$(db)/documents/deleted/$(uid))
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
@@ -1353,7 +1353,7 @@ service cloud.firestore {
       // propriétaire seulement ; les employés autorisés les consultent. Le mode réel V2 (liveOn) ne s'allume que
       // par le serveur, qui vérifie le compte, scelle le réglage (workers/dispatch/guard.js) et reste verrouillé.
       // support : compte de paiement (Sham Cash) et contacts officiels, affichés à tous les clients
-      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch', 'dset']; }
+      function own() { return id in ['maint', 'contracts', 'tarifs', 'cities', 'cash', 'support', 'dispatch', 'dset', 'conso']; }
       // espèces : date de départ de la nouvelle formule (grpFrom) fixée une seule fois, jamais dans le passé ; pauses et reprises (grpSw) : une date à
       // la fois, au moment même, ajoutée à la suite. Rien ne peut donc changer le calcul d'une commande déjà terminée.
       function nowish(t) { return t is int && t >= request.time.toMillis() - 120000 && t <= request.time.toMillis() + 120000; }
