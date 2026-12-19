@@ -553,7 +553,7 @@ try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', appl
 function applyLang() {
   renderSupport(); applyTheme();
   document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-  $$('[data-i]').forEach(e => e.textContent = t(e.dataset.i)); $$('[data-ip]').forEach(e => e.placeholder = t(e.dataset.ip)); $$('[data-lang]').forEach(b => { const LL = langs(), nx = LL[(LL.indexOf(lang) + 1) % LL.length]; b.textContent = { ar: 'العربية', en: 'English', fr: 'Français' }[nx]; });
+  $$('[data-i]').forEach(e => e.textContent = t(e.dataset.i)); $$('[data-ip]').forEach(e => e.placeholder = t(e.dataset.ip)); $$('button[data-lang]').forEach(b => { /* boutons seulement : Speed Admin pose aussi data-lang sur l'écran ouvert, qui était effacé à chaque changement de réglage */ const LL = langs(), nx = LL[(LL.indexOf(lang) + 1) % LL.length]; b.textContent = { ar: 'العربية', en: 'English', fr: 'Français' }[nx]; });
   const opts = Object.entries(T[lang].grp).map(([g, l]) => `<optgroup label="${esc(l)}">${PL.filter(p => p.g === g).sort((a, b) => nm(a.id).localeCompare(nm(b.id), lang)).map(p => `<option value="${p.id}">${esc(nm(p.id))}</option>`).join('')}</optgroup>`).join('');
   ['#from', '#to', '#pat'].forEach(s => { const v = $(s).value; $(s).innerHTML = opts; if (v) $(s).value = v; });
   fillRestoSel(); $('#rat').innerHTML = opts; $('#rat').value = rme.at;
@@ -1341,7 +1341,8 @@ function hcEnsure(oid) {
   if (hcBusy.has(oid) || (HC[oid] && Date.now() - (hcChk[oid] || 0) < 4000)) return; hcBusy.add(oid); hcChk[oid] = Date.now();
   (async () => { let d = null; try { d = await store.get('hcodes', oid); } catch (e) {}
     if (!d) { const a = new Uint32Array(1); crypto.getRandomValues(a); const c = HC[oid] || String(100000 + a[0] % 900000); if (await put('hcodes', oid, { rid: rid0(), c })) d = { c }; }
-    if (d && HC[oid] !== d.c) { HC[oid] = d.c; renderResto(); } hcBusy.delete(oid); })();
+    if (!d) { try { d = await store.get('hcodes', oid); } catch (e) {} } // code créé au même instant par un autre téléphone du restaurant : on prend le sien
+    hcBusy.delete(oid); if (d && HC[oid] !== d.c) { HC[oid] = d.c; renderResto(); } else if (!d && !HC[oid]) setTimeout(renderResto, 4500); /* réseau coupé : nouvel essai seul, sans attendre un autre changement */ })();
 }
 function qrSvg(txt) {
   if (!window.qrcode) { loadLib('js/vendor/qrcode.js', 'qrcode').then(() => renderResto()).catch(() => {}); return ''; }
@@ -1356,7 +1357,7 @@ async function scanQR(oid) {
   const v = ov.querySelector('video'), err = ov.querySelector('.qrerr'), dg = ov.querySelector('.qrdiag'); let st = null, live = true, tr = null, n = 0, cams = [], ci = -1;
   const stop = () => { if (st) st.getTracks().forEach(x => x.stop()); st = null; };
   const close = () => { live = false; stop(); ov.remove(); };
-  const submit = async c => { c = String(c || '').trim(); if (!/^[0-9]{6}$/.test(c)) { err.textContent = t('qrBad'); return; }
+  const submit = async c => { c = String(c || '').replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).trim(); /* code tapé avec un clavier arabe */ if (!/^[0-9]{6}$/.test(c)) { err.textContent = t('qrBad'); return; }
     live = false; const o0 = orders.find(x => x.id === oid) || {}; const ok = await put('orders', oid, { rstatus: 'picked', hc: c, ts: { ...(o0.ts || {}), pk: Date.now() } }, true);
     if (ok) { try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} close(); renderPro(); } else { err.textContent = t('qrBad'); live = true; loop(); } };
   ov.querySelector('[data-k="x"]').onclick = close;

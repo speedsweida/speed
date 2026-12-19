@@ -93,6 +93,7 @@ export function initContracts(ctx) {
     if (!o) { o = document.createElement('div'); o.id = 'ctrov'; o.className = 'ctrov'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); document.body.appendChild(o); }
     // pendant la lecture et la signature, l'écran n'est jamais redessiné (rien de saisi n'est perdu)
     if ((s === 'sent' || s === 'new') && !done && o.dataset.k === key) return;
+    { const a = document.activeElement; if (a && o.dataset.k === key && o.contains(a) && a.matches('textarea,input:not([type=checkbox]):not([type=file])')) return; } // motif en cours de saisie : même état, rien à redessiner
     const n = done || s === '' ? 4 : { docs: 0, more: 0, review: 1, docsok: 2, sent: 2, new: 4, rej: 1, redo: 4, ended: 4 }[s];
     const body = done ? `<div class="pend"><div class="pendico">✅</div><h2>${esc(T(done === 'on' ? 'done' : 'doneA'))}</h2><p class="note">${esc(T('mail') + T('doneS'))}</p></div>${histHtml()}` : s === 'docs' || s === 'more' || s === 'redo' ? docsHtml() : c ? signHtml(c)
       : s === 'rej' ? `<div class="banner no"><b>${esc(T('b_rej'))}</b><br>${esc(O.note || '')}</div>` : s ? `<div class="pend"><div class="pendico">⏳</div><h2>${esc(T('b_' + s))}</h2><p class="note">${esc(O && O.dec && s === 'docsok' ? T('declT') : T('b_' + s + 'S'))}</p>${s === 'ended' && O.tWhy ? `<p>${esc(O.tWhy)}</p>` : ''}</div>${histHtml()}` : histHtml();

@@ -51,7 +51,7 @@ def run_kb():
                 if KONLY and not any(name.startswith(o) for o in KONLY): continue
                 if not KONLY and not FULL and name not in COURT and (name,uid,url,sd,acts) not in REG: continue
                 ctx=b.new_context(viewport={'width':W,'height':H},geolocation={'latitude':32.7182,'longitude':36.5711},permissions=['geolocation'],service_workers='block',has_touch=True,is_mobile=True); errs=[]
-                s0=ctx.new_page(); s0.goto(BASE+'legal.html'); d=seed(**sd)
+                s0=ctx.new_page(); s0.goto(BASE+'legal.html'); d=seed(**sd); d.setdefault('config',{}).setdefault('tarifs',{'tb':1,'tk':.35,'fb':.5,'fk':.15,'rate':134.5,'comm':15,'rcomm':15})  # comme en vrai : sans tarifs, une partie des actualisations n'était pas jouée
                 if sd.get('job'): d['orders']['j1']={'service':'plumb','cid':'cliX','cname':'Lina','from':C,'to':C,'status':0,'total':20,'title':'تسريب ماء','desc':'تحت المغسلة','createdAt':now-600000,'no':'0501','pay':'cash'}; d['pros']['spX']['online']=True
                 s0.evaluate("([d,o])=>{localStorage.setItem('osgo-demo-db',d);for(const k of ['osgo-lang','osgo-sdlang'])localStorage.setItem(k,'ar');localStorage.setItem('osgo-guide-seen','1');localStorage.setItem('osgo-pro',o)}",[json.dumps(d),json.dumps({'name':'كمال الحلبي','phone':'','skills':['taxi','food'],'at':C,'rad':10,'veh':0,'online':bool(sd.get('online'))}) if uid=='drvX' else 'null'])
                 pg=ctx.new_page(); pg.on('pageerror',lambda e:errs.append(str(e)[:160])); pg.on('dialog',lambda x:x.dismiss()); route(pg)

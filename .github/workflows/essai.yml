@@ -46,9 +46,8 @@ jobs:
       - name: Site d'essai (projet Cloudflare Pages séparé, gratuit)
         run: |
           npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
-          # adresse fixe de la version finale, puis adresse courte du projet
+          # une seule adresse : final.speed-essai.pages.dev (demande du propriétaire, 19 déc. 2026) ; l'adresse courte du projet n'est pas touchée
           npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=final --commit-dirty=true
-          npx --yes wrangler@3 pages deploy _essai --project-name=speed-essai --branch=main --commit-dirty=true
       - name: Contrôle après mise en ligne (code exigé, aucune adresse de production)
         run: |
           U=https://final.speed-essai.pages.dev; sleep 15
