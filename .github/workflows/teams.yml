@@ -1,9 +1,10 @@
 # Speed Teams : tests (règles, parcours réels sur émulateur Firebase), puis mise en ligne de la version d'ESSAI seulement.
-# Ne publie jamais sur speedsweida.com, ne publie jamais les règles de production. La mise en ligne d'essai ne part que de la branche « essai/teams ».
+# Ne touche jamais au site ni aux règles de Speed. Essai : branche « essai/teams ». Version officielle teams.speedsweida.com : branche « teams/officiel »,
+# autorisée par le propriétaire le 19/12/2026 ; projet Cloudflare et base Firebase propres à Speed Teams.
 name: Speed Teams (essai)
 on:
   push:
-    branches: ["service/speed-teams", "essai/teams"]
+    branches: ["service/speed-teams", "essai/teams", "teams/officiel"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -99,3 +100,64 @@ jobs:
           S=$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-binary 'FAUX-CODE' $U/__essai); [ "$S" = 403 ] || { echo "::error::faux code accepté : $S"; exit 1; }
           curl -s -c /tmp/c -o /dev/null -X POST --data-binary "$CI_CODE" $U/__essai; curl -s -b /tmp/c $U/ | grep -q 'teams/js/app.js' || { echo "::error::site non ouvert avec le code"; exit 1; }
           curl -s $U/v.json; echo; curl -s $U/js/config.js | grep -E 'osgo-soueida|AIzaSyBj2' && { echo "::error::production trouvée"; exit 1; } || echo "aucune adresse de production"
+
+  # ---------- version officielle ----------
+  android:
+    needs: tests
+    if: github.ref == 'refs/heads/teams/officiel'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: Application Android (même clé de signature que les autres applis Speed)
+        env:
+          PW: ${{ secrets.SPEED_KEYSTORE_PASSWORD }}
+          KS: ${{ secrets.SPEED_KEYSTORE_B64 }}
+          TEAMS_BUILD: ${{ github.run_number }}
+        run: |
+          [ -n "$PW" ] && [ -n "$KS" ] || { echo "::error::clé de signature absente"; exit 1; }
+          printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/r.keystore"; export SPEED_KEYSTORE="$RUNNER_TEMP/r.keystore" SPEED_KEYSTORE_PASSWORD="$PW"
+          export SPEED_KEY_ALIAS=$(keytool -list -keystore "$SPEED_KEYSTORE" -storepass "$PW" 2>/dev/null | grep -m1 PrivateKeyEntry | cut -d, -f1)
+          cp -r app-android/android/gradle app-android/android/gradlew teams/android/; chmod +x teams/android/gradlew
+          (cd teams/android && ./gradlew --no-daemon assembleRelease 2>&1 | tail -25; exit ${PIPESTATUS[0]}); rm -f "$SPEED_KEYSTORE"
+          mkdir -p out; cp teams/android/app/build/outputs/apk/release/app-release.apk out/SpeedTeams.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1); $BT/aapt2 dump badging out/SpeedTeams.apk | grep -E "^package|application-label:|uses-permission"
+          N=$($BT/apksigner verify --print-certs out/SpeedTeams.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}'); curl -sfL -o /tmp/p.apk "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/SpeedGo.apk"; P=$($BT/apksigner verify --print-certs /tmp/p.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          [ -n "$N" ] && [ "$N" = "$P" ] && echo "même certificat que Speed Go ✔" || { echo "::error::certificat différent des autres applis"; exit 1; }
+          python3 -c "import json,sys;h=sys.argv[1].upper();json.dump([{'relation':['delegate_permission/common.handle_all_urls'],'target':{'namespace':'android_app','package_name':'com.speedsweida.teams','sha256_cert_fingerprints':[':'.join(h[i:i+2] for i in range(0,64,2))]}}],open('out/assetlinks.json','w'))" "$N"; ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: teams-apk, path: out/ }
+  officiel:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: teams-apk, path: out }
+      - name: Base Firebase speed-teams
+        env: { TEAMS_ESSAI_SA: "${{ secrets.TEAMS_ESSAI_SA }}" }
+        run: |
+          node teams/scripts/firebase_setup.mjs essai.json; rm -f /tmp/tk
+          if grep -q '"demo"' essai.json; then echo "::error::secret absent"; exit 1; fi
+      - name: Construire et publier (projet Cloudflare Pages speed-teams, séparé de Speed)
+        run: |
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null
+          ACCORD_PROPRIETAIRE=oui python3 teams/scripts/build.py _teams prod essai.json
+          mkdir -p _teams/apk _teams/.well-known; cp out/SpeedTeams.apk _teams/apk/; cp out/assetlinks.json _teams/.well-known/
+          npx --yes wrangler@3 pages project create speed-teams --production-branch=main 2>/dev/null || true
+          npx --yes wrangler@3 pages deploy _teams --project-name=speed-teams --branch=main --commit-dirty=true
+      - name: Adresse teams.speedsweida.com (cette adresse seulement)
+        run: python3 teams/scripts/domaine.py
+      - name: Contrôle en ligne
+        run: |
+          ck () { echo "== $1"; curl -s -o /tmp/p.html -w 'page %{http_code}\n' $1/ || return 1; grep -q 'teams/js/app.js' /tmp/p.html && ! grep -q 'ESSAI' /tmp/p.html && echo "site officiel, sans bandeau ni code"; curl -s $1/v.json; echo; curl -sI $1/apk/SpeedTeams.apk | grep -iE '^HTTP|content-type|content-length'; curl -s $1/.well-known/assetlinks.json | head -c 160; echo; }
+          ck "https://$(cat /tmp/sub)"; ck https://teams.speedsweida.com || echo "::warning::teams.speedsweida.com pas encore joignable"
+          for u in https://speedsweida.com/v.json https://driver.speedsweida.com https://store.speedsweida.com; do curl -s -o /dev/null -w "$u %{http_code}\n" $u; done

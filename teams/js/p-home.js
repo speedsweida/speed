@@ -1,11 +1,13 @@
 // Accueil : ma journée ; direction : tableau de bord filtrable
+import * as CFG from '../../js/config.js?v=__V__';
 import { X, act, $, t, esc, ic, btn, can, who, q, g, big, isOwner, fday, fdt, dur, nf, money, eur, tag, empty, stat, tabs, bar, team, download, rtl } from './core.js?v=__V__';
 import { dayOf, addDays, period, weekStart, monthStart, monthEnd, daysBetween, sumDays, cnt, KINDS, hm, segMin, openSeg, pct, goalCount, dayStart } from './logic.js?v=__V__';
 import { myDay, today } from './p-work.js?v=__V__'; import { myTasks, isLate } from './p-tasks.js?v=__V__'; import { convs } from './p-chat.js?v=__V__'; import { missList, perName } from './p-rep.js?v=__V__';
 import { card } from './p-exp.js?v=__V__'; import { doc } from './pdf.js?v=__V__'; import { xlsx } from './xlsx.js?v=__V__';
 const S = { per: 'w', a: '', z: '', uid: '', kind: '' };
 const standalone = () => matchMedia('(display-mode:standalone)').matches || navigator.standalone === true, ios = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const inst = () => standalone() || X.ls.get('tm-inst') ? '' : `<div class="inst">${ic('dl', 24)}<p><b>${esc(t('instT'))}</b><br><small>${esc(t(ios() ? 'instI' : X.install ? 'instA' : 'instM'))}</small></p>${X.install ? btn('sInst', t('install'), { c: 'pri' }) : ''}${btn('instX', '', { i: 'x', c: 'ico', aria: t('close') })}</div>`; act.instX = () => { X.ls.set('tm-inst', '1'); X.paint(); };
+const droid = () => CFG['TEAMS_APK'] === true && /Android/.test(navigator.userAgent);
+const inst = () => standalone() || X.ls.get('tm-inst') ? '' : `<div class="inst">${ic('dl', 24)}<p><b>${esc(t('instT'))}</b><br><small>${esc(t(droid() ? 'instD' : ios() ? 'instI' : X.install ? 'instA' : 'instM'))}</small></p>${droid() ? `<a class="b pri" href="apk/SpeedTeams.apk" download="SpeedTeams.apk">${esc(t('download'))}</a>` : X.install ? btn('sInst', t('install'), { c: 'pri' }) : ''}${btn('instX', '', { i: 'x', c: 'ico', aria: t('close') })}</div>`; act.instX = () => { X.ls.set('tm-inst', '1'); X.paint(); };
 act.sInst = async () => { X.install.prompt(); await X.install.userChoice; X.install = null; X.paint(); };
 const warn = () => (X.calc || []).map(x => `<button type="button" class="nt warn" style="margin:0" data-a="go" data-v="${esc(x.go)}">${ic('warn')}<span><b>${esc(x.t)}</b></span>${ic('go', 16)}</button>`).join(''), ann = C => { const a = C.find(c => c.id === 'annonces'); return a && a.last ? `<button type="button" class="nt ann" style="margin:0" data-a="go" data-v="chat/annonces">${ic('meg')}<span><b>${esc(t('annonces'))}</b><em dir="auto">${esc(a.last.txt)}</em></span></button>` : ''; };
 const hi = () => t('hello', X.me.name.split(' ')[0]);

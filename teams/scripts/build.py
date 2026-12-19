@@ -2,25 +2,23 @@
 # Construit le site Speed Teams (séparé des sept applications). Rien n'est publié par ce script.
 #   python3 teams/scripts/build.py <dossier> demo              démonstration sans base (données sur l'appareil)
 #   python3 teams/scripts/build.py <dossier> test essai.json   version d'essai sur un projet Firebase d'ESSAI (refuse la production)
-#   python3 teams/scripts/build.py <dossier> prod              production : seulement après accord écrit du propriétaire (variable ACCORD_PROPRIETAIRE=oui)
+#   python3 teams/scripts/build.py <dossier> prod essai.json   version officielle, sans bandeau ni code : seulement après accord écrit du propriétaire (variable ACCORD_PROPRIETAIRE=oui)
 import hashlib, json, os, re, shutil, subprocess, sys, time
 T = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); R = os.path.dirname(T); out, mode = os.path.abspath(sys.argv[1]), sys.argv[2]
 PROD = ['osgo-soueida', 'api.speedsweida.com', 'topup.speedsweida.com', '463208514442', 'AIzaSyBj2JmKFIIzfe', 'gestion-be34863c']
 src = open(R + '/js/config.js', encoding='utf-8').read(); fb, owner, alone = {'apiKey': ''}, '', False
-if mode == 'test':
+if mode == 'prod' and os.environ.get('ACCORD_PROPRIETAIRE') != 'oui': sys.exit('REFUSÉ : la production demande l’accord écrit du propriétaire.')
+if mode in ('test', 'prod'):
     C = json.load(open(sys.argv[3], encoding='utf-8')); fb, owner, alone = C['firebase'], C['owner_uid'], C.get('alone') is True
     if any(p in json.dumps(C) for p in PROD): sys.exit('REFUSÉ : projet de PRODUCTION dans essai.json.')
     if not (fb.get('apiKey') and fb.get('projectId') and owner): sys.exit('essai.json incomplet.')
-elif mode == 'prod':
-    if os.environ.get('ACCORD_PROPRIETAIRE') != 'oui': sys.exit('REFUSÉ : la production demande l’accord écrit du propriétaire.')
-    fb = dict(re.findall(r'(\w+): "([^"]+)"', re.search(r'FIREBASE = \{(.*?)\};', src, re.S)[1])); owner = re.search(r"OWNER_UID = '([^']+)'", src)[1]
 elif mode != 'demo': sys.exit('mode : demo, test ou prod')
 shutil.rmtree(out, ignore_errors=True)
 for d in ('js', 'css', 'icons'): shutil.copytree(f'{T}/{d}', f'{out}/teams/{d}')
 if mode != 'demo': os.remove(out + '/teams/js/demo.js')
 os.makedirs(out + '/js/vendor'); os.makedirs(out + '/icons'); shutil.copy(R + '/js/ctrfont.js', out + '/js/'); shutil.copy(R + '/icons/icon.svg', out + '/icons/'); shutil.copytree(R + '/fonts', out + '/fonts')
 if mode != 'demo': shutil.copytree(R + '/js/vendor/firebase', out + '/js/vendor/firebase', ignore=shutil.ignore_patterns('firebase-messaging.js'))
-open(out + '/js/config.js', 'w').write(f'export const FIREBASE={json.dumps(fb)};export const OWNER_UID={json.dumps(owner)};export const TEAMS_ALONE={json.dumps(alone)};\n')
+open(out + '/js/config.js', 'w').write(f'export const FIREBASE={json.dumps(fb)};export const OWNER_UID={json.dumps(owner)};export const TEAMS_ALONE={json.dumps(alone)};export const TEAMS_APK={json.dumps(mode == 'prod')};\n')
 shutil.copy(T + '/manifest.webmanifest', out); shutil.copy(T + '/sw.js', out)
 h = open(T + '/index.html', encoding='utf-8').read().replace('<base href="../">', '<base href="./">').replace('href="teams/manifest', 'href="manifest')
 if mode != 'prod': h = h.replace('</body>', '<div id="essai" style="position:fixed;top:0;inset-inline-start:0;z-index:2147483647;background:#b00020;color:#fff;font:700 10px/15px system-ui;padding:0 8px;border-radius:0 0 8px 8px;margin-inline-start:40%;pointer-events:none">ESSAI · نسخة تجريبية</div></body>')
@@ -43,10 +41,10 @@ p = out + '/sw.js'; t = open(p, encoding='utf-8').read().replace('__FILES__', js
 fbh = '' if mode == 'demo' else ' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com'
 CSP = f"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-src blob:; worker-src 'self'; connect-src 'self' blob:{fbh}; form-action 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'"
 HD = {'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=(self), geolocation=(self), microphone=()', 'Strict-Transport-Security': 'max-age=15552000', 'X-Robots-Tag': 'noindex, nofollow'}
-open(out + '/_headers', 'w').write('/*\n' + ''.join(f'  {k}: {v}\n' for k, v in HD.items()) + '/teams/js/*\n  Cache-Control: public, max-age=31536000, immutable\n/teams/css/*\n  Cache-Control: public, max-age=31536000, immutable\n/sw.js\n  Cache-Control: no-cache\n')
+open(out + '/_headers', 'w').write('/*\n' + ''.join(f'  {k}: {v}\n' for k, v in HD.items()) + '/teams/js/*\n  Cache-Control: public, max-age=31536000, immutable\n/teams/css/*\n  Cache-Control: public, max-age=31536000, immutable\n/sw.js\n  Cache-Control: no-cache\n/apk/*\n  Content-Type: application/vnd.android.package-archive\n  Cache-Control: no-cache\n')
 if mode != 'prod':
     ci = os.environ.get('ESSAI_CI_HASH', ''); w = open(T + '/essai/_worker.js', encoding='utf-8').read().replace('__HASH__', open(T + '/essai/empreinte.txt').read().strip()).replace("'__CSP__'", json.dumps(CSP)).replace('__HASHCI__', ci).replace('__UNTILCI__', str(int(time.time() * 1000) + 900000) if ci else '0'); open(out + '/_worker.js', 'w', encoding='utf-8').write(w)
     json.dump({'version': 1, 'include': ['/', '/__essai', '/index*'], 'exclude': []}, open(out + '/_routes.json', 'w'))
-    bad = [f'{f} : {x}' for f in L if f.endswith(('.js', '.html')) and 'vendor' not in f for x in PROD if x in open(os.path.join(out, f), encoding='utf-8').read()]
-    if bad: shutil.rmtree(out); sys.exit('REFUSÉ, adresse de production trouvée : ' + ', '.join(bad))
+bad = [f'{f} : {x}' for f in L if f.endswith(('.js', '.html')) and 'vendor' not in f for x in PROD if x in open(os.path.join(out, f), encoding='utf-8').read()]
+if bad: shutil.rmtree(out); sys.exit('REFUSÉ, adresse de production trouvée : ' + ', '.join(bad))
 json.dump({'v': V, 'mode': mode}, open(out + '/v.json', 'w')); print(f'Speed Teams {mode} : version {V}, {len(L)} fichiers, {n} minifiés, {sum(os.path.getsize(os.path.join(out, f)) for f in L) // 1024} Ko')
