@@ -51,3 +51,30 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "perf-${{ matrix.nom }}", path: "/tmp/perf.json\n/tmp/shots", retention-days: 14, if-no-files-found: ignore }
+  # TOUS les parcours de commande sur le site tel qu'il serait publié (modules regroupés, minifié)
+  parcours-site-publie:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        groupe:
+          - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon tasg4 trd2 tsch tcpn ttip tstf tgo tset2 tpanne"
+          - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup"
+          - "tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf"
+          - "tgohome tgocover tgotaxi tseq ttxui tvcard tupd tcontracts taffich ttaxiauto tarabic tlistfood tupdride tentree tmessage tingr"
+          - "tsaisie tgps taudit"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - timeout-minutes: 12
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/99speed-tests > /dev/null
+          pip install -q playwright==1.63.0 qrcode pillow
+          python -m playwright install --with-deps chromium > /dev/null
+          npm i --prefix /tmp/lf leaflet@1.9.4 --no-audit --no-fund > /dev/null
+          npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null
+          python tests/e2e/make_qr.py
+          python3 scripts/build_site.py /tmp/_site testv
+      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py ${{ matrix.groupe }}
