@@ -56,7 +56,7 @@ async function seed() {
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (uid, anon) => { const t = Math.floor(Date.now() / 1000); return b64({ alg: 'none', typ: 'JWT' }) + '.' + b64({ iss: 'https://securetoken.google.com/' + PROJ, aud: PROJ, auth_time: t, user_id: uid, sub: uid, iat: t, exp: t + 3600, ...(anon ? {} : { email: uid + '@banc.test', email_verified: true }), firebase: { identities: {}, sign_in_provider: anon ? 'anonymous' : 'password' } }) + '.'; };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.wav': 'audio/wav' };
-let ROOT = '', stats = null, HI = 0; const BR = new Map();
+let ROOT = '', stats = null, HI = 0, STALL = null, stalled = 0; const BR = new Map();
 const tmp = mkdtempSync(join(tmpdir(), 'banc-'));
 execSync(`openssl req -x509 -newkey rsa:2048 -nodes -keyout ${tmp}/k.pem -out ${tmp}/c.pem -days 2 -subj /CN=speedsweida.com -addext "subjectAltName=DNS:speedsweida.com,DNS:*.speedsweida.com,DNS:*.googleapis.com,DNS:apis.google.com,DNS:*.gstatic.com,DNS:*.firebaseapp.com,DNS:*.arcgisonline.com,DNS:*.openstreetmap.org"`, { stdio: 'ignore' });
 const SPKI = execSync(`openssl x509 -in ${tmp}/c.pem -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64`).toString().trim(); // certificat de test accepté sans désactiver le cache
@@ -65,6 +65,7 @@ function count(chunk) { if (!stats) return; const s = chunk.toString('latin1'); 
 const srv = http2.createSecureServer({ key: readFileSync(tmp + '/k.pem'), cert: readFileSync(tmp + '/c.pem'), allowHTTP1: true }, (q, r) => {
   q.on('error', () => {}); r.on('error', () => {});
   const host = String(q.headers[':authority'] || q.headers.host || '').split(':')[0], url = new URL(q.url, 'https://x'), p = url.pathname, cors = { 'access-control-allow-origin': q.headers.origin || '*', 'access-control-allow-headers': q.headers['access-control-request-headers'] || '*', 'access-control-allow-methods': '*', 'access-control-max-age': '3600' };
+  if (STALL && STALL.test(p)) { STALL = null; stalled++; return; } // panne du 17/12 : cette réponse n'arrive jamais (le fichier redemandé arrive)
   if (stats) stats.req[host] = (stats.req[host] || 0) + 1;
   const json = (o, c = 200) => { r.writeHead(c, { 'content-type': 'application/json', ...cors }); r.end(JSON.stringify(o)); };
   if (q.method === 'OPTIONS') { r.writeHead(204, cors); r.end(); return; }
@@ -128,7 +129,8 @@ async function open(ctx, a) {
   if (a.native) await pg.addInitScript(`window.Capacitor={isNativePlatform:()=>true,Plugins:{},nativePromise:()=>Promise.reject(new Error('banc')),registerPlugin:()=>({})}`);
   await pg.addInitScript(probe(a)); const cdp = await ctx.newCDPSession(pg); if (prof.cpu > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: prof.cpu });
   stats = { bytes: 0, reads: 0, req: {} }; const me = stats; await pg.goto('https://speedsweida.com' + a.url, { waitUntil: 'commit', timeout: MAX }).catch(e => errs.push(String(e).slice(0, 90)));
-  const t0 = Date.now(); let m = {}; while (Date.now() - t0 < MAX) { await sleep(150); m = await pg.evaluate('window.__m').catch(() => m) || m; if (m.ui && m.data && m.load) break; }
+  const t0 = Date.now(); let m = {}, vu = 0; while (Date.now() - t0 < MAX) { await sleep(150); m = await pg.evaluate('window.__m').catch(() => m) || m; if (m.ui) vu = vu || Date.now() - t0; if (m.ui && m.data && m.load) break; }
+  if (m.ui) { m.depuis = vu; m.depuisLoad = Date.now() - t0; } // temps réel écoulé, rechargement compris
   const bytesReady = me.bytes; await sleep(prof.rtt > 200 ? 5000 : 2500);
   const boot = await pg.evaluate(`(window.__boot||{s:[]}).s.map(x=>x.join(':')).join(' ')`).catch(() => ''), cnt = { bytes: bytesReady, reads: me.reads, req: Object.values(me.req).reduce((x, y) => x + y, 0), gapi: me.req['apis.google.com'] || 0 };
   if (!m.data && m.load) errs.push('données non vues : ' + await pg.evaluate(`[...document.querySelectorAll('body>[id^=v-],#desk,#sdlogin')].filter(e=>!e.hidden).map(e=>e.id+'['+e.className+'] '+e.innerText.replace(/\\s+/g,' ').slice(0,260)).join(' || ')+' WERR '+JSON.stringify(window.__werr||{})`).catch(e => String(e)));
@@ -147,6 +149,15 @@ for (const pn of (E.PROFILS || 'wifi,4g,lente').split(',')) for (const an of (E.
   const row = { version: b.n, profil: pn, appli: an, froid: sum(C), retour: sum(W) }; OUT.push(row);
   const s = x => x == null ? '   —  ' : (x / 1000).toFixed(2).padStart(6), f = x => `1er affichage ${s(x.fcp)} · utilisable ${s(x.ui)} · données ${s(x.data)} · load ${s(x.load)} · ${Math.round(x.bytes / 1024)} Ko · ${x.reads} lect. · ${x.req} req.${x.echecs ? ' · ÉCHECS ' + x.echecs : ''}`;
   console.log(`${pn.padEnd(5)} ${an.padEnd(7)} ${b.n.padEnd(6)} 1re    ${f(row.froid)}\n${' '.repeat(21)}retour ${f(row.retour)}`); if (E.BOOT) console.log('   ', row.froid.boot, '|', row.retour.boot); const er = [...row.froid.errs, ...row.retour.errs]; if (er.length) console.log('    erreurs :', er.slice(0, 4).join(' | '));
+}
+// ---------- cas particuliers ----------
+if (E.CAS) { prof = PROFILES['4g'];
+  for (const [l, re] of [['une image bloquée', /taxi\.webp$/], ['une feuille de style bloquée', /^\/css\//], ['un module JavaScript bloqué', /^\/js\/(maps|part4)\.js$/]]) for (const b of builds) for (const an of ['store', 'go']) {
+    ROOT = b.dir; const ctx = await context(APPS[an]); STALL = re; stalled = 0; const x = await open(ctx, APPS[an]), s = v => v == null ? '> ' + MAX / 1000 + ' s' : (v / 1000).toFixed(2) + ' s';
+    const nav = await x.pg.evaluate(`sessionStorage.getItem('osgo-relance')`).catch(() => null); STALL = null;
+    console.log(`PANNE ${l} · ${an} · ${b.n} : ${stalled ? '' : '(fichier non demandé) '}utilisable ${s(nav ? x.r.depuis : x.r.ui)} · load ${s(nav ? x.r.depuisLoad : x.r.load)}${nav ? ' (rechargée une fois par le garde-fou)' : ''}`); await leave(x.pg); await ctx.close(); }
+  for (const b of builds) { ROOT = b.dir; const ctx = await context({ uid: OWNER }), x = await open(ctx, { ...APPS.store, ui: `document.querySelector('#v-resto').classList.contains('needreg')&&/🔒/.test(document.querySelector('#reg-resto').innerText)`, data: '__m.ui' });
+    console.log(`ADMIN dans Speed Store · ${b.n} : écran « compte administrateur » ${x.r.ui ? 'affiché' : 'ABSENT'} · reconnu ${await x.pg.evaluate(`localStorage.getItem('osgo-adm')||'-'`)}`); await leave(x.pg); await ctx.close(); }
 }
 // ---------- plusieurs personnes en même temps ----------
 if (+E.SIMUL) for (const b of builds) { prof = { ...PROFILES['4g'], down: 100e6, up: 30e6, cpu: 1 }; ROOT = b.dir; const K = +E.SIMUL, keys = Object.keys(APPS), t0 = Date.now();

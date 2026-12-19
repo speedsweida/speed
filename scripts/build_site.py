@@ -153,7 +153,8 @@ for root, _, files in os.walk(out):
                  'var i=setInterval(function(){if(ok()){clearInterval(i);return}var c=performance.getEntriesByType("resource").length;if(c!==n){n=c;l=performance.now()}'
                  'if(performance.now()-l<6000||document.hidden)return;clearInterval(i);try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1")}catch(e){return}'
                  'fetch("v.json?r="+Date.now(),{cache:"no-store"}).then(function(r){if(r.ok&&!ok())location.reload()}).catch(function(){})},500)})()</script>') + links
-        open(p, 'w', encoding='utf-8').write(t.replace('</head>', links + '\n</head>', 1))
+        # placé AVANT la feuille de style : un script placé après elle attendrait son arrivée (et le garde-fou ne verrait pas qu'elle est bloquée)
+        i = t.index('<link rel="stylesheet"'); open(p, 'w', encoding='utf-8').write(t[:i] + links + '\n' + t[i:])
 # réserve du service worker pour les bibliothèques / polices / icônes / sons / images : renouvelée seulement si l'un d'eux change
 _h = hashlib.sha1()
 for d in ['js/vendor', 'fonts', 'icons', 'sounds', 'img']:
