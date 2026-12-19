@@ -40,6 +40,14 @@ t('« seen » ancien mais GPS récent : le chauffeur reste joignable', await one
 t('téléphone hors de la zone Speed : village choisi (comme sur sa carte)', await one({ cl: { lat: 49.6, lon: 6.1 } }));
 t('commande de plus de 3 h : oubliée, jamais envoyée', !(await one({}, { createdAt: now - 4 * 3600e3 }))); t('programmée dans 2 h : pas encore', !(await one({}, { sched: now + 2 * 3600e3 })));
 t('repas pas encore accepté par le restaurant : pas d’offre ; accepté : offre', !(await one({}, { service: 'food', rid: 'R', rstatus: 'new' })) && await one({}, { service: 'food', rid: 'R', rstatus: 'accepted', prepAt: now - 30e3 }));
+// 3 bis) Speed Moto Taxi : motos seulement, tout de suite, mêmes droits que le taxi ; taxi et repas inchangés
+{ const M = { veh: 1 }, moto = x => taxi({ service: 'moto', ...x }), w = async (P, o, x = {}) => { const d = fake({ 'orders/t1': moto(o), ...P, ...x }); const z = await go(d); return { d, z, pid: (d.get('orders/t1').disp || {}).pid || '' }; };
+  t('Moto Taxi : jamais à une voiture ni à une fiche sans véhicule, même la plus proche', !(await w({ 'pros/c': drv(.1, { veh: 0 }), 'pros/x': drv(.2), 'pros/v': drv(.1, { veh: 2 }) })).pid);
+  const a = await w({ 'pros/c': drv(.1, { veh: 0 }), 'pros/m1': drv(2, M), 'pros/m2': drv(4, M), 'push/m1': { t: { a: { tok: 'tk', k: 'and', app: 'driver', lang: 'ar', at: 1 } } } }); t('Moto Taxi : la moto la plus proche, prévenue avec les mots « موتو »', a.pid === 'm1' && /موتو/.test(a.d.sent[0].title) && a.d.get('orders/t1').total === 3, [a.pid, a.d.sent]);
+  await go(a.d, {}, now + 75e3); t('Moto Taxi : sans réponse, la moto suivante, jamais une voiture', a.d.get('orders/t1').disp.pid === 'm2');
+  t('Moto Taxi : sans la qualification taxi, « repas seulement » ou flotte non autorisée → rien', !(await w({ 'pros/m': drv(1, { ...M, skills: ['food'] }) })).pid && !(await w({ 'pros/m': drv(1, { ...M, wsvc: ['food'] }) })).pid && !(await w({ 'pros/m': drv(1, { ...M, fleet: 'F' }), 'fleetperm/F': { svc: ['food'] } })).pid);
+  t('Moto Taxi : jamais un passager pendant une livraison', !(await w({ 'pros/m': drv(1, M), 'orders/f': { service: 'food', status: 1, pid: 'm' } })).pid);
+  const d = fake({ 'orders/t1': taxi(), 'pros/m': drv(1, M), 'pros/c': drv(2, { veh: 0 }) }); await go(d); t('taxi : règle d’aujourd’hui inchangée (le plus proche, véhicule non filtré)', d.get('orders/t1').disp.pid === 'm'); }
 // 4) simultanéité
 db = fake({ 'orders/t1': taxi(), 'pros/d1': drv(1) }); db.race(() => db.set('orders/t1', { ...db.get('orders/t1'), status: 1, pid: 'x' })); r = await go(db); t('acceptée au même instant : rien n’est écrasé', r.lost === 1 && db.get('orders/t1').pid === 'x' && !db.get('orders/t1').disp, r);
 db = fake({ 'orders/t1': taxi(), 'orders/t2': taxi({ createdAt: now - 50e3 }), 'pros/d1': drv(1) }); r = await go(db); t('2 commandes, 1 chauffeur : une seule offre à la fois', r.offers === 1 && r.none === 1 && db.get('orders/t1').disp.pid === 'd1', r);

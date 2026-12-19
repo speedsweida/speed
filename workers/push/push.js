@@ -6,7 +6,8 @@ import { OWNER_UID } from '../../js/config.js';
 // propriétaire : identifiant Firebase fixé (js/config.js) ; les tests de l'émulateur le remplacent par leur compte de test
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
-import { svcState, isWS } from '../../js/svcperm.js';
+import { svcState, canWork, isWS } from '../../js/svcperm.js';
+import { motoVeh } from '../../js/moto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -28,6 +29,10 @@ export const MSG = {
   ready: { ar: ['طلبك جاهز 🥡', n => `طلب رقم ${n} جاهز بالمطعم`], en: ['Order ready 🥡', n => `Order #${n} is ready`], fr: ['Commande prête 🥡', n => `La commande n° ${n} est prête`] },
   way: { ar: ['السائق بالطريق 🛵', n => `طلبك رقم ${n} بالطريق لعندك`], en: ['On the way 🛵', n => `Order #${n} is on its way`], fr: ['En route 🛵', n => `La commande n° ${n} est en route`] },
   done: { ar: ['وصل طلبك 🎉', n => `طلب رقم ${n}. صحتين!`], en: ['Delivered 🎉', n => `Order #${n}. Enjoy!`], fr: ['Livrée 🎉', n => `Commande n° ${n}. Bon appétit !`] },
+  // Moto Taxi : mots propres quand le véhicule compte ; les autres étapes reprennent ceux du taxi
+  offer_m: { ar: ['رحلة موتو جديدة 🏍️', n => `رحلة الموتو رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New moto ride 🏍️', n => `Moto ride #${n} is waiting for you`], fr: ['Nouvelle course moto 🏍️', n => `La course moto n° ${n} vous attend`] },
+  acc_m: { ar: ['تم قبول رحلتك ✅', n => `الموتو جايي لعندك · الرحلة رقم ${n}. الخوذة إلزامية`], en: ['Ride accepted ✅', n => `Your motorbike is coming · ride #${n}. Helmet required`], fr: ['Course acceptée ✅', n => `Votre moto arrive · course n° ${n}. Casque obligatoire`] },
+  way_m: { ar: ['بدأت رحلتك 🏍️', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🏍️', n => `Ride #${n}`], fr: ['Votre course a commencé 🏍️', n => `Course n° ${n}`] },
   cancel: { ar: ['انلغى الطلب ❌', n => `الطلب رقم ${n} انلغى`], en: ['Order cancelled ❌', n => `Order #${n} was cancelled`], fr: ['Commande annulée ❌', n => `La commande n° ${n} a été annulée`] },
   rejected: { ar: ['المطعم ما قبل الطلب 😔', n => `الطلب رقم ${n}`], en: ['Refused by the restaurant 😔', n => `Order #${n}`], fr: ['Refusée par le restaurant 😔', n => `Commande n° ${n}`] },
   sup_a: { ar: ['رسالة من دعم Speed 💬', t => t], en: ['Message from Speed Support 💬', t => t], fr: ['Message de Speed Support 💬', t => t] },
@@ -94,7 +99,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
         const j = await r.json().catch(() => ({})); if (j.code === '80000000') sent++; else if (['80300007', '80100000'].includes(j.code)) bad.push(k);
       } else {
         const msg = { token: x.tok, notification: { title, body: text }, data: Object.fromEntries(Object.entries({ ...data, kind }).map(([a, b]) => [a, String(b)])),
-          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
+          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'offer_m' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
           webpush: { headers: { Urgency: 'high' }, notification: { icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: kind + (data.id || '') }, fcm_options: { link: url } } };
         const r = await f(`https://fcm.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/messages:send`, { method: 'POST', headers: { Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg }) });
         if (r.ok) sent++; else { const t = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT|NOT_FOUND/.test(t)) bad.push(k); }
@@ -114,10 +119,10 @@ export async function wsAllowed(db, pid, service) {
   if (!isWS(service)) return true;
   const p = await db.get('pros/' + pid); if (!p) return true; // fiche introuvable : comme avant (l'acceptation reste vérifiée par les règles)
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
-  return svcState(p, fp, fd)[service].on;
+  return motoVeh(p, service) && canWork(svcState(p, fp, fd), service);
 }
 // mots d'une course de taxi quand ils existent
-export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
+export const wordOf = (k, o) => o && o.service === 'moto' && MSG[k + '_m'] ? k + '_m' : o && (o.service === 'taxi' || o.service === 'moto') && MSG[k + '_t'] ? k + '_t' : k;
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
@@ -128,7 +133,7 @@ export async function pushEvent(env, deps, tok, b) {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
     // (un chauffeur qui vient de refuser l'offre est dans « tried » : il peut signaler le refus, le suivant est cherché tout de suite)
     const parties = [o.cid, o.pid, o.rid, o.status === 0 && o.disp ? o.disp.pid : '', ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
-    free = o.status === 0 && !o.pid && ['taxi', 'food'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
+    free = o.status === 0 && !o.pid && ['taxi', 'food', 'moto'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi

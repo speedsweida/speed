@@ -4,7 +4,9 @@ import { noW } from './num.js?v=__V__';
 import { join, putPriv, tidy, untidy, retireFleet, left } from './priv.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
 import { waits, BUSY } from './demand.js?v=__V__';
-import { cashDue, speedPart, oldGaps, paused, split, rateAt, rateLog } from './money.js?v=__V__';
+import { initMotoAdmin } from './motoadmin.js?v=__V__';
+import { motoVeh } from './moto.js?v=__V__';
+import { cashDue, speedPart, oldGaps, paused, split, jobRate, rateLog } from './money.js?v=__V__';
 import { baseLayers, carIcon } from './maps.js?v=__V__';
 import { SECTIONS, PERMS, ROLES } from './admin-i18n.js?v=__V__';
 import { OWNER_UID } from './config.js?v=__V__';
@@ -26,7 +28,7 @@ export function initAdmin(ctx) {
   const { $, $$, esc, t, eur, nm, T, SV, SKS } = ctx;
   const S = { tplog: [], tpErr: {}, tpBusy: {}, tpOk: '', tpSeen: null, demoCode: null, edit: {}, sec: (() => { try { return new URLSearchParams(location.search).get('asec') || 'dash'; } catch (e) { return 'dash'; } })(), allPros: [], privs: [], admins: [], reqs: [], vch: [], wds: [], wals: [], buys: [], fleets: [], alerts: [], revs: [], card: null, open: null, confirm: null, f: { orders: 'all', drivers: 'pending', restos: 'pending', svc: 'all', per: '7', secu: 'all', secl: 'all' }, q: {}, msg: '' };
   const lang = () => ctx.lang();
-  const SP = initSupport({ esc: ctx.esc, lang: () => ctx.lang(), uid: () => ctx.uid(), S, orders: () => ctx.orders(), restos: () => ctx.restos(), pros: () => ctx.pros(), P: ctx.P, nm: x => ctx.nm(x), t: k => ctx.t(k), stLabel: o => ordSt(o), eur: x => ctx.eur(x),
+  const SP = initSupport({ cfg: () => ctx.cfg(), esc: ctx.esc, lang: () => ctx.lang(), uid: () => ctx.uid(), S, orders: () => ctx.orders(), restos: () => ctx.restos(), pros: () => ctx.pros(), P: ctx.P, nm: x => ctx.nm(x), t: k => ctx.t(k), stLabel: o => ordSt(o), eur: x => ctx.eur(x),
     canAssist: () => can('support') || can('orders'), isOwner: () => isOwner(), store: () => ctx.store(), rerender: () => ctx.rerender(), render: () => render(), inbox: () => tkInbox(), priv: id => priv(id),
     counts: () => (DK ? DK.counts() : {}), openConv: (u, o) => (DK ? DK.openConv(u, o) : null), select: id => DK && DK.select(id), myName: () => pubName(adm() || {}), push: (ty, id) => supPush(ty, id) });
   const DP = initDispatchAdmin({ esc: ctx.esc, cfg: () => ctx.cfg(), lang: () => ctx.lang(), S, conf: () => S.conf, orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), canEdit: () => isOwner(), secUrl: SEC_URL, store: () => store(), put: (...a) => ctx.put(...a), rerender: () => ctx.rerender(),
@@ -66,6 +68,7 @@ export function initAdmin(ctx) {
   const legacy = () => { const a = adm(); return !!a && !isOwner() && a.role !== 'staff'; };
   // tarifs, commissions, primes, devise, numéros bloqués : modifiés par le propriétaire seulement (règles Firebase v30) ; l'équipe autorisée les consulte
   const LOCKT = { ar: '🔒 الأسعار والعمولات يغيّرها المالك فقط. يمكنك الاطلاع عليها.', fr: '🔒 Seul le propriétaire modifie les tarifs et les commissions. Vous pouvez les consulter.', en: '🔒 Only the owner changes prices and commissions. You can view them.' };
+  const MTX = initMotoAdmin({ esc: ctx.esc, lang: () => ctx.lang(), cfg: () => ctx.cfg(), R: () => ctx.R(), sym: () => ctx.sym(), isOwner: () => isOwner(), orders: () => ctx.orders(), pros: () => (S.allPros.length ? S.allPros : ctx.pros()), save: moto => ctx.put('config', 'tarifs', { moto }, 'set'), log: (k, from, v) => { if (window.__commLog) window.__commLog(k, from, v); } }); // Speed Moto Taxi : marche / arrêt, tarifs, commission
   function lockTar() { const ro = !isOwner(), r = $('#as-settings'); if (!r) return; r.querySelectorAll('#comm,#rcomm,#cur,#rate,[data-c],#wfree,#snp,#snf,#snt,#szn,#ssave,#bonTi,#bonP,#bonSave,#blk,#stackp,[data-sc],#scqr').forEach(x => { x.disabled = ro; });
     let n = r.querySelector('#tarlock'); if (ro && !n) { n = document.createElement('p'); n.id = 'tarlock'; n.className = 'note'; r.prepend(n); } if (n) { n.hidden = !ro; n.textContent = LOCKT[lang()] || LOCKT.fr; } }
   const can = p => { const a = adm(); if (!a) return false; if (isOwner()) return true; if (a.role !== 'staff') return false; return p === 'dash' || !!(a.perms && a.perms[p]); };
@@ -80,7 +83,7 @@ export function initAdmin(ctx) {
   const comm = () => ctx.comm();
   const tipA = o => Math.max(0, +o.tip || 0), base = o => split(o, 0).base;
   // formule unique de l'argent (js/money.js) : la même dans Speed Driver, Speed Fleet et les relevés hebdomadaires
-  const grpP = () => ({ from: +(ctx.cfg().grpFrom) || 0, sw: ctx.cfg().grpSw || [] }), grpFrom = () => grpP().from, cAt = o => rateAt(o, comm(), ctx.cfg().commH), dcomm = o => speedPart(o, cAt(o), grpP());
+  const grpP = () => ({ from: +(ctx.cfg().grpFrom) || 0, sw: ctx.cfg().grpSw || [] }), grpFrom = () => grpP().from, cAt = o => jobRate(o, comm(), ctx.cfg()), dcomm = o => speedPart(o, cAt(o), grpP());
   // commande envoyée par le restaurant lui-même (téléphone, WhatsApp) : aucune commission sur ses plats, comme sur sa facture
   const rcomOf = o => o.service === 'food' && o.src !== 'store' ? Math.round((+o.sub || 0) * ctx.rcommOf(o)) / 100 : 0;
   const commOf = o => dcomm(o) + rcomOf(o);
@@ -330,13 +333,13 @@ export function initAdmin(ctx) {
     // tous les chauffeurs validés et en ligne : libres d'abord ; ceux sans signal récent (appli en arrière-plan) restent proposables
     const now = Date.now(), ago = p => Math.round((now - (p.seen || p.gpsAt || p.updatedAt || 0)) / 60e3);
     const ps = (S.allPros.length ? S.allPros : ctx.pros()).filter(p => p.status === 'approved' && p.online && p.id !== o.cid && !(o.tried || []).includes(p.id) || (p.status === 'approved' && p.online && o.disp && o.disp.pid === p.id))
-      .map(p => ({ p, sk: (p.skills || []).some(x => sk.includes(x)), m: ago(p) }))
+      .map(p => ({ p, sk: (p.skills || []).some(x => sk.includes(x)) && motoVeh(p, o.service), m: ago(p) }))
       .map(x => ({ ...x, k: (x.p.busy ? 4 : 0) + (x.m >= 4 ? 2 : 0) + (x.sk ? 0 : 1) })).sort((a, b) => a.k - b.k || a.m - b.m);
     // chauffeurs validés hors ligne : ils reçoivent une notification « une commande vous attend »
     const offl = (S.allPros.length ? S.allPros : ctx.pros()).filter(p => p.status === 'approved' && !p.online && p.id !== o.cid)
-      .map(p => ({ p, sk: (p.skills || []).some(x => sk.includes(x)), off: 1 })).sort((a, b) => b.sk - a.sk || String(a.p.name || '').localeCompare(String(b.p.name || '')));
+      .map(p => ({ p, sk: (p.skills || []).some(x => sk.includes(x)) && motoVeh(p, o.service), off: 1 })).sort((a, b) => b.sk - a.sk || String(a.p.name || '').localeCompare(String(b.p.name || '')));
     if (!ps.length && !offl.length) return `<div class="oc5 asg"><span class="note">${esc(t('asg_none'))}</span></div>`;
-    const wsN = x => pubOk(x.p.wsvc, o.service) ? '' : ' · ⛔ ' + t('ws_noSvc');
+    const wsN = x => !motoVeh(x.p, o.service) ? ' · ⛔ ' + T[lang()].vehs[+x.p.veh || 0] : pubOk(x.p.wsvc, o.service) ? '' : ' · ⛔ ' + t('ws_noSvc'); // Moto Taxi : motos seulement
     const lbl = x => x.off ? '⚪ ' + (x.p.name || '') + ' · ' + t('asg_off') + (x.sk ? '' : ' · ' + t('asg_other')) : (x.p.busy ? '🔴 ' : x.m >= 4 ? '🟡 ' : '🟢 ') + (x.p.name || '') + (x.p.busy ? ' · ' + t('asg_busy') : x.m >= 4 ? ' · ' + t('asg_seen', x.m) : '') + (x.sk ? '' : ' · ' + t('asg_other'));
     const opt = x => `<option value="${esc(x.p.id)}"${x.p.busy || wsN(x) ? ' disabled' : ''}>${esc(lbl(x) + wsN(x))}</option>`;
     return `<div class="oc5 asg"><select data-asg="${esc(o.id)}">${ps.length ? `<optgroup label="${esc(t('asg_gOn'))}">${ps.map(opt).join('')}</optgroup>` : ''}${offl.length ? `<optgroup label="${esc(t('asg_gOff'))}">${offl.map(opt).join('')}</optgroup>` : ''}</select><button class="pri" data-aa="o-assign" data-id="${esc(o.id)}">${esc(t('asg_btn'))}</button></div>`;
@@ -718,7 +721,7 @@ export function initAdmin(ctx) {
     if ($('#ahead').dataset.k !== hk) { $('#ahead').dataset.k = hk; $('#ahead').innerHTML = `<div><div class="crumb">Speed Admin${grp ? ' › ' + esc(t(grp)) : ''}</div><h2>${esc(t('s_' + S.sec))}</h2><p class="note">${esc(t('sd_' + S.sec))}</p></div>
       <div class="agsr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="agq" type="search" autocomplete="off" placeholder="${esc(t('gs_ph'))}" value="${esc(gsOld)}"><div class="asr" id="agr" hidden></div></div>${roOnly() ? `<p class="banner">🔒 ${esc(t('ro_note'))}</p>` : ''}`; }
     $$('.asec').forEach(e => e.hidden = e.id !== 'as-' + S.sec);
-    if (S.sec === 'settings') lockTar();
+    if (S.sec === 'settings') { lockTar(); MTX.render(); }
     const dkBack = S.dkPrev !== S.sec; S.dkPrev = S.sec; // retour dans Speed Support : la conversation affichée est marquée lue
     $('#anoacc').hidden = ss.length > 1 || can('orders');
     const el = $('#as-' + S.sec), typ = typingIn(el), focus = !typ && document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.aq : null, tvF = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.tv : null;
@@ -992,7 +995,7 @@ export function initAdmin(ctx) {
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v31-2026-12-19').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v32-2026-12-19').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });

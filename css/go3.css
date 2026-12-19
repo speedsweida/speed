@@ -224,3 +224,20 @@ html:not([dir=rtl]) .glive>.gi{transform:scaleX(-1)}
 @media (max-width:340px){.gpills{gap:8px}.gpills .gpo{padding:0 12px}#v-client .gpills .gpw{padding:0 10px;gap:6px;font-size:13.5px}}
 #v-client #cwal .wbtns button{min-width:0;padding:6px 8px;white-space:normal;line-height:1.35}
 @media (max-width:360px){#v-client #cwal .wbtns button{font-size:14px}}
+
+/* ----- Speed Moto Taxi — موتو تاكسي : bleu et blanc de Speed ----- */
+#v-client .gmoto{display:flex;align-items:center;gap:14px;width:100%;min-height:78px;padding:12px 16px;border:0;border-radius:24px;background:linear-gradient(120deg,#0284c7,#075985);color:#fff;text-align:start;box-shadow:0 10px 24px rgba(0,0,0,.22)}
+#v-client .gmoto>svg:first-child{flex:none;width:54px;height:54px;padding:9px;border-radius:17px;background:#fff;fill:none;stroke:#0369a1;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#v-client .gmoto span{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+#v-client .gmoto b{font-size:17px;font-weight:900;line-height:1.35}#v-client .gmoto b.ar{font-size:15.5px;text-align:start}:root[dir=ltr] #v-client .gmoto b.ar{text-align:left}#v-client .gmoto small{font-size:14px;font-weight:600;line-height:1.35}
+#v-client .gmoto .gi{flex:none;width:22px;height:22px;transform:scaleX(-1)}[dir=rtl] #v-client .gmoto .gi{transform:none}
+.mtveh .mb{fill:#0284c7}.mtveh .ms{fill:#0b3a57}.mtveh .mf{fill:none;stroke:#0b3a57;stroke-width:4;stroke-linecap:round}
+#cform:not(.moto) .mtveh,#cform.moto .txveh:not(.mtveh){display:none!important}
+#cform.moto,.ocard.tx:has(.mtveh){--txy:#0284c7;--txk:#fff}
+#v-client #cform.moto #csend{background:#0369a1!important;border-color:#0369a1;color:#fff!important;box-shadow:0 8px 24px rgba(2,132,199,.4)}
+/* Speed Admin › Réglages */
+#amoto{border:1.5px solid #0284c7}.mth{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}.mth>b{font-size:17px}
+.mtst{font-size:13px;font-weight:700;padding:4px 10px;border-radius:99px;background:var(--line);color:var(--ink)}.mtst.on{background:#0369a1;color:#fff}
+#amoto #mtsw{width:100%;min-height:50px;margin:6px 0 10px}#amoto .pri{background:#0369a1;border-color:#0369a1;color:#fff}#amoto .mtoff{background:#fff;color:#b42318;border:1.5px solid #b42318}
+.mtk{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}.mtk span{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;padding:8px 4px;border-radius:12px;background:var(--bg)}.mtk b{font-size:20px}.mtk small{font-size:12px;color:var(--mut)}
+@media (max-width:420px){.mtk{grid-template-columns:repeat(2,1fr)}}

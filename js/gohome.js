@@ -2,6 +2,7 @@
 // Aucune lecture ni écriture Firebase en plus : tout vient des données déjà chargées par l'appli (restaurants, commandes,
 // bannières de l'équipe Speed). Les notifications sont tirées des changements d'état de MES commandes, gardées sur le téléphone.
 // Aucun prix, frais ou réduction n'est calculé ici : ils viennent des fonctions existantes de l'appli (ctx.feeOf, ctx.quote).
+import { MOTO_ICO, motoT } from './moto.js?v=__V__';
 const UI = {
   ar: { to: 'التوصيل إلى', bal: 'رصيدك', topup: 'شحن', wh: 'لوين رايح؟', more: 'زيد شي تاني من المطعم', spO: 'عروض سبيد', sBtn: 'بحث', rest: 'مطعم', arr: 'وقت الوصول', dlv: 'التوصيل', opn: 'مفتوح', now: 'الآن', live: 'تابع طلبك', set: 'الإعدادات', lng: 'اللغة', thm: 'المظهر', seeAll: 'عرض الكل', hi: n => n ? `أهلاً ${n} 👋` : 'أهلاً 👋', sub: 'شو بدك اليوم؟', search: 'ابحث عن مطعم، أكلة أو صنف…', food: 'المطاعم', foodS: 'أكل ساخن لعندك', taxi: 'تكسي', taxiS: 'السعر قبل ما تنطلق', where: 'إلى أين؟', cats: 'شو بتحب تاكل؟', offers: 'العروض', offersS: 'عروض حقيقية من مطاعم Speed', all: 'الكل', again: 'اطلب مرة ثانية', againB: 'اطلب', open: 'مفتوحة الآن', popular: 'الأكثر طلباً', services: 'كل الخدمات', noOffers: 'ما في عروض حالياً. رح نخبرك أول ما ينزل عرض جديد.', cpnHint: 'عندك كود خصم؟ بتدخله بصفحة تأكيد الطلب.', off: p => `خصم ${p}%`, offMin: m => `للطلبات من ${m}`, closed: 'مغلق', reviews: n => `(${n})`, sTitle: 'بحث', sCats: 'الأصناف', sRest: 'المطاعم', sDish: 'الأطباق', sNone: 'ما لقينا شي. جرّب كلمة ثانية.', sRecent: 'عمليات البحث الأخيرة', sClear: 'مسح', close: 'إغلاق', nT: 'الإشعارات', nNone: 'ما عندك إشعارات.', nRead: 'تحديد الكل كمقروء', nDel: 'حذف الكل', home: 'الرئيسية', ofTab: 'العروض', cart: 'السلة', orders: 'طلباتي', me: 'حسابي', cartEmpty: 'سلتك فاضية: اختر مطعم وأضف أطباقك.', help: 'مساعدة', bell: 'الإشعارات', no: n => `طلب ${n}`,
     ev: { accepted: 'المطعم قبل طلبك وعم يحضّره 👨‍🍳', ready: 'طلبك جاهز بالمطعم ✅', s1: 'السائق قبل طلبك 🛵', s1t: 'السائق قبل رحلتك وجاي لعندك 🚕', s2: 'طلبك بالطريق إليك 🛵', s2t: 'بدأت رحلتك 🚕', s3: 'تم التوصيل. صحتين! 🎉', s3t: 'وصلت بالسلامة. شكراً لاختيارك Speed 🎉', can: 'تم إلغاء الطلب', rej: 'المطعم ما قدر يقبل طلبك' },
@@ -67,8 +68,9 @@ export function initGoHome(ctx) {
     <div class="gpills"><button type="button" class="gpo" data-gx="goff">${svgI('tag')}${esc(U('offers'))}</button><button type="button" class="gpw" data-gx="wal">${svgI('wallet')}<span><small>${esc(U('bal'))}</small><bdi>${esc(ctx.bal())}</bdi></span><b>${esc(U('topup'))}</b></button></div>
     <div class="gduo2"><button type="button" class="ghero food" data-s="food">${pic3('food')}<span class="ght"><b>${esc(U('food'))}</b><small>${esc(U('foodS'))}</small></span></button>
       <div class="ghero taxi"><button type="button" class="ghx" data-s="taxi">${pic3('taxi')}<span class="ght"><b>${esc(U('taxi'))}</b></span></button><button type="button" class="gwhere" data-where>${esc(U('wh'))}</button></div></div>
+    ${ctx.motoOn && ctx.motoOn() ? `<button type="button" class="gmoto" data-s="moto"><svg viewBox="0 0 24 24" aria-hidden="true">${MOTO_ICO}</svg><span><b>Speed Moto Taxi</b><b class="ar" lang="ar" dir="rtl">موتو تاكسي</b><small>${esc(motoT(L(), 'sub'))}</small></span>${svgI('back')}</button>` : ''}
     <h3 class="gsec gsvh" id="gmore">${esc(U('services'))}</h3>
-    <div class="gsvs">${ctx.svcKeys().filter(k => k !== 'taxi' && k !== 'food').map(tile).join('')}</div>
+    <div class="gsvs">${ctx.svcKeys().filter(k => k !== 'taxi' && k !== 'food' && k !== 'moto').map(tile).join('')}</div>
     ${ban || OF.length ? sec(U('offers'), OF.length ? `<button type="button" class="hall" data-gx="goff">${esc(U('all'))}</button>` : '') + ban + (OF.length ? `<div class="grow2">${OF.slice(0, 6).map(r => rcard(r)).join('')}</div>` : '') : ''}
     ${cats.length ? sec(U('cats')) + `<div class="gcats">${cats.map(k => `<button type="button" data-gx="cat" data-k="${k}"><span>${cpic(k)}</span><b>${esc(ctx.cuiN(k))}</b></button>`).join('')}</div>` : ''}
     ${AG.length ? sec(U('again')) + `<div class="grow2">${AG.map(o => `<div class="gag"><b>${esc(o.rname || '')}</b><span class="gsm">${esc(o.items.slice(0, 3).map(i => (i.q || 1) + '× ' + (i.n || '')).join('، '))}</span><span class="gagf"><b>${esc(o.total ? ctx.eur(o.total) : '')}</b><button type="button" class="gagb" data-gx="again" data-id="${esc(o.id)}">${svgI('again')}${esc(U('againB'))}</button></span></div>`).join('')}</div>` : ''}
@@ -137,7 +139,7 @@ export function initGoHome(ctx) {
     const first = !snap; snap = snap || {}; const add = []; let ch = false;
     mine.forEach(o => {
       const k = keyOf(o), was = snap[o.id]; if (was === k) return; snap[o.id] = k; ch = true; if (first || was === undefined && o.status === 0) return;
-      const [ps, pr] = String(was || '0|').split('|'), tx = o.service === 'taxi', E = UI[L()].ev; let e = '';
+      const [ps, pr] = String(was || '0|').split('|'), tx = o.service === 'taxi' || o.service === 'moto', E = UI[L()].ev; let e = '';
       if (o.status === -1 && +ps !== -1) e = o.rstatus === 'rejected' ? 'rej' : 'can';
       else if (o.status !== +ps && [1, 2, 3].includes(o.status)) e = 's' + o.status + (tx ? 't' : '');
       else if (o.service === 'food' && o.rstatus !== pr && ['accepted', 'ready'].includes(o.rstatus) && o.status < 2) e = o.rstatus;
@@ -154,7 +156,7 @@ export function initGoHome(ctx) {
     const L2 = nList(), E = UI[L()].ev;
     sheet('gxnot', `<div class="gxs"><div class="gxsh"><b class="gxt">${svgI('bell')}${esc(U('nT'))}</b><button type="button" class="gxb" data-gx="nclose" aria-label="${esc(U('close'))}">${svgI('x')}</button></div>
       ${L2.length ? `<div class="gnact"><button type="button" data-gx="nread">${esc(U('nRead'))}</button><button type="button" data-gx="ndel">${esc(U('nDel'))}</button></div>
-      <div class="gnl">${L2.map(n => `<button type="button" class="gn${n.r ? '' : ' un'}" data-gx="nopen" data-id="${esc(n.id)}"><span class="gni">${n.svc === 'taxi' ? '🚕' : n.e === 'can' || n.e === 'rej' ? '⚠️' : '🍽️'}</span><span><b>${esc(E[n.e] || '')}</b><small>${n.no ? esc(U('no', n.no)) + ' · ' : ''}${esc(when(n.at))}</small></span></button>`).join('')}</div>`
+      <div class="gnl">${L2.map(n => `<button type="button" class="gn${n.r ? '' : ' un'}" data-gx="nopen" data-id="${esc(n.id)}"><span class="gni">${n.svc === 'taxi' ? '🚕' : n.svc === 'moto' ? '🏍️' : n.e === 'can' || n.e === 'rej' ? '⚠️' : '🍽️'}</span><span><b>${esc(E[n.e] || '')}</b><small>${n.no ? esc(U('no', n.no)) + ' · ' : ''}${esc(when(n.at))}</small></span></button>`).join('')}</div>`
       : `<div class="gempty"><span>🔔</span><p>${esc(U('nNone'))}</p></div>`}</div>`, 'side');
   }
 
