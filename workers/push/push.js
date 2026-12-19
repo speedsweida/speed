@@ -7,7 +7,6 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
-import { autoOne, autoTick, countDemand, release } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -63,6 +62,7 @@ export function rest(env, f) {
     async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(), d = Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); return Object.defineProperty(d, '_ut', { value: j.updateTime, enumerable: false }); },
     // « une seule fois » : création conditionnelle du journal (échoue si l'événement a déjà été envoyé)
     async once(key, data) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/pushlog/${key}`, fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)])) }, currentDocument: { exists: false } }] }) }); return r.ok; },
+    async inc(p, k) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ transform: { document: `${root}/${p}`, fieldTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] } }] }) }); return r.ok; },
     async dropTokens(uid, keys) { if (!keys.length) return; await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/push/${uid}`, fields: {} }, updateMask: { fieldPaths: keys.map(k => 't.`' + k + '`') } }] }) }).catch(() => {}); },
     async query(coll, field, op, value, limit = 50) { const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) }); if (!r.ok) return []; return (await r.json()).filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), ...Object.fromEntries(Object.entries(x.document.fields || {}).map(([k, v]) => [k, dec(v)])) })); }
   };
@@ -104,11 +104,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
 }
 
 // mots d'une course de taxi quand ils existent
-const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
-const onOff = a => a === null ? null : a === 'off' ? 'off' : 'on'; // même réponse que la version #76 : une appli pas encore mise à jour ne cherche pas en parallèle
-// proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
-// P : jetons du chauffeur, déjà lus par l'attribution (une offre ne s’écrit qu’une fois : une seule notification)
-export const offerNotify = (env, deps) => async (pid, o, until, P) => { if (!P) return; const db = rest(env, deps.fetch || fetch); await sendTo(env, deps, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
+export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
@@ -119,23 +115,27 @@ export async function wsAllowed(db, pid, service) {
   return svcState(p, fp, fd)[service].on;
 }
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
+/** commande comptée une seule fois (marque « pushlog ») dans l'heure syrienne de sa création */
+export async function countDemand(db, id, o, now) {
+  if (!['taxi', 'food'].includes(o.service) || !(await db.once(`${id}_dm`, { at: now }))) return false;
+  return db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n');
+}
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
   const me = u.localId, db = rest(env, f), type = String(b.type || ''), id = String(b.id || ''); if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return [400, 'identifiant invalide'];
-  const now = Date.now(), out = [];
+  const now = Date.now(), out = []; let free = false;
   const staff = async () => { const a = await db.get('admins/' + me); return !!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && (a.perms.support || a.perms.orders || a.perms.clients || a.perms.finance)))); };
   if (type === 'order') {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
-    // le chauffeur à qui la commande est ou a été proposée signale son refus ou l'expiration : le suivant est cherché tout de suite
-    const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
-    // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
-    let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id, { o: Object.assign({ _ut: o._ut }, o) })).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
-    if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto: onOff(auto), act: auto }];
+    // (un chauffeur qui vient de refuser l'offre est dans « tried » : il peut signaler le refus, le suivant est cherché tout de suite)
+    const parties = [o.cid, o.pid, o.rid, o.status === 0 && o.disp ? o.disp.pid : '', ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
+    free = o.status === 0 && !o.pid && ['taxi', 'food'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
+    // demande réelle par heure (Speed Driver) : chaque commande comptée une seule fois, par le serveur
+    if (o.status === 0 && me === o.cid && now - (+o.createdAt || 0) < 10 * 60e3) await countDemand(db, id, o, now).catch(() => {});
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    // (offre du serveur, « srv » : déjà notifiée au moment où elle a été écrite)
-    if (o.status === 0 && o.disp && o.disp.pid && !o.disp.srv && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && o.disp.srv !== 3 && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
@@ -143,13 +143,6 @@ export async function pushEvent(env, deps, tok, b) {
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
     }
-    // course finie ou annulée : le chauffeur est libre, la commande qui attend depuis le plus longtemps est cherchée tout de suite
-    if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
-    return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto: onOff(auto), act: auto }];
-  } else if (type === 'free') {
-    // un chauffeur passe en ligne, ou vient de refuser : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
-    if (id !== me) return [403, 'non autorisé']; let r = {}; try { await release(env, deps, me); r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
-    return [200, { sent: 0, offers: r.offers || 0 }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];
@@ -180,5 +173,7 @@ export async function pushEvent(env, deps, tok, b) {
     const q = await db.get('buyreq/' + id); if (!q) return [404, 'demande introuvable'];
     const k = q.status === 'coded' ? 'pay' : q.status === 'done' ? 'paid' : ''; if (k && await db.once(`${id}_pay_${q.status}`, { at: now })) out.push(await sendTo(env, deps, db, q.uid, k, '', { id, url: '/?app=go' }));
   } else return [400, 'événement inconnu'];
-  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0) }];
+  // commande libre sans offre en cours : le serveur cherche un chauffeur (voir workers/dispatch/auto.js)
+  let auto; if (free && deps.auto) { try { auto = await deps.auto(env, deps, { id, fast: true }); if (auto.lost) auto = await deps.auto(env, deps, { id, fast: true }); } catch (e) { console.log('auto', e.message); } }
+  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), ...(auto ? { auto: auto.skipped === 'off' ? 'off' : 'on', offers: auto.offers || 0 } : {}) }];
 }

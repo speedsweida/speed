@@ -527,7 +527,7 @@ const prosPos = p => p.cl && p.cl.lat != null && inZone(p.cl) ? { lat: p.cl.lat,
 function mergeOrders() {
   orders = mergeLists([W.all, W.act, W.open, W.offd, W.mine, W.job, W.pro, W.rcur, W.resto, W.fleet], o => !!P[o.from]).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // (supprimé : un seul client sans chauffeur pendant 90 s déclenchait « heure de pointe : beaucoup de clients attendent » chez tous
-  //  les chauffeurs. Le signal vient maintenant du serveur, seulement si au moins 3 commandes attendent vraiment : workers/dispatch/auto.js)
+  //  les chauffeurs. Seule l'équipe peut maintenant envoyer ce signal)
   orders.forEach(o => { if (o.cid === UID && o.pay === 'wallet' && o.paid !== 'wallet' && o.pid && [1, 2, 3].includes(o.status) && o.total && !autoPaid.has(o.id)) { autoPaid.add(o.id); WAL.payNow(o); } });
   const f = new Map();[...offA, ...offB].forEach(o => f.set(o.id, o)); offers = [...f.values()];
   render();
@@ -599,7 +599,7 @@ function quote() {
 const fresh = p => Date.now() - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) < 10 * 60e3; // signe de vie toutes les 2 min (la date la plus récente compte)
 // commande immédiate restée sans chauffeur depuis plus de 3 h : ancienne commande oubliée, elle ne compte plus comme une demande réelle (l'équipe la voit toujours)
 const oldReq = o => o.status === 0 && Date.now() - Math.max(+o.createdAt || 0, +o.sched || 0, +o.prepAt || 0) > 3 * 3600e3;
-const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
+const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && foodDue(o, Date.now(), leadMin());
 const nearFrom = (L, at, skills) => L.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 const nearPros = (at, skills) => pros.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 // « vers la maison » : le chauffeur ne reçoit que les courses qui le rapprochent de chez lui
@@ -918,7 +918,7 @@ function etaOf(grp, here) {
 }
 // offres de Smart Dispatch V2 (serveur) : écran et boutons dans offer2.js
 let OF2 = null; const of2 = () => OF2 || (OF2 = initOffer2({ esc, t, lang: () => lang, net, eur, kmf, readyLeft: o => readyLeft(o), place: o => placeLabel(o, 'from'), stops: L => stopsOf(L), tasks: (L, h) => buildTasks(L, h), vil: g => ofVil(g), orders: () => orders, uid: () => UID, me: () => me, av: () => myAv, store: () => store,
-  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); } }));
+  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); } }));
 function offerHtml(inc, here, grp) {
   grp = grp && grp.length ? grp : [inc]; if (isV2(inc)) return of2().html(inc, here, grp);
   const sec = Math.max(0, Math.ceil((inc.disp.until - Date.now()) / 1000)), stk = !!(inc.disp && inc.disp.stack && grp.length === 1);
@@ -2030,10 +2030,8 @@ let syncState = 'connecting', syncOn = false;
 const sync = (on, k) => { syncOn = on; syncState = k; syncTxt(); };
 function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncOn)); $$('.stx').forEach(s => s.textContent = t(syncState)); }
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
-let srvAt = 0, srvNo = false; // dernière réponse de l'attribution automatique du serveur
-// après un refus : ce chauffeur est libre, une autre commande en attente peut lui être proposée tout de suite (calcul séparé de celui du refus)
-const freeEv = () => setTimeout(() => pushEv('free', UID), 1200);
-function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j || !j.ok) return; if (j.auto && j.auto !== 'off') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off' || j.auto === undefined) srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
+let srvAt = 0, srvNo = false; // dernière réponse de l'envoi automatique du serveur : actif (srvAt) ou arrêté / injoignable (srvNo)
+function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j) return; if (j.auto === 'on') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off') srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
 // ---------- numéros de commande ----------
 // Repas : compteur propre à chaque restaurant (0001, 0002…) ; taxi : compteur propre aux courses de taxi. Attribués dans la même
 // transaction que la commande (règles Firebase : « ancien + 1 », lié à cette commande) → jamais de doublon, jamais réutilisé
@@ -2177,7 +2175,7 @@ document.addEventListener('click', async e => {
     if (ls.get('osgo-nav') === 'gmaps') { const P = o.status === 1 ? pt(o, 'from') : (o.to && (o.to !== o.from || o.toPos) ? pt(o, 'to') : pt(o, 'from')); if (P) { location.href = `https://www.google.com/maps/dir/?api=1&destination=${P.lat},${P.lon}&travelmode=driving`; return; } }
     navStart(o); return; }
   if (a === 'navq') { navOn = null; renderNav(); renderPro(); return; }
-  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); renderPro(); }
+  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); renderPro(); }
   if (a === 'retry') put('orders', id, { disp: null, tried: [] }, true);
   if (a === 'cxcall') { const o = orders.find(x => x.id === id); if (o) cxStart({ oid: id, with: b.dataset.w, name: (t('cxWho') || {})[b.dataset.w] + (o.no ? ' · ' + NO() + ' ' + o.no : '') }); return; }
   if (a === 'cxmsg') { const o = orders.find(x => x.id === id); if (!o) return; const x = cxChat(o, b.dataset.w); if (x.pid) CHAT.open({ o, ...x, w: b.dataset.w }); return; }
@@ -2566,7 +2564,7 @@ async function runCheck() {
   } catch (e) { console.warn(e); }
   chkRunning = false; if (view() === 'pro') renderPro();
 }
-$('#ptog').addEventListener('click', async () => { if (proSt !== 'approved' || WEBPRO) return; if (!me.name || !me.skills.length) { $('#v-pro .tabs [data-t="p-me"]').click(); return; } if (me.chkDue) { runCheck(); return; } me.online = true; gps(true); Promise.resolve(saveMe()).then(ok => { if (ok) pushEv('free', UID); }); renderPro(); });
+$('#ptog').addEventListener('click', async () => { if (proSt !== 'approved' || WEBPRO) return; if (!me.name || !me.skills.length) { $('#v-pro .tabs [data-t="p-me"]').click(); return; } if (me.chkDue) { runCheck(); return; } me.online = true; gps(true); saveMe(); renderPro(); });
 function fillCfg() { if ($('#wfree') && document.activeElement !== $('#wfree')) $('#wfree').value = WFREE(); { const n = cfg.night || {}; if (document.activeElement !== $('#snp')) $('#snp').value = n.pct || ''; if (document.activeElement !== $('#snf')) $('#snf').value = n.from ?? 22; if (document.activeElement !== $('#snt')) $('#snt').value = n.to ?? 6; if (document.activeElement !== $('#szn')) $('#szn').value = Object.entries(cfg.zones || {}).map(([k, v]) => nm(k) + ': ' + v).join('\n'); } if (document.activeElement !== $('#bonTi')) $('#bonTi').value = bonTiers().map(x => x.n + ': ' + +(x.a * R()).toFixed(2)).join('\n'); $('#bonP').value = cfg.bonP === 'day' ? 'day' : 'week'; if (document.activeElement !== $('#stackp')) $('#stackp').value = stackPct(); if (document.activeElement !== $('#blk')) $('#blk').value = blkList().join('\n'); $$('[data-c]').forEach(i => { if (document.activeElement !== i) i.value = dispV(cfg[i.dataset.c]); }); $('#cur').value = cfg.cur; if (document.activeElement !== $('#rate')) $('#rate').value = Math.round((+cfg.rate || 0) * OLD); $('#rate').closest('label').hidden = cfg.cur !== 'SYP'; }
 $('#wfree').addEventListener('input', () => { const v = Math.round(+$('#wfree').value); if (v >= 0 && v <= 30) { cfg.wf = v; put('config', 'tarifs', { ...cfg, comm }); } });
 $$('[data-c]').forEach(i => i.addEventListener('input', () => { const v = +i.value; if (v >= 0) { cfg[i.dataset.c] = v / R(); put('config', 'tarifs', { ...cfg, comm }); render(); } }));
@@ -2914,8 +2912,8 @@ function dispatchTick() {
   if (!store || !UID) return;
   const now = Date.now();
   stackTick(now);
-  // Attribution automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements et n'envoient eux-mêmes
-  // qu'en secours (service arrêté, injoignable, ou aucune offre depuis une minute). Jamais deux envois en parallèle.
+  // Envoi automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements (dont une offre restée sans réponse) et n'envoient
+  // eux-mêmes qu'en secours : service arrêté, injoignable, ou aucune offre depuis plus d'une minute. Jamais deux envois en parallèle.
   const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !(DISPC && DISPC.auto === false) && !srvNo;
   if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
@@ -2923,7 +2921,7 @@ function dispatchTick() {
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
     if (!auto && noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
       const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && !oldReq(o) && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
-        && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
+        && foodDue(o, now, leadMin()) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
     } }
@@ -2933,11 +2931,11 @@ function dispatchTick() {
     if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food') || oldReq(o)) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
-    if (!foodDue(o, now, leadMin())) continue; // repas : 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
+    if (!foodDue(o, now, leadMin())) continue; // repas : environ 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
     const amC = o.cid === UID || (view() === 'resto' && o.service === 'food' && !!o.rid && o.rid === rid0());
     const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0, o.sched ? o.sched - 15 * 60e3 : 0, o.service === 'food' ? Math.max(+o.prepAt || 0, o.rstatus !== 'ready' && o.prepAt && o.prep ? o.prepAt + (o.prep - leadMin()) * 60e3 : 0, (o.ts && +o.ts.rdy) || 0) : 0);
     if (auto && idle < (srvAt ? 75e3 : 12e3)) continue; // le serveur s'en occupe
-    if (!amC && !(amPro && idle > (auto ? 80e3 : 45e3))) continue;
+    const wait0 = auto ? 80e3 : 45e3; if (!amC && !(amPro && idle > wait0)) continue;
     // l'appli du client relance en premier ; le restaurant (commande d'un client) et le chauffeur attendent 6 s,
     // sinon deux téléphones écrivent en même temps et les règles refusent le second (offre déjà en cours)
     if (d && d.until + (o.cid === UID ? 0 : 6000) > now) continue;
@@ -2950,7 +2948,7 @@ function dispatchTick() {
     const rank = near.filter(p => !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k); let c = rank.find(x => !tried.includes(x.p.id));
     // secours : le plus proche d'abord ; s'il ne réagit pas (téléphone en veille, réseau coupé), le suivant peut se proposer 15 s plus tard, etc.
     // (avant, tout s'arrêtait si le téléphone du chauffeur le plus proche dormait : la commande attendait l'équipe)
-    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < (auto ? 80e3 : 45e3) + k * 15e3) continue; c = mine; } }
+    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < wait0 + k * 15e3) continue; c = mine; } }
     if (!c && !d) continue;
     const sibs = !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
     lastW[o.id] = now;
