@@ -59,7 +59,7 @@ Object.assign(TX.en, { cta: 'Register my fleet', how: 'How it works', steps: [['
   regS: 'Step 2 of 3: your fleet details.', authS: 'Step 1 of 3: create your account or sign in.', pSteps: ['Request sent', 'Checked by Speed', 'Dashboard access'], sum: 'Your request', share: 'Share on WhatsApp', shareMsg: (n, c) => `Join my fleet ${n} on Speed: open Speed Driver › Profile › Fleet and type the code ${c}`,
   topT: 'Driver activity today', noTrip: 'No completed trip today.', trips: n => `${n} trip${n > 1 ? 's' : ''}`, kVeh: 'Vehicles', vList: 'Your vehicles', vNew: 'New vehicle', menu: 'Menu' });
 const PXT = {
-  fr: { opsW: 'Chargement de la flotte…', opsNo: 'Impossible de charger la flotte pour le moment. Vérifiez la connexion, ou vos droits avec le propriétaire.', opsR: 'Réessayer', staffNo: 'Le code d’invitation des chauffeurs est géré par le propriétaire de la flotte.', jT: 'Employé d’une flotte ?', jS: 'Le propriétaire vous a donné un code à 8 caractères : tapez-le ici (au lieu d’inscrire une flotte).', jB: 'Rejoindre', jBad: 'Code inconnu, expiré ou déjà utilisé.',
+  fr: { opsW: 'Chargement de la flotte…', opsNo: 'Impossible de charger la flotte pour le moment. Vérifiez la connexion, ou vos droits avec le propriétaire.', opsR: 'Réessayer', opNo: m => 'Modification non enregistrée : ' + m + '. Rien n’a changé, réessayez.', vDelQ: p => 'Supprimer le véhicule ' + p + ' ?', finNo: 'Comptes indisponibles pour le moment. Aucun montant n’est perdu ; rien ne peut être modifié tant qu’ils ne sont pas relus.', staffNo: 'Le code d’invitation des chauffeurs est géré par le propriétaire de la flotte.', jT: 'Employé d’une flotte ?', jS: 'Le propriétaire vous a donné un code à 8 caractères : tapez-le ici (au lieu d’inscrire une flotte).', jB: 'Rejoindre', jBad: 'Code inconnu, expiré ou déjà utilisé.',
     cT: 'Contrat', cTs: ['Commission (%)', 'Location du véhicule', 'Salaire'], cV: ['Part propriétaire (%)', 'Loyer par semaine', 'Salaire par mois'], cS: 'Début',
     per: ['Cette semaine', 'Ce mois', '30 jours', 'Tout'], cashL: 'Espèces encaissées', dueL: 'Commission Speed (espèces)', kTrips: 'Courses terminées', kCanc: 'Annulées',
     rT: 'Rapport de la flotte', pT: 'Performances des chauffeurs', pdf: 'Rapport PDF', xls: 'Rapport Excel', dueN: 'Commission Speed (espèces) : ce que les chauffeurs doivent reverser à Speed sur les courses payées en espèces (les courses payées avec le solde sont réglées automatiquement).',
@@ -69,7 +69,7 @@ const PXT = {
     ev: { 'drv-rm': 'Chauffeur retiré', 'veh-add': 'Véhicule ajouté', 'veh-del': 'Véhicule supprimé', 'veh-set': 'Véhicule attribué', hmax: 'Limite d’heures', share: 'Part par défaut', 'exp-add': 'Dépense ajoutée', 'exp-del': 'Dépense supprimée', contract: 'Contrat', inv: 'Invitation employé', 'inv-del': 'Invitation annulée', 'staff-rm': 'Employé retiré', 'staff-perm': 'Droits changés', code: 'Code chauffeurs' },
     tT: 'Employés de la flotte', tS: 'Invitez un employé : il crée son compte dans Speed Fleet et tape le code. Il ne voit que ce que vous cochez et ne peut jamais changer ses droits.', tName: 'Nom de l’employé', tInv: 'Créer le code d’invitation', tReq: 'Nom et au moins un droit.', tCode: c => `Code à donner : ${c} (valable 7 jours, une seule fois)`, tPend: 'Invitations en attente', tUntil: 'jusqu’au', tList: 'Employés', tNone: 'Aucun employé.', tRm: 'Retirer', sRmQ: 'Retirer cet employé ?',
     pm: { drivers: 'Chauffeurs', map: 'Carte', vehicles: 'Véhicules', accounts: 'Comptes et rapports' } },
-  ar: { opsW: 'جارٍ تحميل الأسطول…', opsNo: 'تعذّر تحميل الأسطول حالياً. تحقق من الاتصال، أو من صلاحياتك مع صاحب الأسطول.', opsR: 'إعادة المحاولة', staffNo: 'رمز دعوة السائقين يديره صاحب الأسطول.', jT: 'موظف في أسطول؟', jS: 'أعطاك صاحب الأسطول رمزاً من 8 أحرف: اكتبه هنا (بدلاً من تسجيل أسطول).', jB: 'انضمام', jBad: 'رمز غير معروف أو منتهٍ أو مستخدم.',
+  ar: { opsW: 'جارٍ تحميل الأسطول…', opsNo: 'تعذّر تحميل الأسطول حالياً. تحقق من الاتصال، أو من صلاحياتك مع صاحب الأسطول.', opsR: 'إعادة المحاولة', opNo: m => 'لم يُحفظ التعديل: ' + m + '. لم يتغيّر شيء، أعد المحاولة.', vDelQ: p => 'حذف المركبة ' + p + '؟', finNo: 'الحسابات غير متاحة حالياً. لم يضِع أي مبلغ، ولا يمكن التعديل حتى تُقرأ من جديد.', staffNo: 'رمز دعوة السائقين يديره صاحب الأسطول.', jT: 'موظف في أسطول؟', jS: 'أعطاك صاحب الأسطول رمزاً من 8 أحرف: اكتبه هنا (بدلاً من تسجيل أسطول).', jB: 'انضمام', jBad: 'رمز غير معروف أو منتهٍ أو مستخدم.',
     cT: 'العقد', cTs: ['عمولة (%)', 'تأجير المركبة', 'راتب'], cV: ['حصة المالك (%)', 'الإيجار أسبوعياً', 'الراتب شهرياً'], cS: 'البداية',
     per: ['هذا الأسبوع', 'هذا الشهر', '30 يوماً', 'الكل'], cashL: 'النقد المحصّل', dueL: 'عمولة Speed (نقداً)', kTrips: 'رحلات منجزة', kCanc: 'ملغاة',
     rT: 'تقرير الأسطول', pT: 'أداء السائقين', pdf: 'تقرير PDF', xls: 'تقرير Excel', dueN: 'عمولة Speed (نقداً): ما يجب على السائقين دفعه لـ Speed عن الرحلات المدفوعة نقداً (الرحلات المدفوعة من الرصيد تُسوّى تلقائياً).',
@@ -79,7 +79,7 @@ const PXT = {
     ev: { 'drv-rm': 'إزالة سائق', 'veh-add': 'إضافة مركبة', 'veh-del': 'حذف مركبة', 'veh-set': 'تخصيص مركبة', hmax: 'حد الساعات', share: 'الحصة الافتراضية', 'exp-add': 'إضافة مصروف', 'exp-del': 'حذف مصروف', contract: 'عقد', inv: 'دعوة موظف', 'inv-del': 'إلغاء دعوة', 'staff-rm': 'إزالة موظف', 'staff-perm': 'تغيير الصلاحيات', code: 'رمز السائقين' },
     tT: 'موظفو الأسطول', tS: 'ادعُ موظفاً: ينشئ حسابه في Speed Fleet ويكتب الرمز. لا يرى إلا ما تختاره ولا يستطيع تغيير صلاحياته أبداً.', tName: 'اسم الموظف', tInv: 'إنشاء رمز الدعوة', tReq: 'الاسم وصلاحية واحدة على الأقل.', tCode: c => `الرمز: ${c} (صالح 7 أيام، لمرة واحدة)`, tPend: 'دعوات معلّقة', tUntil: 'حتى', tList: 'الموظفون', tNone: 'لا يوجد موظفون.', tRm: 'إزالة', sRmQ: 'إزالة هذا الموظف؟',
     pm: { drivers: 'السائقون', map: 'الخريطة', vehicles: 'المركبات', accounts: 'الحسابات والتقارير' } },
-  en: { opsW: 'Loading the fleet…', opsNo: 'The fleet cannot be loaded right now. Check your connection, or your rights with the owner.', opsR: 'Try again', staffNo: 'The drivers’ invitation code is managed by the fleet owner.', jT: 'Fleet employee?', jS: 'The owner gave you an 8-character code: type it here (instead of registering a fleet).', jB: 'Join', jBad: 'Unknown, expired or already used code.',
+  en: { opsW: 'Loading the fleet…', opsNo: 'The fleet cannot be loaded right now. Check your connection, or your rights with the owner.', opsR: 'Try again', opNo: m => 'Change not saved: ' + m + '. Nothing changed, try again.', vDelQ: p => 'Delete vehicle ' + p + '?', finNo: 'Accounts are unavailable right now. No amount is lost; nothing can be changed until they are read again.', staffNo: 'The drivers’ invitation code is managed by the fleet owner.', jT: 'Fleet employee?', jS: 'The owner gave you an 8-character code: type it here (instead of registering a fleet).', jB: 'Join', jBad: 'Unknown, expired or already used code.',
     cT: 'Contract', cTs: ['Commission (%)', 'Vehicle rental', 'Salary'], cV: ['Owner share (%)', 'Rent per week', 'Salary per month'], cS: 'Start',
     per: ['This week', 'This month', '30 days', 'All'], cashL: 'Cash collected', dueL: 'Speed commission (cash)', kTrips: 'Completed trips', kCanc: 'Cancelled',
     rT: 'Fleet report', pT: 'Driver performance', pdf: 'PDF report', xls: 'Excel report', dueN: 'Speed commission (cash): what drivers must pay Speed for trips paid in cash (trips paid with the balance are settled automatically).',
@@ -126,6 +126,7 @@ export function initFleet(ctx) {
   const log = (a, d) => st().put('fleetlog', lid(), { fleet: uid, by: st().uid, bn: String((ctx.fstaff() || {}).name || (F && F.owner) || '').slice(0, 40), a, d: String(d || '').slice(0, 200), at: Date.now() }).catch(x => console.warn(x));
   // ---- vue de travail de l'employé sans le droit « Comptes » : lue par le serveur, sans aucun montant (workers/fleet/ops.js)
   const limited = () => !P('accounts') && st().mode === 'firebase';
+  let finErr = false; const opFail = e => { console.warn(e); alert(px('opNo', String((e && e.message) || e))); };
   let OPS = [], opsErr = false, opsFull = 0, opsT = null, opsBusy = false, opsOk = 0, opsGen = 0;
   const finFail = e => { console.warn(e); alert(({ fr: 'Non enregistré. Vérifiez Internet et recommencez.', ar: 'لم يُحفظ. تحقق من الإنترنت وأعد المحاولة.', en: 'Not saved. Check the Internet and try again.' })[ctx.lang()] || 'Non enregistré.'); ctx.rerender(); }; // jamais de refus silencieux sur les comptes
   const opsDrop = () => { OPS = []; F = null; opsFull = 0; }; // plus aucune donnée à l'écran
@@ -135,7 +136,8 @@ export function initFleet(ctx) {
       if (gen !== opsGen || who !== uid) return; // réponse tardive : droits ou flotte changés entre-temps
       if (r.status === 401 || r.status === 403) { opsDrop(); throw new Error(String(r.status)); } if (!r.ok || !j.ok) throw new Error(String(r.status));
       if (j.fleet.id !== uid) { opsDrop(); throw new Error('flotte'); }
-      F = j.fleet; opsErr = false; opsOk = now; if (j.full) { OPS = j.orders; opsFull = now; } else { const m = new Map(OPS.map(o => [o.id, o])); j.orders.forEach(o => m.set(o.id, o)); OPS = [...m.values()]; }
+      F = j.fleet; opsErr = false; opsOk = now; if (F.status !== 'approved') { drivers = []; revs = []; STAFF = []; INV = []; } // flotte suspendue : plus rien à l'écran
+       if (j.full) { OPS = j.orders; opsFull = now; } else { const m = new Map(OPS.map(o => [o.id, o])); j.orders.forEach(o => m.set(o.id, o)); OPS = [...m.values()]; }
     } catch (e) { console.warn('ops', e); opsErr = true; if (now - opsOk > 3 * 60e3) opsDrop(); } finally { opsBusy = false; } ctx.rerender(); // droits non vérifiés depuis 3 min : écran vidé
   }
   /** véhicules : un seul véhicule ajouté, retiré ou modifié, sur la fiche relue au moment d'écrire ; les autres (et leurs champs) ne sont jamais réécrits */
@@ -147,7 +149,7 @@ export function initFleet(ctx) {
   function start(id) {
     uid = id; const me0 = st().uid, gen0 = opsGen; if (uidOff) uidOff(); uidOff = st().watchUid ? st().watchUid(u => { if (u !== me0) lock(); }) : null; // autre compte connecté (autre onglet) : données effacées
     if (limited()) { opsLoad(true); clearInterval(opsT); opsT = setInterval(() => opsLoad(), 60e3); document.addEventListener('visibilitychange', () => { if (!document.hidden) opsLoad(); }); }
-    else { let a = null, x = null; const mix = () => { if (gen0 !== opsGen) return; F = join(a, x); ctx.rerender(); }, off = e => { if (/permission/i.test(String((e && e.code) || e))) { a = x = null; mix(); } }; st().watchDoc('fleets', uid, d => { a = d; mix(); }, off); st().watchDoc('fleetx', uid, d => { x = d; mix(); }, () => { x = null; mix(); }); } // finances : document privé
+    else { let a = null, x = null; const mix = () => { if (gen0 !== opsGen) return; F = join(a, x); ctx.rerender(); }, off = e => { if (/permission/i.test(String((e && e.code) || e))) { a = x = null; mix(); } }; st().watchDoc('fleets', uid, d => { a = d; mix(); }, off); st().watchDoc('fleetx', uid, d => { x = d; finErr = false; mix(); }, () => { x = null; finErr = true; mix(); }); } // finances : document privé
     if (own()) { st().watch('fstaff', [['fleet', '==', uid]], d => { STAFF = d || []; ctx.rerender(); }); st().watch('fsinv', [['fleet', '==', uid]], d => { INV = (d || []).filter(x => !x.used && x.until > Date.now()); ctx.rerender(); }); }
     let raw = [], POS = {}, HRS = {}; const mix = () => { if (gen0 !== opsGen) return; drivers = raw.map(d0 => { const d = HRS[d0.id] ? { ...d0, wk: HRS[d0.id] } : d0; const q = POS[d.id]; return q && q.on !== false && q.lat != null ? { ...d, lat: q.lat, lon: q.lon, hd: q.hd, gpsAt: q.at } : d; }); ctx.rerender(); };
     st().watch('pros', [['fleet', '==', uid]], d => { raw = d; mix(); });
@@ -334,6 +336,7 @@ export function initFleet(ctx) {
     const pane = $('#fpane'), typing = pane.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
     if (tab === 2) { pane.innerHTML = ''; drawMap(); return; }
     if (typing) return;
+    if (finErr && F.px && [4, 5].includes(tab)) { pane.innerHTML = `<section class="fpanel"><p class="note" role="status">${esc(px('finNo'))}</p></section>`; return; } // finances rangées mais illisibles : jamais de faux zéro
     if (tab === 6 && own() && !logW) { logW = true; st().watch('fleetlog', [['fleet', '==', uid]], d => { LOG = (d || []).sort((a, b) => b.at - a.at); if (tab === 6) render(); }, 100); }
     pane.innerHTML = tab === 0 ? kpis() : tab === 1 ? driverList() : tab === 3 ? vehicles() : tab === 5 ? accounts() : tab === 6 ? reports() : tab === 7 ? team() : ctx.stmHtml(drivers.map(d => ({ id: d.id, role: 'pro', name: d.name || '', phone: '' })), myOrders());
   }
@@ -348,7 +351,7 @@ export function initFleet(ctx) {
     try {
       await st().put('private', me, { role: 'fleet', fleet: d }, 'set');
       step = 2;
-      await st().put('fleets', me, { name: d.co, owner: (d.fn + ' ' + d.ln).trim(), phone: d.ph, nv: d.nv, status: 'pending', vehicles: [], at: Date.now() });
+      await st().put('fleets', me, { name: d.co, owner: (d.fn + ' ' + d.ln).trim(), phone: d.ph, nv: d.nv, status: 'pending', vehicles: [], px: true, at: Date.now() });
     } catch (e) {
       console.warn(e); const c = (e && e.code) || '';
       $('#frerr').textContent = ctx.t('refused') + ` (${step}${c ? ' · ' + c : ''})` + (c === 'permission-denied' && step === 1 ? ' — ' + f('errAcc') : '');
@@ -372,14 +375,14 @@ export function initFleet(ctx) {
     if (a === 'code') { if (!own()) return; b.disabled = true; const m = document.getElementById('fcmsg'); try { await newCode(); log('code', F.code ? 'renew' : 'new'); if (m) m.textContent = ''; } catch (x) { console.warn(x); if (m) m.textContent = ctx.t('refused') + (x && x.code ? ' (' + x.code + ')' : ''); } b.disabled = false; }
     if (a === 'copy') { b.textContent = copyTxt(F.code) ? '✓ ' + f('copied') : f('copy'); setTimeout(() => { b.textContent = f('copy'); }, 2000); }
     if (a === 'share') { const u = 'https://wa.me/?text=' + encodeURIComponent(f('shareMsg', F.name || '', F.code || '')); if (ctx.native) location.href = u; else window.open(u, '_blank', 'noopener'); }
-    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; await leaveFleet(st(), b.dataset.id).then(() => log('drv-rm', nmx)).catch(x => console.warn(x)); }
+    if (a === 'rm' && own() && confirm(f('rmQ'))) { const nmx = (drivers.find(d => d.id === b.dataset.id) || {}).name || ''; b.disabled = true; await leaveFleet(st(), b.dataset.id).then(() => log('drv-rm', nmx)).catch(opFail); b.disabled = false; }
     if (a === 'fjoin') { fjoin(b); return; }
     if (a === 'vadd') {
       const plate = $('#fvp').value.trim().slice(0, 20), model = $('#fvm').value.trim().slice(0, 40); if (!plate) { $('#fvp').focus(); return; }
       const v = { id: 'v' + Date.now().toString(36), plate, model, type: +$('#fvt').value };
-      await vehEdit('add', v).then(() => log('veh-add', plate + ' ' + model)).catch(x => console.warn(x)); $('#fvp').value = ''; $('#fvm').value = ''; document.activeElement.blur && document.activeElement.blur(); render();
+      await vehEdit('add', v).then(() => { log('veh-add', plate + ' ' + model); $('#fvp').value = ''; $('#fvm').value = ''; }).catch(opFail); document.activeElement.blur && document.activeElement.blur(); render();
     }
-    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; await vehEdit('del', { id: b.dataset.id }).then(() => log('veh-del', pl)).catch(x => console.warn(x)); }
+    if (a === 'vdel') { const pl = ((F.vehicles || []).find(v => v.id === b.dataset.id) || {}).plate || ''; if (!confirm(px('vDelQ', pl))) return; b.disabled = true; await vehEdit('del', { id: b.dataset.id }).then(() => log('veh-del', pl)).catch(opFail); b.disabled = false; }
   });
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-fac]'); if (!b || !F) return; const a = b.dataset.fac, R = ctx.rate ? ctx.rate() : 1;
@@ -407,7 +410,7 @@ export function initFleet(ctx) {
     const sp = e.target.closest('[data-fsp]'); if (sp && own()) { const sm = STAFF.find(x => x.id === sp.dataset.fsp); if (!sm) return; const L = [...sp.closest('.fstf').querySelectorAll('[data-fsp]')].filter(x => x.checked).map(x => x.dataset.p); if (!L.length) { sp.checked = true; return; }
       await st().put('fstaff', sm.id, { perms: L }, true).then(() => log('staff-perm', (sm.name || '') + ' : ' + L.join(', '))).catch(x => console.warn(x)); return; }
     const sh = e.target.closest('[data-fsh]'); if (sh && F) { const v = sh.value === '' ? null : Math.min(100, Math.max(0, Math.round(+sh.value))); await putFin(st(), uid, c => { const S2 = { ...(c.shares || {}) }; if (v == null) delete S2[sh.dataset.fsh]; else S2[sh.dataset.fsh] = v; return { shares: S2 }; }).catch(finFail); return; }
-    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await vehEdit('set', { id: vd.dataset.id, [vd.dataset.fvd]: vd.value }).catch(x => console.warn(x)); return; }
+    const vd = e.target.closest('[data-fvd]'); if (vd && F) { await vehEdit('set', { id: vd.dataset.id, [vd.dataset.fvd]: vd.value }).catch(opFail); return; }
   });
   document.addEventListener('change', e => {
     const s = e.target.closest('[data-fv]'); if (!s) return;
