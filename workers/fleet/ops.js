@@ -27,8 +27,8 @@ export async function fleetOps(env, deps, tok, b = {}) {
   const me = u.localId, s = (await many(['fstaff/' + me]))['fstaff/' + me], fl = s && typeof s.fleet === 'string' ? s.fleet : '', perms = s && Array.isArray(s.perms) ? s.perms : [];
   if (!fl || !perms.some(p => ['drivers', 'map', 'vehicles', 'accounts'].includes(p))) return [403, 'non autorisé'];
   const M = await many(['fleets/' + fl, 'deleted/' + fl]), F = M['fleets/' + fl]; if (!F || M['deleted/' + fl]) return [403, 'non autorisé'];
-  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return b.veh ? [403, 'flotte suspendue'] : [200, { ...out, full: true, orders: [] }];
-  if (b.veh) return perms.includes('vehicles') ? vehWrite(f, base, root, H, fl, b.veh) : [403, 'non autorisé'];
+  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return b.veh ? [403, 'flotte suspendue'] : [200, { fleet: { id: fl, name: '', status: String(F.status || ''), vehicles: [] }, perms, at: out.at, full: true, orders: [] }]; // suspendue : ni nom, ni véhicules, ni courses
+  if (b.veh) return perms.includes('vehicles') ? vehWrite(f, base, root, H, fl, b.veh, me) : [403, 'non autorisé'];
   if (b.full) return [200, { ...out, full: true, orders: (await query([['fleet', 'EQUAL', eq]], 1500)).map(opsOrder) }];
   const L = await query([['fleet', 'EQUAL', eq], ['status', 'IN', { arrayValue: { values: [{ integerValue: '1' }, { integerValue: '2' }] } }]], 300), have = new Set(L.map(o => o.id));
   const ids = [...new Set(Array.isArray(b.ids) ? b.ids : [])].filter(i => /^[A-Za-z0-9_-]{1,64}$/.test(String(i)) && !have.has(i)).slice(0, 30);
@@ -37,19 +37,22 @@ export async function fleetOps(env, deps, tok, b = {}) {
 }
 
 /** écriture ciblée : liste relue, un seul véhicule changé, types Firebase des autres véhicules conservés ; refusée et reprise si la fiche a changé entre-temps */
-async function vehWrite(f, base, root, H, fl, w) {
+async function vehWrite(f, base, root, H, fl, w, me) {
   const v = (w && w.v) || {}, id = String(v.id || ''); if (!['add', 'del', 'set'].includes(w.op) || !/^[A-Za-z0-9_-]{1,40}$/.test(id)) return [400, 'demande invalide'];
   const S = (x, n) => String(x ?? '').trim().slice(0, n), date = x => /^(\d{4}-\d{2}-\d{2})?$/.test(String(x)), n = { id };
   if (w.op === 'add') { Object.assign(n, { plate: S(v.plate, 20), model: S(v.model, 40), type: Math.max(0, Math.min(9, Math.trunc(+v.type) || 0)) }); if (!n.plate) return [400, 'plaque manquante']; }
   if (w.op === 'set') { for (const k of ['ins', 'reg']) if (k in v) { if (!date(v[k])) return [400, 'date invalide']; n[k] = String(v[k]); } if (Object.keys(n).length < 2) return [400, 'demande invalide']; }
   const en = x => typeof x === 'number' ? { integerValue: String(x) } : { stringValue: x };
   for (let i = 0; i < 4; i++) {
-    const r = await f(`${base}/fleets/${fl}?mask.fieldPaths=vehicles&mask.fieldPaths=status`, { headers: H }); if (!r.ok) throw new Error('lecture ' + r.status); const d = await r.json();
+    // droit de l'employé, flotte et suppression relus DANS la transaction : un droit retiré pendant la demande (ou entre deux essais) fait échouer l'écriture
+    const N3 = ['fstaff/' + me, 'fleets/' + fl, 'deleted/' + fl].map(p => `${root}/${p}`), r = await f(base + ':batchGet', { method: 'POST', headers: H, body: JSON.stringify({ documents: N3, mask: { fieldPaths: ['fleet', 'perms', 'vehicles', 'status'] }, newTransaction: { readWrite: {} } }) }); if (!r.ok) throw new Error('lecture ' + r.status);
+    const R = await r.json(), transaction = (R.find(x => x.transaction) || {}).transaction, g = n => (R.find(x => x.found && x.found.name === n) || {}).found, e = g(N3[0]), d = g(N3[1]), ef = (e && e.fields) || {};
+    if (!transaction) throw new Error('transaction'); if (!e || !d || g(N3[2]) || (ef.fleet || {}).stringValue !== fl || !(((ef.perms || {}).arrayValue || {}).values || []).some(x => x.stringValue === 'vehicles')) return [403, 'non autorisé'];
     if (((d.fields || {}).status || {}).stringValue !== 'approved') return [403, 'flotte suspendue'];
     const raw = (((d.fields || {}).vehicles || {}).arrayValue || {}).values || [], L = raw.map((x, k) => ({ id: (((x.mapValue || {}).fields || {}).id || {}).stringValue, k })); let N;
     try { N = vehApply(L, w.op, w.op === 'del' ? { id } : { ...n, nv: 1 }); } catch (e) { return [409, e.message]; }
     const F = Object.fromEntries(Object.entries(n).map(([k, x]) => [k, en(x)])), values = N.map(x => x.k === undefined ? { mapValue: { fields: F } } : x.nv ? { mapValue: { fields: { ...raw[x.k].mapValue.fields, ...F } } } : raw[x.k]);
-    const c = await f(base + ':commit', { method: 'POST', headers: H, body: JSON.stringify({ writes: [{ update: { name: `${root}/fleets/${fl}`, fields: { vehicles: { arrayValue: { values } } } }, updateMask: { fieldPaths: ['vehicles'] }, currentDocument: { updateTime: d.updateTime } }] }) });
+    const c = await f(base + ':commit', { method: 'POST', headers: H, body: JSON.stringify({ writes: [{ update: { name: `${root}/fleets/${fl}`, fields: { vehicles: { arrayValue: { values } } } }, updateMask: { fieldPaths: ['vehicles'] }, currentDocument: { updateTime: d.updateTime } }], transaction }) });
     if (c.ok) return [200, { done: true }]; if (![400, 409, 412].includes(c.status)) throw new Error('écriture ' + c.status);
   }
   return [409, 'réessayez'];

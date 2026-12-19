@@ -1328,6 +1328,15 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   t2('rules.html reads the newest marker (list or single)', H.includes("allow get: if v (?:==|in) ([^;]+);/.exec(x)") && H.includes('L[L.length - 1]'), 'rules.html');
   t2('monitor reads the newest marker', M.includes('allow get: if v (?:==|in) ([^;]+);') && M.includes('[-1]'), 'monitor.py');
   t2('admin checks the newest marker', readFileSync('../js/admin.js', 'utf8').includes(`st.get('rulesv', '${last}')`), last); }
+{ // commande terminée : sans le droit « Finances », seulement des corrections de suivi
+  await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await f.doc('admins/zo').set({ role: 'staff', active: true, perms: { orders: true } }); await f.doc('admins/zof').set({ role: 'staff', active: true, perms: { orders: true, finance: true } });
+    for (const i of [1, 2, 3, 4, 5]) await f.doc('orders/zc' + i).set({ cid: 'c', pid: 'd', status: i === 4 ? -1 : i === 5 ? 1 : 3, service: 'food', total: 10, fee: 2, sub: 8, doneAt: 5, createdAt: 1, ...(i === 2 ? { paid: 'wallet' } : {}) }); });
+  const zo = env.authenticatedContext('zo').firestore(), zf = env.authenticatedContext('zof').firestore();
+  for (const [n, x] of [['price', { total: 1 }], ['delivery fee', { fee: 0 }], ['payment', { paid: 'wallet' }], ['driver', { pid: 'autre' }], ['date', { doneAt: 9 }], ['promo discount', { cdisc: 3 }], ['tip', { tip: 5 }], ['refund mark', { refund: { amt: 1 } }], ['shared part', { stackPct: 10 }], ['service', { service: 'taxi' }]]) await t('closed order, staff without finance: ' + n + ' refused', zo.doc('orders/zc1').update(x), false);
+  await t('closed order: follow-up note allowed', zo.doc('orders/zc1').update({ hist: [{ a: 'note' }], rnote: 'x' }), true); await t('closed order: phone numbers can be removed', zo.doc('orders/zc1').update({ cphone: '', pphone: '' }), true);
+  await t('closed order: refund mark with the finance right', zf.doc('orders/zc1').update({ refund: { amt: 1 }, hist: [{ a: 'r' }] }), true); await t('closed order: never reopened, even with finance', zf.doc('orders/zc1').update({ status: 1 }), false);
+  await t('finished order not deleted without finance', zo.doc('orders/zc1').delete(), false); await t('order paid by balance not deleted without finance', zo.doc('orders/zc2').delete(), false); await t('finished order deleted with finance', zf.doc('orders/zc3').delete(), true); await t('cancelled unpaid order deleted as before', zo.doc('orders/zc4').delete(), true);
+  await t('order in progress: staff still manages it', zo.doc('orders/zc5').update({ status: -1, cancelBy: 'adm' }), true); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

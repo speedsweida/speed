@@ -117,7 +117,9 @@ service cloud.firestore {
                     && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data) && seqOk(request.resource.data)
                     && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid)) && get(/databases/$(db)/documents/restos/$(request.resource.data.rid)).data.get('status', '') == 'approved';
       // commande terminée ou annulée : personne ne peut la rouvrir ni la changer de flotte (comptes passés figés)
-      allow update: if (can('orders') && (!(resource.data.status in [-1, 3]) || (request.resource.data.status == resource.data.status && request.resource.data.get('fleet', '') == resource.data.get('fleet', ''))))
+      // sans le droit « Finances », seulement des corrections de suivi : ni prix, ni paiement, ni chauffeur, ni dates
+      allow update: if (can('orders') && (!(resource.data.status in [-1, 3]) || (request.resource.data.status == resource.data.status && request.resource.data.get('fleet', '') == resource.data.get('fleet', '')
+                          && (can('finance') || changes(['hist', 'note', 'rnote', 'cphone', 'pphone', 'disp', 'tried', 'crep', 'rrev', 'rrtxt'])))))
         // le client : annuler, choisir une offre, noter, relancer la recherche
         // (le prix ne change plus une fois la commande acceptée ; « payé par solde » seulement avec le paiement enregistré)
         // Speed Pro : le prestataire choisi déplace le rendez-vous (avant de commencer)
@@ -214,7 +216,8 @@ service cloud.firestore {
             && (request.resource.data.status != 3 || resource.data.get('service', '') == 'taxi' || !exists(/databases/$(db)/documents/dcodes/$(id))
                 || request.resource.data.get('dc', '') == get(/databases/$(db)/documents/dcodes/$(id)).data.c)
             && (request.resource.data.status != 2 || resource.data.get('rid', '') == '' || resource.data.rid.matches('sample.*') || resource.data.get('rstatus', '') == 'picked'));
-      allow delete: if can('orders');
+      // commande terminée ou payée par le solde : pièce comptable, effacée seulement avec le droit « Finances » en plus
+      allow delete: if can('orders') && (can('finance') || (resource.data.status != 3 && resource.data.get('paid', '') != 'wallet'));
     }
     // Numéro du CLIENT et code de retrait d'une commande (contacts/{oid}) :
     // - le client lui-même ; le restaurant / magasin de la commande (propriétaire ou employé « commandes ») ; l'équipe Speed autorisée ;
@@ -549,7 +552,7 @@ service cloud.firestore {
       allow delete: if can('drivers');
     }
     match /proswk/{uid} {
-      allow read: if authed() && (uid == me() || resource.data.fleet == me() || canR('drivers') || fop(resource.data.fleet, 'drivers') || fstf(resource.data.fleet, 'accounts'));
+      allow read: if authed() && (uid == me() || (resource.data.fleet == me() && !exists(/databases/$(db)/documents/deleted/$(me()))) || canR('drivers') || fop(resource.data.fleet, 'drivers') || fstf(resource.data.fleet, 'accounts'));
       allow create, update: if (isOwner() && request.resource.data.keys().hasOnly(['fleet', 'wk']))
                     || (authed() && uid == me() && request.resource.data.keys().hasOnly(['fleet', 'wk']) && request.resource.data.get('wk', {}) is map && request.resource.data.get('wk', {}).size() <= 60
                         && request.resource.data.fleet == getAfter(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', ''));
@@ -616,7 +619,7 @@ service cloud.firestore {
     }
     match /privstate/{id} {
       allow read: if isOwner() || canR('drivers');
-      allow create, update: if isOwner() && request.resource.data.keys().hasOnly(['done', 'at', 'n']) && request.resource.data.done is bool;
+      allow create, update: if isOwner() && request.resource.data.keys().hasOnly(['done', 'at', 'n', 'gen']) && request.resource.data.done is bool;
       allow delete: if false;
     }
     // flotte supprimée : fiche complète (véhicules, contrats, anciennes finances) archivée dans la même opération ; jamais modifiée ni effacée
@@ -1080,7 +1083,11 @@ service cloud.firestore {
       function ov() { return resource.data; }
       function lgp() { return /databases/$(db)/documents/dsetlog/$(id + '_' + string(nv().rev)); }
       function walp() { return /databases/$(db)/documents/wallets/$(ov().uid); }
-      function accp() { return /databases/$(db)/documents/payacc/$(ov().uid); }
+      // bénéficiaire : le chauffeur, ou sa flotte si les deux l'ont accepté (dpayee) et qu'il y travaille encore
+      function pye() { return ov().get('payee', ov().uid); }
+      function accp() { return /databases/$(db)/documents/payacc/$(pye()); }
+      function pyeOk() { return pye() == ov().uid || (get(/databases/$(db)/documents/dpayee/$(ov().uid)).data.st == 'ok' && get(/databases/$(db)/documents/dpayee/$(ov().uid)).data.fleet == pye()
+                                && get(/databases/$(db)/documents/pros/$(ov().uid)).data.get('fleet', '') == pye()); }
       function logOk() { let l = getAfter(lgp()).data; return l.by == me() && l.set == id && l.rev == nv().rev && l.from == ov().status && l.to == nv().status && l.payC == nv().payC; }
       function moved(K) { return nv().diff(ov()).affectedKeys().hasOnly(K); }
       function wdDone(i) { return ov().wds.size() <= i || getAfter(/databases/$(db)/documents/wd/$(ov().wds[i])).data.status == 'done'; }
@@ -1088,17 +1095,17 @@ service cloud.firestore {
       allow read: if authed() && (resource.data.uid == me() || setR());
       allow create, delete: if false;
       // avant l'approbation : compensation revue (le chauffeur a versé des espèces) et prime ou retenue avec motif ; la part du solde ne change pas
-      allow update: if can('setok') && ov().status == 'pending' && nv().status == 'pending' && nv().rev == ov().rev + 1 && logOk() && moved(['adj', 'adjC', 'offC', 'payC', 'rev', 'upd'])
-                    && nv().offC is int && nv().offC >= 0 && nv().offC <= ov().shareC && nv().adjC is int && nv().adj is list && nv().adj.size() <= 20
-                    && nv().payC is int && nv().payC >= 0 && nv().payC == ov().shareC - nv().offC + ov().wdC + nv().adjC;
+      allow update: if can('setok') && ov().status == 'pending' && nv().status == 'pending' && nv().rev == ov().rev + 1 && logOk() && moved(['adj', 'adjC', 'offC', 'payC', 'payee', 'payeeWhy', 'rev', 'upd']) && (nv().get('payee', ov().uid) == pye() || nv().payee == ov().uid)
+                    && nv().offC is int && nv().offC >= 0 && nv().offC <= ov().shareC + ov().get('promoC', 0) && nv().adjC is int && nv().adj is list && nv().adj.size() <= 20
+                    && nv().payC is int && nv().payC >= 0 && nv().payC == ov().shareC + ov().get('promoC', 0) - nv().offC + ov().wdC + nv().adjC;
       // approbation : le compte Sham Cash du chauffeur, tel qu'il l'a enregistré, est figé dans le règlement
       allow update: if can('setok') && nv().rev == ov().rev + 1 && logOk() && (
-            (ov().status == 'pending' && nv().status == 'validated' && moved(['status', 'payTo', 'okBy', 'okByName', 'okAt', 'rev', 'upd']) && nv().okBy == me() && ov().payC >= 0
+            (ov().status == 'pending' && nv().status == 'validated' && moved(['status', 'payTo', 'okBy', 'okByName', 'okAt', 'rev', 'upd']) && nv().okBy == me() && ov().payC >= 0 && pyeOk()
               && (nv().payTo == null || (nv().payTo.acc == get(accp()).data.acc && nv().payTo.name == get(accp()).data.name)))
          || (ov().status in ['validated', 'dispute'] && nv().status == 'pending' && moved(['status', 'payTo', 'okBy', 'okByName', 'okAt', 'rev', 'upd', 'why']))
          || (ov().status in ['pending', 'validated'] && nv().status == 'dispute' && moved(['status', 'why', 'rev', 'upd']) && nv().why is string && nv().why.size() >= 3 && nv().why.size() <= 200));
       // paiement confirmé : solde, dette compensée, anciennes demandes, résumé de la flotte et n° de virement, tout ensemble ou rien
-      allow update: if can('setpay') && ov().status == 'validated' && nv().status == 'paid' && nv().rev == ov().rev + 1 && logOk()
+      allow update: if can('setpay') && ov().status == 'validated' && nv().status == 'paid' && nv().rev == ov().rev + 1 && logOk() && pyeOk()
                     && moved(['status', 'ouid', 'paidC', 'payAt', 'payRec', 'payMode', 'payRef', 'payBy', 'payByName', 'fp', 'fx', 'ntf', 'rev', 'upd']) && nv().get('fx', 0) is number && nv().ouid == '' && nv().ntf == 1
                     && nv().paidC == ov().payC && nv().payAt is int && nv().payBy == me() && nv().fp is string && nv().fp.size() == 64
                     && ((ov().payC == 0 && nv().payMode == 'none') || (ov().payC > 0 && nv().payMode == 'cash' && nv().payRef is string && nv().payRef.size() >= 3)
@@ -1121,14 +1128,38 @@ service cloud.firestore {
       allow read: if setR();
       allow create: if can('setpay') && request.resource.data.keys().hasOnly(['set', 'ref', 'by', 'at']) && request.resource.data.by == me() && k.matches('[a-z0-9]{4,60}')
                     && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'paid' && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.payRef == request.resource.data.ref;
-      allow update, delete: if false;
+      // « void » (posé par le serveur quand deux personnes ont corrigé un paiement) : ce n° peut servir au vrai virement ; le règlement corrigé garde le sien
+      allow update: if can('setpay') && resource.data.get('void', false) == true && request.resource.data.keys().hasOnly(['set', 'ref', 'by', 'at', 'void']) && request.resource.data.get('void', false) == false && request.resource.data.by == me() && request.resource.data.set != resource.data.set
+                    && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'paid' && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.payRef == request.resource.data.ref
+                    && get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'validated';
+      allow delete: if false;
     }
     // résumé pour la flotte (ses propres courses, sans compte bancaire) : information seulement, Speed paie le chauffeur
     match /dsfl/{id} {
       allow read: if authed() && (resource.data.fleet == me() || fstf(resource.data.fleet, 'accounts') || setR());
       allow create, delete: if false;
-      allow update: if can('setpay') && resource.data.st != 'paid' && request.resource.data.st == 'paid' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st', 'payAt'])
-                    && getAfter(/databases/$(db)/documents/dset/$(resource.data.set)).data.status == 'paid';
+      allow update: if can('setpay') && resource.data.st != 'paid' && request.resource.data.st == 'paid' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st', 'payAt', 'payC'])
+                    && getAfter(/databases/$(db)/documents/dset/$(resource.data.set)).data.status == 'paid'
+                    && (request.resource.data.get('payC', 0) == resource.data.get('payC', 0) || (resource.data.get('payee', false) == true && request.resource.data.payC == getAfter(/databases/$(db)/documents/dset/$(resource.data.set)).data.paidC));
+    }
+    // correction d'un paiement confirmé par erreur : demande, double validation et écritures passent par le serveur seulement (POST /s/rev) ; jamais effacée
+    match /dsrev/{id} { allow read: if setR(); allow write: if false; }
+    // qui reçoit l'argent d'un chauffeur de flotte. Sans accord : le chauffeur. La flotte demande, le chauffeur accepte ; chacun peut arrêter à tout moment.
+    match /dpayee/{uid} {
+      function np() { return request.resource.data; }
+      function pl() { return getAfter(/databases/$(db)/documents/dpayeelog/$(uid + '_' + string(np().n))).data; }
+      allow read: if authed() && (uid == me() || (resource != null && resource.data.fleet == me()) || setR());
+      allow create, update: if authed() && np().keys().hasOnly(['fleet', 'st', 'by', 'at', 'n']) && np().by == me() && np().at is int && np().at <= request.time.toMillis() + 120000
+                    && np().n == (resource == null ? 1 : resource.data.n + 1) && pl().st == np().st && pl().fleet == np().fleet && pl().by == me()
+                    && ((np().fleet == me() && np().st in ['ask', 'no'] && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == me() && get(/databases/$(db)/documents/fleets/$(me())).data.get('status', '') == 'approved')
+                      || (uid == me() && resource != null && np().fleet == resource.data.fleet && (np().st == 'no' || (np().st == 'ok' && resource.data.st == 'ask' && get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', '') == np().fleet))));
+      allow delete: if false;
+    }
+    match /dpayeelog/{id} {
+      allow read: if setR();
+      allow create: if authed() && request.resource.data.keys().hasOnly(['uid', 'fleet', 'st', 'by', 'at', 'n']) && request.resource.data.by == me() && id == request.resource.data.uid + '_' + string(request.resource.data.n)
+                    && getAfter(/databases/$(db)/documents/dpayee/$(request.resource.data.uid)).data.n == request.resource.data.n && getAfter(/databases/$(db)/documents/dpayee/$(request.resource.data.uid)).data.by == me();
+      allow update, delete: if false;
     }
     // état du calcul hebdomadaire et cumul de dette par chauffeur : serveur seulement
     match /dacct/{uid} { allow read: if setR(); allow write: if false; }
@@ -1139,7 +1170,7 @@ service cloud.firestore {
       function na() { return request.resource.data; }
       function alp() { return /databases/$(db)/documents/payacclog/$(uid + '_' + string(na().n)); }
       allow read: if authed() && (uid == me() || setR());
-      allow create, update: if authed() && uid == me() && exists(/databases/$(db)/documents/pros/$(me())) && na().keys().hasOnly(['acc', 'name', 'n', 'at'])
+      allow create, update: if authed() && uid == me() && (exists(/databases/$(db)/documents/pros/$(me())) || exists(/databases/$(db)/documents/fleets/$(me()))) && na().keys().hasOnly(['acc', 'name', 'n', 'at'])
                     && na().acc is string && na().acc.matches('[A-Za-z0-9]{6,64}') && na().name is string && na().name.size() >= 3 && na().name.size() <= 60
                     && na().at is int && na().at >= request.time.toMillis() - 120000 && na().at <= request.time.toMillis() + 120000
                     && na().n == (resource == null ? 1 : resource.data.n + 1) && !exists(alp()) && getAfter(alp()).data.acc == na().acc && getAfter(alp()).data.name == na().name;

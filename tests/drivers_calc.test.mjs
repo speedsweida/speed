@@ -84,4 +84,56 @@ t('A: the Monday ride is in its own week', by('A')[2].shareC === 800 && by('A')[
   const x = mem(sd); await go(x, NOW0); const g = await go(x, W2 + 5 * 36e5); t('60 drivers: one settlement each', x.all('dset').length === 60 && new Set(x.all('dset').map(d => d.uid)).size === 60 && x.all('dset').every(d => d.payC === 800) && g.mx <= 16, [x.all('dset').length, g.mx]); }
 // notification rattrapée
 io.up('dset/' + a.id, { status: 'paid', ntf: 1 }); await go(io, W3 + 8 * DAY); t('“paid” notice sent later if the screen was closed, once', said.filter(i => i === a.id).length === 1 && io.d('dset/' + a.id).ntf === 0);
+
+// ---------- remises, courses en retard, bénéficiaire, correction d'un paiement ----------
+import { revert } from '../workers/invoices/revert.js';
+import { line, promoOf, revWrites } from '../js/drvcalc.js';
+{ const c20 = moneyCfg({ comm: 20 }, {}), b = { status: 3, pid: 'D', createdAt: at, doneAt: at };
+  const full = line({ ...b, id: 'n', service: 'taxi', total: 10 }, c20), cut = line({ ...b, id: 'p', service: 'taxi', total: 7, cdisc: 3 }, c20);
+  t('promo code, cash taxi: the driver nets the same as without the code, commission unchanged', cut.netC === full.netC && cut.dueC === full.dueC && cut.promoC === 300, [full, cut]);
+  const wf = line({ ...b, id: 'n', service: 'taxi', total: 10, paid: 'wallet' }, c20), wc = line({ ...b, id: 'p', service: 'taxi', total: 7, cdisc: 3, paid: 'wallet' }, c20);
+  t('promo code, paid by balance: same net as without the code', wc.netC === wf.netC && wc.walC === 560 && wc.promoC === 240, [wf, wc]);
+  const ff = line({ ...b, id: 'n', service: 'food', rid: 'R', sub: 20, fee: 5, total: 25 }, c20), fc = line({ ...b, id: 'p', service: 'food', rid: 'R', sub: 20, fee: 5, total: 18, cdisc: 7 }, c20);
+  t('promo code larger than the delivery fee, cash meal: the driver is made whole', fc.netC === ff.netC && fc.promoC === 700, [ff, fc]);
+  t('no code: nothing changes', full.promoC === 0 && promoOf({ paid: 'wallet' }, 1000, 0, 20) === 0);
+  let bad = 0; for (let i = 0; i < 3000; i++) { const fee = 1 + (i % 97) / 10, sub = (i * 7) % 60, food = i % 2, base = { ...b, id: 'q', service: food ? 'food' : 'taxi', ...(food ? { rid: 'R', sub, fee } : {}), ...(i % 3 ? { paid: 'wallet' } : {}), ...(i % 5 ? {} : { stack: true, stackPct: 60 }), tip: (i % 4) / 2 }, T = (food ? sub : 0) + fee + base.tip, d = +Math.min(T - base.tip, (i % 31) / 7).toFixed(2), x = line({ ...base, total: T }, c20), y = line({ ...base, total: +(T - d).toFixed(4), cdisc: d }, c20); if (Math.abs(x.netC - y.netC) > 1) { if (!bad) console.log(base, d, x, y); bad++; } }
+  t('3 000 rides: with or without a code the driver nets the same (1 cent of rounding)', bad === 0, bad);
+  t('debt is first deducted from the refund of the promo code', (() => { const a = amounts({ balC: 0, promoC: 300, debtC: 200 }); return a.offC === 200 && a.payC === 100 && payOf(a) === 100; })()); }
+// courses envoyées en retard
+{ const x = mem(seed()); await go(x, NOW0); await go(x, W2 + 5 * 36e5); const owed1 = x.d('dacct/A').owedC;
+  const add = (...a) => { const [k, v] = O(...a); x.up(k, v); }; add('late1', 'A', W1 + 3 * DAY, { total: 10 }); add('late2', 'G', W1 + 4 * DAY, { total: 7, cdisc: 3 }); add('a3', 'A', W2 + DAY, { total: 5 });
+  const r = await go(x, W3 + 5 * 36e5), A = x.all('dset').find(d => d.uid === 'A' && d.wk === W2), G = x.all('dset').find(d => d.uid === 'G');
+  t('late cash ride: its commission enters the next statement', A.late.length === 1 && A.late[0].oid === 'late1' && A.lateDueC === 200 && x.d('dacct/A').owedC === owed1 + 200 + 100 && A.n === 1, A);
+  t('late ride of a driver without any other ride: new statement too', G && G.late.length === 1 && G.promoC === 0, G); // 1re fois : historique entier, aucune remise ancienne
+  await go(x, W3 + 7 * DAY + 5 * 36e5); t('late ride counted once only, weeks after too', x.d('dacct/A').owedC === owed1 + 300, x.d('dacct/A')); t('requests per run stay low with late rides', r.mx <= 20, r.mx);
+  add('late3', 'A', W1 + 5 * DAY, { total: 10 }); const c = x.commit; let n = 0; x.commit = async W => { if (W.some(z => z.mask && z.mask.some(m => m.startsWith('l.'))) && !n++) throw Object.assign(new Error('coupure'), { status: 503 }); return c(W); };
+  for (let i = 0; i < 90; i++) { resetMem(); try { if ((await runDrivers({}, { io: x, now: W3 + 14 * DAY + 5 * 36e5, force: true, fetch: async () => ({ ok: true }) })).idle) break; } catch (e) {} }
+  t('second late ride, with a network cut: once only', n === 2 && x.d('dacct/A').owedC === owed1 + 500, [n, x.d('dacct/A')]); }
+// bénéficiaire : flotte ou chauffeur
+{ const run = async o => { const x = mem({ ...seed(), 'fleets/FL': { status: 'approved' }, 'dpayee/B': { fleet: 'FL', st: 'ok' }, ...o }); await go(x, NOW0); await go(x, W2 + 5 * 36e5); return [x.all('dset').find(d => d.uid === 'B'), x.all('dsfl')[0]]; };
+  const [d, f] = await run({}); t('agreed by both: Speed pays the fleet', d.payee === 'FL' && f.payee === true && f.payC === d.payC, d);
+  t('not accepted by the driver: the driver is paid', (await run({ 'dpayee/B': { fleet: 'FL', st: 'ask' } }))[0].payee === 'B');
+  t('driver left the fleet: the driver is paid', (await run({ 'pros/B': { name: 'B', status: 'approved', fleet: '' } }))[0].payee === 'B');
+  t('suspended or deleted fleet: the driver is paid', (await run({ 'fleets/FL': { status: 'suspended' } }))[0].payee === 'B' && (await run({ 'deleted/FL': { at: 1 } }))[0].payee === 'B');
+  const [m] = await run({ 'wallets/B': { bal: 900 } }); t('money that does not come from the fleet: never sent to the fleet, shown to the team', m.payee === 'B' && m.payeeWhy === 'mix', m); }
+// paiement confirmé par erreur
+{ const x = mem({ ...seed(), 'admins/ask': { role: 'staff', active: true, name: 'Ask', perms: { setpay: true } }, 'admins/ok': { role: 'staff', active: true, name: 'Ok', perms: { setok: true } }, 'admins/payer': { role: 'staff', active: true, perms: { setpay: true } }, 'admins/fin': { role: 'staff', active: true, perms: { finance: true } }, 'admins/off': { role: 'staff', active: false, perms: { setok: true } } });
+  await go(x, NOW0); await go(x, W2 + 5 * 36e5); const pay = (u, ref, by = 'payer') => { const d = x.all('dset').find(z => z.uid === u && z.status === 'pending'), p = 'dset/' + d.id; x.up(p, { status: 'paid', paidC: d.payC, ouid: '', payBy: by, payMode: 'sham', payRef: ref, payAt: 5, fp: 'f', rev: 3 }); if (d.shareC) x.up('wallets/' + u, { bal: x.d('wallets/' + u).bal - d.shareC, op: 'dset', ref: d.id }); if (d.offC) x.up('cashset/dst_' + d.id, { who: u, kind: 'd', amt: d.offC / 100 }); x.up('dsref/' + ref.toLowerCase(), { set: d.id, ref }); d.wds.forEach(w => x.up('wd/' + w, { status: 'done' })); d.fls.forEach(f => x.up(`dsfl/${d.id}_${f}`, { st: 'paid' })); return { ...x.d(p), id: d.id }; };
+  const call = (me, b) => revert({}, { me, io: x, now: W2 + 6 * 36e5 }, '', b), bal0 = x.d('wallets/A').bal, p = pay('A', 'SC100'), orig = JSON.stringify(x.d('dset/' + p.id));
+  t('finance without the right, disabled employee, unknown account: refused', (await call('fin', { op: 'ask', set: p.id, why: 'erreur' }))[0] === 403 && (await call('off', { op: 'ask', set: p.id, why: 'erreur' }))[0] === 403 && (await call('x', { op: 'ask', set: p.id, why: 'erreur' }))[0] === 403);
+  t('reason is compulsory, amount received cannot exceed the payment', (await call('ask', { op: 'ask', set: p.id, why: '' }))[0] === 400 && (await call('ask', { op: 'ask', set: p.id, why: 'erreur', sentC: p.paidC }))[0] === 400 && (await call('ask', { op: 'ask', set: p.id, why: 'erreur', sentC: -5 }))[0] === 400);
+  const q = (await call('ask', { op: 'ask', set: p.id, why: 'virement jamais parti' }))[1].id; t('request recorded, nothing else moves', x.d('dsrev/' + q).st === 'ask' && x.d('wallets/A').bal === bal0 - p.shareC && x.all('dset').filter(d => d.uid === 'A').length === 1);
+  t('a second request waits for the first', (await call('ok', { op: 'ask', set: p.id, why: 'encore' }))[0] === 409);
+  t('the requester cannot accept his own request, nor the person who confirmed the payment', (await call('ask', { op: 'ok', id: q }))[0] === 403 && (await call('payer', { op: 'ok', id: q }))[0] === 403);
+  const two = await Promise.all([call('ok', { op: 'ok', id: q }), call('ok', { op: 'ok', id: q })]); t('accepted twice at the same moment: once only', two.map(r => r[0]).sort().join() === '200,409', two);
+  const n = x.all('dset').find(d => d.of === p.id); t('balance back, debt back, new statement of the same amount to check and pay', x.d('wallets/A').bal === bal0 && x.d('cashset/rv_dst_' + p.id).amt === -p.offC / 100 && n.status === 'pending' && n.payC === p.paidC && n.no.endsWith('-R1') && n.ouid === 'A' && !n.payRef && !n.payBy, n);
+  t('original payment untouched, permanent history', JSON.stringify(x.d('dset/' + p.id)) === orig && x.d(`dsetlog/${n.id}_1`).by === 'ok' && x.d(`dsetlog/${n.id}_1`).ask === 'ask' && x.d('cashset/dst_' + p.id).amt === p.offC / 100);
+  t('transfer number of the mistake can be used by its real payment', x.d('dsref/sc100').void === true); t('a corrected payment cannot be corrected again', (await call('ask', { op: 'ask', set: p.id, why: 'encore une' }))[0] === 409);
+  const p2 = pay('A', 'SC200', 'ok'), q2 = (await call('ask', { op: 'ask', set: p2.id, why: 'une partie seulement', sentC: 1000 }))[1].id; await call('payer', { op: 'ok', id: q2 }); const n2 = x.all('dset').find(d => d.of === p2.id); t('partly received: only the rest is due, second correction of the same week works', n2.payC === p2.paidC - 1000 && n2.no.endsWith('-R2') && n2.id.endsWith('_r2') && x.d('wallets/A').bal === bal0, n2);
+  const e = pay('E', 'SC300'), q3 = (await call('ask', { op: 'ask', set: e.id, why: 'mauvais compte' }))[1].id; await call('ok', { op: 'ok', id: q3 }); t('old withdrawal request waits again, tied to the new statement', x.d('wd/w1').status === 'pending' && x.d('wd/w1').set === e.id + '_r1');
+  const bb = pay('B', 'SC400'), q4 = (await call('ask', { op: 'ask', set: bb.id, why: 'à refuser' }))[1].id; await call('ok', { op: 'no', id: q4, why: 'paiement bien reçu' }); t('refused: nothing moves, the request stays in the history', x.d('dsrev/' + q4).st === 'no' && x.d('dset/' + bb.id).status === 'paid' && (await call('ask', { op: 'ask', set: bb.id, why: 'nouvelle demande' }))[1].id === bb.id + '_2');
+  x.hook = async () => x.up('wallets/B', { bal: 777 }); const b5 = await call('ok', { op: 'ok', id: bb.id + '_2' }); t('balance changed during the operation: recalculated on the real balance', b5[0] === 200 && x.d('wallets/B').bal === 777 + bb.shareC, [b5, x.d('wallets/B')]);
+  // semaine suivante : rien n'est compté deux fois
+  await go(x, W3 + 5 * 36e5); const op = x.all('dset').filter(d => d.uid === 'A' && d.ouid === 'A'); t('next week: the corrected money is not taken a second time', op.reduce((a, d) => a + d.shareC, 0) === x.d('wallets/A').bal && op.length === 1, op); }
+
 console.log(`\n${pass} réussis, ${fail} échoués`); process.exit(fail ? 1 : 0);

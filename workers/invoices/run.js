@@ -51,6 +51,11 @@ export function restIO(env, f) {
       if (!r.ok) throw new Error('requête ' + q.coll + ' ' + r.status);
       return (await r.json()).filter(x => x.document).map(x => docOf(x.document));
     },
+    // nombre et somme, calculés par Firebase (1 lecture pour 1 000 fiches)
+    async agg({ coll, where, sum }) {
+      const r = await f(base + ':runAggregationQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: coll }], where: { compositeFilter: { op: 'AND', filters: where.map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } })) } } }, aggregations: [{ alias: 'n', count: {} }, { alias: 's', sum: { field: { fieldPath: sum } } }] } }) });
+      if (!r.ok) throw new Error('comptage ' + r.status); const a = ((await r.json()).find(x => x.result) || { result: {} }).result.aggregateFields || {}; return { n: +(dec(a.n || { integerValue: 0 })) || 0, s: +(dec(a.s || { integerValue: 0 })) || 0 };
+    },
     // écritures atomiques (tout ou rien) ; pre : { exists: false } ; mask : champs mis à jour (fusion)
     async commit(W) {
       const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: W.map(w => ({

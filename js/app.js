@@ -9,6 +9,7 @@ import { PLD } from './places.js?v=__V__';
 import { T } from './i18n.js?v=__V__';
 import { TARIFS, COMMISSION, GPS_JOB_MS, GPS_MIN_M, ADMIN_ROUTE, SEC_URL } from './config.js?v=__V__';
 import { createStore } from './store.js?v=__V__';
+import { guardRights } from './rights.js?v=__V__';
 import { makeMap, draw, route, multiRoute, haversine, navRoute } from './maps.js?v=__V__';
 import { tracker } from './track.js?v=__V__';
 import { initGuide, liteMode } from './guide.js?v=__V__';
@@ -1894,6 +1895,7 @@ const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m 
 let DSET = null, DSC = {};
 const loadDset = () => lazyMod('dset', () => import('./drvset.js?v=__V__'), m => { DSET = m.initDrvset({ esc, lang: () => lang, store: () => store, uid: () => UID, orders: () => orders, cfg: () => cfg, fx: () => (+cfg.rate || 1) * OLD, on: () => !!DSC.on, debt: () => cashState().bal, wds: () => WAL.wds(), wdSt: k => WAL.wdSt(k),
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, can: p => !!(store && store.isAdmin && ADMIN.can(p)), isOwner: () => !!(store && store.isAdmin && ADMIN.isOwner && ADMIN.isOwner()), name: () => (store && store.admin && (store.admin.name || store.admin.em)) || (store && store.email) || '',
+  myFleet: () => ({ id: me.fleet || '', name: me.fleetName || '' }), api: async (p, b) => { const r = await fetch(SEC_URL + p, { method: 'POST', headers: { Authorization: 'Bearer ' + await store.token(), 'Content-Type': 'application/json' }, body: JSON.stringify(b) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(r.status + ' ' + (j.err || '')); return j; },
   fleetName: id => (ADMIN.fleetName ? ADMIN.fleetName(id) : ''), push: (type, id) => pushEv(type, id), openAcc: () => { goPage('p-prof'); setTimeout(() => { const i = $('#dsacc'); if (i) i.scrollIntoView({ block: 'center' }); }, 60); },
   audit: act => store.put('adminlog', 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), { by: UID, em: store.email || '', act, c: 'config', id: 'dset', v: '{}', at: Date.now() }).catch(() => {}),
   rerender: () => { if (['pro', 'fleet'].includes(view())) render(); else if (view() === 'admin') renderAdmin(); } }); if (store && UID && isReg('pro') && !store.isAdmin) DSET.startDriver(UID); });
@@ -2681,6 +2683,10 @@ route_();
       rme = { name: '', phone: '', at: 'soueida-centre', open: false, menu: [] }; me = { name: '', phone: '', skills: [], at: 'soueida-centre', rad: 10, veh: 0, online: false }; STF = null; FST = null; proSt = null; restoSt = null; $('#cname').value = ''; $('#cphone').value = ''; }
     if (!store.anon) ls.set('osgo-owner', UID); }
   try { __bm('store-' + store.mode); } catch (e) {}
+  // employé : droits suivis en direct ; écran masqué si le serveur ne peut plus les confirmer (js/rights.js)
+  { const a = store.isAdmin ? store.admin || {} : null, K = p => JSON.stringify([p && p.role, p && p.active !== false, Object.keys((p && p.perms) || {}).filter(k => p.perms[k] === true).sort()]);
+    if (a && a.role !== 'owner') { const k0 = K(a); guardRights(store, 'admins', UID, { lang: () => lang, onDoc: async d => { if (K(d) === k0) return; await store.wipe(); location.reload(); } }); }
+    else if (!a && FST) guardRights(store, 'fstaff', UID, { lang: () => lang }); else if (!a && STF && (STF.perms || []).includes('stats')) guardRights(store, 'staff', UID, { lang: () => lang }); }
   // compte de l'équipe : l'administration est chargée avant de lancer les écoutes qui dépendent de ses droits
   if (store.isAdmin) { try { await loadAdmin(); } catch (e) { console.warn('admin', e); } }
   // compte créé avec un e-mail et pas encore confirmé : écran de confirmation avant tout (les comptes existants ne sont pas concernés)

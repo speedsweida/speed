@@ -842,7 +842,7 @@ export function initAdmin(ctx) {
     if (a === 'sos-done') ctx.put('sos', id, { done: true, by: ctx.uid ? ctx.uid() : '' }, true);
     if (a === 'del-ask') { S.confirm = 'del' + id; ctx.rerender(); }
     if (a === 'del-go') { S.confirm = null; await delAccount(id).catch(e => alert(e.message || e)); ctx.rerender(); }
-    if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(() => {}); }
+    if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(e => { console.warn(e); alert(t('refused')); }); }
     if (a === 'd-st' || a === 'r-st') ctx.put(a === 'd-st' ? 'pros' : 'restos', id, { status: b.dataset.s, ...(b.dataset.s !== 'approved' ? (a === 'd-st' ? { online: false } : { open: false }) : {}) }, true);
     if (a === 'ctr-go') { S.sec = 'contracts'; S.open = null; KA.openFor(id); render(); window.scrollTo(0, 0); return; }
     if (a === 'r-close') ctx.put('restos', id, { open: false }, true);
