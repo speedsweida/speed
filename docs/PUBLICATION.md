@@ -2,7 +2,7 @@
 
 Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, les améliorations utiles de #77 (fermée, branche gardée), #80 et #84 (règlement hebdomadaire des chauffeurs), les corrections utiles de #41 et #65, et ce qui est déjà en ligne : Speed Go (#75), Speed Driver et fin du retrait manuel (#73, #74), repas 10 min avant (#76).
 
-**État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**, règlement hebdomadaire des chauffeurs **éteint**. Le moteur d'attribution (`workers/dispatch/auto.js`) est celui de #76, au caractère près. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
+**État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**, règlement hebdomadaire des chauffeurs **éteint**. Le moteur d'attribution (`workers/dispatch/auto.js`) est celui de #76 ; seule différence, demandée par le propriétaire le 19/12/2026 : il lit jusqu'à 3 000 chauffeurs en ligne au lieu de 300, avec les mêmes critères. Infrastructure de lancement (#85 et suite) : `docs/INFRASTRUCTURE.md`. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
 ## Avant
 - Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `25e6dbd`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #41, #69, #70, #72, #77, #80 ou #84 : même contenu.

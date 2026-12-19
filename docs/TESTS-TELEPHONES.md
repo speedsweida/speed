@@ -65,6 +65,13 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 22 | Android : économie de batterie activée, écran éteint 20 min, puis une offre | Notification avec son en moins de 10 s |
 | 23 | Deux chauffeurs acceptent au même instant | Un seul obtient la course, l'autre lit un message clair |
 | 24 | Chauffeur qui termine une course pendant qu'une autre attend | La course en attente lui arrive en 2 min au plus |
+| 25 | Deux téléphones : le restaurant change un prix pendant que le client a le menu ouvert | Nouveau prix affiché en quelques secondes ; la commande part au nouveau prix |
+| 26 | Restaurant fermé pendant que le client remplit son panier | Commande impossible, message clair |
+| 27 | Couper Internet juste après « Envoyer », le rendre 30 s plus tard | Une seule commande, même numéro partout |
+| 28 | Paiement par solde, puis réseau coupé au même instant | Un seul débit ; restaurant et chauffeur crédités une fois |
+| 29 | Appel client ↔ chauffeur, les deux en 3G, puis écran verrouillé | Sonne, voix dans les deux sens ; noter le délai |
+| 30 | Huawei sans services Google : inscription, carte, GPS, offre avec appli en arrière-plan | Noter si la notification arrive : point non garanti |
+| 31 | Fond de carte satellite et plan, zoom, recherche d'un trajet | Carte visible ; si un fournisseur est en panne, l'autre s'affiche seul |
 
 Pour chaque échec : heure exacte, numéro de commande, capture d'écran des deux téléphones.
 

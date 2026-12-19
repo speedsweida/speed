@@ -1,0 +1,23 @@
+# Mesure de la vraie capacité de Firebase, dans une base d'ESSAI séparée (jamais la production). JAMAIS automatique : lancée à la main, après accord du propriétaire sur le coût.
+# Préparation (propriétaire) : projet Firebase d'essai en formule Blaze, règles v31 publiées ; secrets CHARGE_GCP_SA (compte de service) et CHARGE_WEB_KEY (clé Web).
+name: Charge réelle (base d'essai)
+on:
+  workflow_dispatch:
+    inputs:
+      projet: { description: "Projet Firebase d'essai (jamais osgo-soueida)", required: true }
+      accord: { description: 'Écrire « oui » : coût accepté par le propriétaire', default: '' }
+      paliers: { description: 'Personnes simultanées, un palier à la fois', default: '1000' }
+      plafond: { description: 'Arrêt automatique après ce nombre de lectures', default: '600000' }
+permissions:
+  contents: read
+concurrency: { group: charge-reelle, cancel-in-progress: false }
+jobs:
+  charge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - env: { CG_REEL: "${{ inputs.projet }}", CG_ACCORD: "${{ inputs.accord }}", CG_LEVELS: "${{ inputs.paliers }}", CG_MAX_LECTURES: "${{ inputs.plafond }}", CG_SA: "${{ secrets.CHARGE_GCP_SA }}", CG_KEY: "${{ secrets.CHARGE_WEB_KEY }}", CG_JOUR: '0', CG_PANNE: '0' }
+        run: node --max-old-space-size=5000 tests/charge_globale.test.mjs
