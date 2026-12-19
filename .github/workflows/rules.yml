@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tenue: { description: 'Personnes présentes en continu (charge tenue)', default: '1000' }
+      minutes: { description: 'Durée de la charge tenue', default: '5' }
+      parmin: { description: 'Commandes par minute', default: '60' }
+      paliers: { description: 'charge globale : nombres de personnes', default: '100,500,1000,5000,10000' }
 jobs:
   rules:
     runs-on: ubuntu-latest
@@ -16,10 +21,12 @@ jobs:
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
+      - name: Sauvegarde avant publication, stricte
+        run: python3 tests/backup_strict.py && python3 scripts/charge_alertes.py && node tests/infra.test.mjs
       - working-directory: tests
         run: npm install --no-audit --no-fund
       - working-directory: tests
-        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node contracts_flow.test.mjs && node dispatch.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node auto.test.mjs && node cron_token.test.mjs && node ordmerge.test.mjs && node clock.test.mjs && node dispatch2.test.mjs && node dispatch2_rules.test.mjs && node dispatch2_live_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
+        run: npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs && node secours.test.mjs && node topup_flow.test.mjs && node topup_smtp.test.mjs && node security_flow.test.mjs && node contracts_flow.test.mjs && node dispatch.test.mjs && node auto.test.mjs && node fleet_ops.test.mjs && node priv.test.mjs && node migration.test.mjs && node backup_full.test.mjs && node lancement.test.mjs && node demand.test.mjs && node clock.test.mjs && node ordmerge.test.mjs && node cron_token.test.mjs && node svcperm.test.mjs && node dispatch_flow.test.mjs && node dispatch2.test.mjs && node money.test.mjs && node dispatch2_rules.test.mjs && node dispatch2_live_rules.test.mjs && node drivers_calc.test.mjs && node drivers_rules.test.mjs && node invoices_flow.test.mjs && node invoices_sim.test.mjs && node push_flow.test.mjs && node connect_flow.test.mjs && node assistant.test.mjs"
       - name: Propriétaire identifié par son UID Firebase (règles = appli)
         if: always()
         working-directory: tests
@@ -45,6 +52,40 @@ jobs:
       - working-directory: tests
         run: node dispatch2_load.test.mjs
 
+  # vrai SDK Firebase sur les émulateurs : visiteur sans compte, inscription au moment de commander, une seule commande
+  visiteur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q playwright==1.63.0 && python -m playwright install --with-deps chromium > /dev/null
+      - working-directory: tests
+        run: npm install --no-audit --no-fund
+      - working-directory: tests
+        run: npx firebase emulators:exec --only firestore,auth --project osgo-soueida "python visiteur_fb.py"
+
+  # charge complète (repas, taxi, suivi, discussions, notifications, paiements, coupures, panne) sur l'émulateur : lancée à la main ou sur une PR
+  charge-globale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - working-directory: tests
+        run: npm install --no-audit --no-fund
+      - working-directory: tests
+        env: { JAVA_TOOL_OPTIONS: "-Xmx8g", CG_LEVELS: "${{ inputs.paliers || '100,500,1000' }}", CG_CHAUFFEURS: '500,1000', CG_TENUE: "${{ inputs.tenue || '1000' }}", CG_MINUTES: "${{ inputs.minutes || '5' }}", CG_PARMIN: "${{ inputs.parmin || '60' }}" }
+        run: npx firebase emulators:exec --only firestore --project speed-charge "node --max-old-space-size=5000 charge_globale.test.mjs"
+
   # le site TEL QU'IL EST PUBLIÉ (minifié, versions par fichier) : parcours principaux des 7 applis
   site-publie:
     runs-on: ubuntu-latest
@@ -64,7 +105,7 @@ jobs:
       - run: |
           python3 scripts/build_site.py /tmp/_site testv | tee /tmp/build.txt
           grep -q "fichiers minifiés" /tmp/build.txt
-      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts taffich
+      - run: E2E_ROOT=/tmp/_site python tests/e2e/run.py tgohome tgotaxi ttxui tvcard tupd tgocover tgo te2e tcycle tfood4 tstore tinv tadm4 tadmx tteam tfst tspro tsupport tlivechat tconnect ttopup tdispatch ttrack tsec tmimg tcontracts taffich tdrvset
 
   # tous les parcours de commande dans un vrai navigateur (Speed Go, Driver, Store, Fleet, Pro, Admin), en 4 groupes en parallèle
   e2e:
@@ -75,11 +116,12 @@ jobs:
       matrix:
         group:
           - "te2e ttrk tfood4 tfood5 tms tstack tbatch tbon"
-          - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2"
+          - "tasg4 trd2 tsch tcpn ttip tstf tgo tset2 tcashgrp tmoney"
           - "tstore tstore2 tsur tadmx tarch thrs tdel tticket tmimg"
-          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts taffich"
-          - "ttaxiauto tarabic tlistfood tupdride tentree tmessage tpanne tingr"
+          - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts"
           - "tsaisie tgps taudit"
+          - "ttaxiauto tarabic tupdride taffich tentree tpanne tmessage tprix tdrvset"
+          - "tflotte tprive tlistfood tingr tclavier tclavier2 tremise trights tfbdown"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

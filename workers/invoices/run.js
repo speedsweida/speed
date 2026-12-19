@@ -15,7 +15,7 @@
 // Il n'écrit QUE inv, invlog, invprev, invdraft et l'état (invgen/state) : jamais les commandes, soldes ni paiements.
 // Offre gratuite : au plus ~12 requêtes vers Firebase par passage ; quand il n'y a rien à faire, une seule lecture
 // de l'état toutes les 15 minutes (mémoire du service).
-import { computeInvoice, weekStart, invId, rateFn, prevOf, sellerOf, C, DAY, TZ } from '../../js/invcalc.js';
+import { computeInvoice, promoAdj, weekStart, invId, rateFn, prevOf, sellerOf, C, DAY, TZ } from '../../js/invcalc.js';
 import { gtoken, PROJECT } from '../security/core.js';
 import { enc, dec } from '../push/push.js';
 import { PLD } from '../../js/places.js';
@@ -30,7 +30,7 @@ export function restIO(env, f) {
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   const pathOf = n => n.slice(n.indexOf('/documents/') + 11);
   const docOf = d => ({ id: d.name.split('/').pop(), _path: pathOf(d.name), _ut: d.updateTime, ...Object.fromEntries(Object.entries(d.fields || {}).map(([k, v]) => [k, dec(v)])) });
-  const OPS = { '==': 'EQUAL', '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL', '<': 'LESS_THAN', 'array-contains': 'ARRAY_CONTAINS' };
+  const OPS = { '==': 'EQUAL', in: 'IN', '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL', '<': 'LESS_THAN', 'array-contains': 'ARRAY_CONTAINS' };
   return {
     async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); return docOf(await r.json()); },
     async getAll(paths) {
@@ -43,13 +43,18 @@ export function restIO(env, f) {
     // q : { coll, where: [[champ, op, valeur]], order: [champ…, '__name__'], after: [valeurs…], limit }
     async query(q) {
       const W = (q.where || []).map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } }));
-      const sq = { from: [{ collectionId: q.coll }], limit: q.limit || 100,
+      const sq = { from: [{ collectionId: q.coll }], limit: q.limit || 100, ...(q.fields ? { select: { fields: q.fields.map(fieldPath => ({ fieldPath })) } } : {}),
         ...(W.length ? { where: W.length === 1 ? W[0] : { compositeFilter: { op: 'AND', filters: W } } } : {}),
         ...(q.order ? { orderBy: q.order.map(fp => ({ field: { fieldPath: fp }, direction: 'ASCENDING' })) } : {}),
         ...(q.after ? { startAt: { values: q.after.map((v, i) => q.order[i] === '__name__' ? { referenceValue: `${root}/${q.coll}/${v}` } : enc(v)), before: false } } : {}) };
       const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: sq }) });
       if (!r.ok) throw new Error('requête ' + q.coll + ' ' + r.status);
       return (await r.json()).filter(x => x.document).map(x => docOf(x.document));
+    },
+    // nombre et somme, calculés par Firebase (1 lecture pour 1 000 fiches)
+    async agg({ coll, where, sum }) {
+      const r = await f(base + ':runAggregationQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: coll }], where: { compositeFilter: { op: 'AND', filters: where.map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } })) } } }, aggregations: [{ alias: 'n', count: {} }, { alias: 's', sum: { field: { fieldPath: sum } } }] } }) });
+      if (!r.ok) throw new Error('comptage ' + r.status); const a = ((await r.json()).find(x => x.result) || { result: {} }).result.aggregateFields || {}; return { n: +(dec(a.n || { integerValue: 0 })) || 0, s: +(dec(a.s || { integerValue: 0 })) || 0 };
     },
     // écritures atomiques (tout ou rien) ; pre : { exists: false } ; mask : champs mis à jour (fusion)
     async commit(W) {
@@ -91,7 +96,7 @@ async function step(env, deps, f, now) {
     const by = {};
     rows.filter(o => o.status === 3 && o.rid && !String(o.rid).startsWith('sample') && typeof o.doneAt === 'number').forEach(o => {
       const k = weekStart(o.doneAt) + '_' + o.rid; (by[k] = by[k] || { wk: weekStart(o.doneAt), rid: o.rid, o: {} }).o[o.id] =
-        { sub: +o.sub || 0, paid: o.paid || '', src: o.src || '', no: String(o.no || ''), doneAt: o.doneAt, createdAt: o.createdAt || o.doneAt, status: 3 }; });
+        { sub: +o.sub || 0, paid: o.paid || '', src: o.src || '', no: String(o.no || ''), doneAt: o.doneAt, createdAt: o.createdAt || o.doneAt, status: 3, ...(o.cdby ? { cdby: String(o.cdby), cdisc: +o.cdisc || 0 } : {}) }; });
     const W = Object.entries(by).map(([k, d]) => ({ path: 'invdraft/' + k, data: d, mask: ['wk', 'rid', ...Object.keys(d.o).map(id => 'o.' + fq(id))] }));
     if (rows.length < PAGE) { st.cur = until; st.curId = ''; } else { const z = rows[rows.length - 1]; st.cur = z.doneAt; st.curId = z.id; }
     await save(W);
@@ -152,6 +157,7 @@ async function closeWeek(io, now, wk, list) {
       if (h.paidC > h.dueC) adj.push({ amtC: h.paidC - h.dueC, why: 'Trop-perçu antérieur (commissions en espèces)', kind: 'over', by: 'speed-auto', at: now });
       // les retraits refusés avant ce calcul sont déjà dans le solde : repris dans le solde antérieur (marqués, montant 0)
     } else wdbackC = myWd.reduce((a, w) => a + (+w.amt || 0), 0);
+    adj.push(...promoAdj(rid, wk, x.orders, 'speed-auto', now));
     const pv = (D['private/' + rid] || {}).resto || {};
     const c = computeInvoice({ rid, wk, orders: x.orders, rateAt, resto: r, prevC, prevDueC, wdbackC, adj });
     if (!c.n && !c.prevC && !c.prevDueC && !c.wdbackC && !c.adjC) continue;

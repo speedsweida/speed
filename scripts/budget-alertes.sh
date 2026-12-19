@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
-# Alertes budget Speed : 5 $, 20 $ et 50 $ par mois, envoyées par e-mail aux administrateurs du compte de facturation,
-# et message Pub/Sub « speed-budget » qui arrête les Cloud Functions au-delà de 50 $ (fonction budgetGuard).
-# À lancer par le propriétaire, APRÈS avoir créé un compte de facturation propre à Speed. Ne rien lancer sans accord.
+# Budget Speed : 100 € par mois, alertes par e-mail à 50 %, 80 % et 100 %. À lancer par le propriétaire (Google Cloud Shell), après l'activation de Blaze.
+# ATTENTION : une alerte prévient, elle n'arrête RIEN, et elle peut arriver avec plusieurs heures de retard. Le frein est workers/security/conso.js.
+# Ne JAMAIS relier ce budget à une coupure de la facturation : toutes les commandes en cours s'arrêteraient.
 set -euo pipefail
-PROJECT=osgo-soueida
-BILLING="${1:?Donner le numero du compte de facturation Speed, format XXXXXX-XXXXXX-XXXXXX}"
-gcloud pubsub topics create speed-budget --project "$PROJECT" || true
-for AMT in 5 20 50; do
-  gcloud billing budgets create --billing-account="$BILLING" --display-name="Speed ${AMT}\$" \
-    --budget-amount="${AMT}USD" --filter-projects="projects/$PROJECT" \
-    --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 \
-    $( [ "$AMT" = 50 ] && echo "--notifications-rule-pubsub-topic=projects/$PROJECT/topics/speed-budget" )
-done
-echo "Budgets créés. Vérifier dans Google Cloud Console → Facturation → Budgets et alertes."
+BILLING="${1:?Donner le numéro du compte de facturation, format XXXXXX-XXXXXX-XXXXXX}"; DEVISE="${2:-EUR}"
+gcloud billing budgets create --billing-account="$BILLING" --display-name="Speed 100 par mois" --budget-amount="100${DEVISE}" \
+  --filter-projects="projects/osgo-soueida" --threshold-rule=percent=0.5 --threshold-rule=percent=0.8 --threshold-rule=percent=1.0
+echo "Budget créé. Vérifier : console Google Cloud › Facturation › Budgets et alertes."

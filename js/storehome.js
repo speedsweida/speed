@@ -64,7 +64,7 @@ export function initStoreHome(ctx) {
     const w0 = T0 - ((t0.getDay() + 6) % 7) * DAY, wk = list.filter(o => (o.createdAt || 0) >= w0 && served(o)), lw = list.filter(o => (o.createdAt || 0) >= w0 - 7 * DAY && (o.createdAt || 0) < w0 && served(o));
     let streak = 0; for (let i = 0; i < 60; i++) { if (byDay[dayKey(T0 - i * DAY)]) streak++; else if (i) break; }
     const hrs = (from, to) => Array.from({ length: 24 }, (_, h) => list.filter(o => served(o) && (o.createdAt || 0) >= from && (o.createdAt || 0) < to && new Date(o.createdAt).getHours() === h).length);
-    return { td, yd, sales: sum(td), ysales: sum(yd), net: sum(td) * (1 - comm / 100), comm, dOrders: pct(td.length, yd.length), dSales: pct(sum(td), sum(yd)), avg,
+    return { td, yd, sales: sum(td), ysales: sum(yd), net: td.reduce((a, o) => a + (+o.sub || 0) * (1 - ctx.rcommOf(o) / 100), 0), comm, dOrders: pct(td.length, yd.length), dSales: pct(sum(td), sum(yd)), avg,
       prep: list.filter(o => o.rstatus === 'accepted' && o.status >= 0 && o.status < 2).length, done: list.filter(o => (o.createdAt || 0) >= T0 && (o.status >= 2 || o.rstatus === 'picked')).length,
       hT: hrs(T0, now + 1), hY: hrs(Y0, T0), best, bestM, total: list.filter(o => served(o) && o.status === 3).length, streak, week: { n: wk.length, s: sum(wk), dn: pct(wk.length, lw.length), ds: pct(sum(wk), sum(lw)) },
       rejWeek: list.filter(o => (o.createdAt || 0) >= w0 && o.rstatus === 'rejected').length };

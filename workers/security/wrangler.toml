@@ -10,6 +10,8 @@ compatibility_date = "2026-12-01"
 # Adresse Speed : https://api.speedsweida.com (domaine personnalisé ajouté dans Cloudflare, Workers › Domains & Routes).
 # workers_dev reste actif : l'ancienne adresse *.workers.dev continue de répondre pour les pages déjà ouvertes.
 workers_dev = true
+# Envoi d'e-mails en grand nombre (facultatif) : SMTP2_HOST, SMTP2_PORT, SMTP2_USER, SMTP2_PASS, MAIL_HOUR (5000 par défaut). Absents : boîte OVH seule, comme avant.
+# App Check (facultatif) : TURNSTILE_SECRET et AC_APP ; AC_ON = "1" seulement quand App Check est appliqué dans Firebase.
 [vars]
 SMTP_HOST = "ssl0.ovh.net"
 SMTP_PORT = "465"

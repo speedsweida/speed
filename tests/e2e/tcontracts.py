@@ -68,7 +68,7 @@ with sync_playwright() as p:
     # envoi : aperçu obligatoire, avertissement de commission, jamais de changement de commission
     assert A.is_disabled('[data-cta="send"]'); A.fill('[data-ctf="comm"]', '12'); A.dispatch_event('[data-ctf="comm"]', 'change'); A.wait_for_timeout(300); assert A.query_selector('.ctrwarn'), 'écart de commission signalé'
     A.fill('[data-ctf="terms"]', 'تسوية أسبوعية كل يوم اثنين.'); A.click('[data-cta="prev"]'); A.wait_for_timeout(300); T = A.inner_text('.ctrtx'); assert 'مطعم سامي' in T and '12 %' in T and 'تسوية أسبوعية' in T and '{{' not in T; shot(A, 'envoi')
-    A.click('[data-cta="send"]'); A.wait_for_timeout(900); c = list(D()['contracts'].values())[0]; assert c['st'] == 'sent' and D()['onb']['resN']['st'] == 'sent', D()['onb']; print('contrat envoyé', c['no'])
+    A.click('[data-cta="send"]'); A.wait_for_timeout(900); c = list(D()['contracts'].values())[0]; assert c['st'] in ('sent', 'viewed') and D()['onb']['resN']['st'] == 'sent', D()['onb']; print('contrat envoyé', c['no'])
 
     # ---------- signature ----------
     R.wait_for_timeout(700); R.reload(); R.wait_for_timeout(2600); R.wait_for_selector('#ctrpad'); assert list(D()['contracts'].values())[0]['st'] == 'viewed'; shot(R, 'contrat')

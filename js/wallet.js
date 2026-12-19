@@ -62,6 +62,7 @@ export function initWallet(ctx) {
     st().watch('wd', [['uid', '==', uid]], d => { wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     st().watch('tx', [['to', 'array-contains', uid]], d => { txs = d; claimAll(); });
   }
+  const setUid = u => { if (uid) uid = u; };
   // part revenant au chauffeur / restaurant : créditée automatiquement quand la commande est terminée
   async function claimAll() {
     if (busy) return;
@@ -95,7 +96,7 @@ export function initWallet(ctx) {
   }
   // Répartition : repas -> le restaurant reçoit le prix des plats moins sa commission, le livreur la livraison moins la commission ; autre -> le prestataire reçoit le total moins la commission
   function split(o) {
-    const amt = cents(o.total), c = ctx.comm(), rc = ctx.rcomm(o.rid), real = o.rid && !ctx.isSample(o.rid), sh = {};
+    const amt = cents(o.total), c = ctx.commOf(o), rc = ctx.rcommOf(o), real = o.rid && !ctx.isSample(o.rid), sh = {};
     const sub = real && o.sub != null ? Math.min(amt, cents(o.sub)) : 0, rs = Math.round(sub * (100 - rc) / 100);
     const tip = Math.min(amt - sub, cents(Math.max(0, +o.tip || 0))), base = amt - sub - tip, dfee = Math.round(base * c / 100), fee = dfee + (sub - rs);
     if (sub) sh[o.rid] = rs;
@@ -105,10 +106,12 @@ export function initWallet(ctx) {
     return { amt, sh, fee: fee + (base - dfee - dsh), c };
   }
   async function pay(o, btn) {
-    const { amt, sh, fee, c } = split(o);
-    if (!(amt > 0) || !o.pid) return;
+    if (!(cents(o.total) > 0) || !o.pid) return;
     btn.disabled = true;
     try {
+      // taux propre au restaurant : absent du catalogue public, relu dans Firebase juste avant de répartir (illisible : on ne paie pas, nouvel essai)
+      if (o.rid && ctx.needResto && !ctx.isSample(o.rid)) await ctx.needResto(o);
+      const { amt, sh, fee, c } = split(o);
       const b = await curBal(); if (b < amt) throw new Error('low');
       const now = Date.now();
       await st().batch([
@@ -174,5 +177,5 @@ export function initWallet(ctx) {
   const key = p => p + bal() + panel + pick + buys.map(x => x.status).join('') + (ctx.SUP() || {}).sc + ((ctx.SUP() || {}).qr || '').length + flash;
   // paiement automatique d'une commande « payée par solde » dès qu'un chauffeur l'accepte
   const payNow = o => pay(o, { disabled: false, textContent: '' });
-  return { key, refresh: () => ctx.rerender(), wds: () => wds, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow };
+  return { key, refresh: () => ctx.rerender(), wds: () => wds, wdSt: k => w('wSt')[k] || k, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow, setUid };
 }

@@ -19,6 +19,9 @@ const at = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat
 const VEH_OK = { 1: [0, 3, 4], 2: [3, 4], 3: [4] }, NOW = ['taxi', 'food'], OFFER_S = 60, FRESH = 15 * 60e3, REF = 10 * 60e3, OLD = 3 * 3600e3;
 export const posOf = p => p.cl && inZone(p.cl) ? { lat: +p.cl.lat, lon: +p.cl.lon } : inZone(p) ? { lat: +p.lat, lon: +p.lon } : P[p.at] || null;
 
+// Chauffeurs en ligne lus pour trouver le plus proche. Avant : 300 au plus, choisis par Firebase dans l'ordre des identifiants : au-delà, le plus proche pouvait être ignoré.
+// Seuls les champs utiles au choix sont demandés (même prix Firebase, réponse beaucoup plus légère). Le chauffeur choisi est toujours relu en entier avant l'offre.
+export const DRV_MAX = 3000, DRV_F = ['online', 'status', 'busy', 'skills', 'wsvc', 'seen', 'gpsAt', 'updatedAt', 'veh', 'homeOn', 'home', 'at', 'lat', 'lon', 'cl', 'rad', 'refAt'];
 export const LEAD = 10; // repas : minutes avant l'heure annoncée par le restaurant (réglable : Speed Admin › Smart Dispatch, config/dispatch.lead)
 /** Heure à partir de laquelle on cherche un chauffeur. Taxi : tout de suite. Repas : « lead » min avant que ce soit prêt ; préparation courte ou plat prêt : tout de suite. */
 export function dueAt(o, lead = LEAD) {
@@ -59,7 +62,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
   // plusieurs commandes au même instant : une seule lit la liste, les autres attendent son résultat (0,6 s au plus, puis lecture normale). Aucune requête
   // n'est partagée entre deux exécutions (interdit par Cloudflare) : seul le résultat, déjà en mémoire, l'est.
   const online = async () => { const t = () => Date.now(); if (MEM.load && t() - MEM.load < 1500) { const v = MEM.n; for (let i = 0; i < 12; i++) { await new Promise(r => setTimeout(r, 50)); if (MEM.n !== v) return MEM.pros; } }
-    MEM.load = t(); try { const L = await homes(await query('pros', [['online', 'EQUAL', true]], 300)); MEM.pros = L; MEM.n++; return L; } finally { MEM.load = 0; } };
+    MEM.load = t(); try { const L = await homes(await query('pros', [['online', 'EQUAL', true]], DRV_MAX, DRV_F)); MEM.pros = L; MEM.n++; return L; } finally { MEM.load = 0; } };
   const commit = async writes => (await f(base + ':commit', { method: 'POST', headers: await H(), body: JSON.stringify({ writes }) })).ok;
   const up = (path, o, pre) => ({ update: { name: `${root}/${path}`, fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, enc(x)])) }, updateMask: { fieldPaths: Object.keys(o) }, currentDocument: pre });
   if (MEM.base !== base) { resetMem(); MEM.base = base; }

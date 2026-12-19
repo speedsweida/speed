@@ -38,6 +38,9 @@ export const MSG = {
   pay: { ar: ['رمز الشحن بإيميلك 💳', () => 'تم التحقق من دفعتك. شوف بريدك واكتب الرمز بالمحفظة.'], en: ['Top-up code sent 💳', () => 'Your payment was checked. Check your e-mail and type the code in the wallet.'], fr: ['Code de recharge envoyé 💳', () => 'Paiement vérifié : saisissez le code reçu par e-mail dans le portefeuille.'] },
   inv_validated: { ar: ['فاتورة أسبوعية جديدة 📄', n => `الفاتورة ${n} متاحة في Speed Store`], en: ['New weekly invoice 📄', n => `Invoice ${n} is available in Speed Store`], fr: ['Nouvelle facture hebdomadaire 📄', n => `La facture ${n} est disponible dans Speed Store`] },
   inv_due: { ar: ['فاتورة بانتظار الدفع 📄', n => `الفاتورة ${n}`], en: ['Invoice awaiting payment 📄', n => `Invoice ${n}`], fr: ['Facture en attente de paiement 📄', n => `Facture ${n}`] },
+  dset_paid: { ar: ['تم دفع مستحقاتك ✅', n => `دُفع كشفك الأسبوعي ${n}. التفاصيل في المالية.`], en: ['You have been paid ✅', n => `Your weekly statement ${n} is paid. Details in Earnings.`], fr: ['Votre règlement est payé ✅', n => `Votre relevé ${n} est payé. Détails dans Finances.`] },
+  dset_tofl: { ar: ['تم دفع كشفك الأسبوعي ✅', n => `دُفع الكشف ${n} لصاحب أسطولك حسب اتفاقكما.`], en: ['Your weekly statement is paid ✅', n => `Statement ${n} was paid to your fleet owner, as you agreed.`], fr: ['Votre relevé est payé ✅', n => `Le relevé ${n} a été versé à votre flotte, selon votre accord.`] },
+  dset_fleet: { ar: ['وصلت دفعة سائق لأسطولك ✅', n => `${n}. التفاصيل في الحسابات.`], en: ['Driver payment sent to your fleet ✅', n => `${n}. Details in Accounts.`], fr: ['Règlement versé à votre flotte ✅', n => `${n}. Détails dans Comptes.`] },
   inv_paid: { ar: ['تمت تسوية الفاتورة ✅', n => `الفاتورة ${n} مدفوعة`], en: ['Invoice settled ✅', n => `Invoice ${n} is paid`], fr: ['Facture réglée ✅', n => `La facture ${n} est payée`] },
   // contrats électroniques (workers/contracts)
   ctr_docs: { ar: ['تمت الموافقة على وثائقك ✅', () => 'سنرسل لك العقد قريباً لتوقيعه داخل التطبيق.'], en: ['Documents approved ✅', () => 'Your contract will follow shortly, to sign in the app.'], fr: ['Documents acceptés ✅', () => 'Votre contrat arrive bientôt, à signer dans l’application.'] },
@@ -61,6 +64,7 @@ export function rest(env, f) {
     async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(); return Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); },
     // « une seule fois » : création conditionnelle du journal (échoue si l'événement a déjà été envoyé)
     async once(key, data) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/pushlog/${key}`, fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)])) }, currentDocument: { exists: false } }] }) }); return r.ok; },
+    async inc(p, k) { await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ transform: { document: `${root}/${p}`, fieldTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] } }] }) }).catch(() => {}); },
     async dropTokens(uid, keys) { if (!keys.length) return; await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/push/${uid}`, fields: {} }, updateMask: { fieldPaths: keys.map(k => 't.`' + k + '`') } }] }) }).catch(() => {}); },
     async query(coll, field, op, value, limit = 50) { const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) }); if (!r.ok) return []; return (await r.json()).filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), ...Object.fromEntries(Object.entries(x.document.fields || {}).map(([k, v]) => [k, dec(v)])) })); }
   };
@@ -90,7 +94,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
         const j = await r.json().catch(() => ({})); if (j.code === '80000000') sent++; else if (['80300007', '80100000'].includes(j.code)) bad.push(k);
       } else {
         const msg = { token: x.tok, notification: { title, body: text }, data: Object.fromEntries(Object.entries({ ...data, kind }).map(([a, b]) => [a, String(b)])),
-          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
+          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: /^offer|^order_new|^call/.test(kind) ? 'speed_orders' : 'speed_info' } },
           webpush: { headers: { Urgency: 'high' }, notification: { icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: kind + (data.id || '') }, fcm_options: { link: url } } };
         const r = await f(`https://fcm.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/messages:send`, { method: 'POST', headers: { Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg }) });
         if (r.ok) sent++; else { const t = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT|NOT_FOUND/.test(t)) bad.push(k); }
@@ -100,6 +104,9 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
   await db.dropTokens(uid, bad);
   return { sent, dropped: bad.length };
 }
+
+/** règlement payé : le chauffeur est prévenu ; si l'argent va à sa flotte (accord des deux), le message le dit et la flotte est prévenue aussi */
+export async function dsetNote(env, deps, db, v) { const fl = v.payee && v.payee !== v.uid; return [await sendTo(env, deps, db, v.uid, fl ? 'dset_tofl' : 'dset_paid', v.no || '', { id: v.id, url: '/?app=driver' }), ...(fl ? [await sendTo(env, deps, db, v.payee, 'dset_fleet', `${v.name || ''} · ${v.no || ''}`, { id: v.id, url: '/?app=fleet' })] : [])]; }
 
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
@@ -129,6 +136,7 @@ export async function pushEvent(env, deps, tok, b) {
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
+      if (k === 'done' && isWS(o.service)) await db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n'); // prévisions de Speed Driver : seulement de vraies commandes terminées, une fois chacune, heure de Syrie
       if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, wordOf(k, o), o.no || '', { id, url: '/?app=go' }));
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
@@ -138,6 +146,11 @@ export async function pushEvent(env, deps, tok, b) {
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];
     const v = await db.get('inv/' + id); if (!v) return [404, 'facture introuvable'];
     if (v.pub && ['validated', 'due', 'paid'].includes(v.status) && await db.once(`${id}_inv_${v.status}`, { at: now })) out.push(await sendTo(env, deps, db, v.rid, 'inv_' + v.status, v.no || '', { id, url: '/?app=store' }));
+  } else if (type === 'dset') {
+    // règlement chauffeur payé : le chauffeur est prévenu une seule fois (si cet appel n'arrive pas, le service planifié s'en charge)
+    const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.setpay)))) return [403, 'non autorisé'];
+    const v = await db.get('dset/' + id); if (!v) return [404, 'règlement introuvable'];
+    if (v.status === 'paid' && await db.once(`${id}_dset_paid`, { at: now })) out.push(...(await dsetNote(env, deps, db, { ...v, id })));
   } else if (type === 'sup') {
     const c = await db.get('sup/' + id); if (!c) return [404, 'conversation introuvable'];
     const txt = String((c.last && c.last.txt) || '').slice(0, 120), at = (c.last && c.last.at) || 0;

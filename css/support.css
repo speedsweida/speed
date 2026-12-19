@@ -50,6 +50,7 @@ body.sdesk{margin:0;font-family:"Schibsted Grotesk","Cairo",system-ui,sans-serif
   .desk{grid-template-columns:1fr}.dkside{border:0}
   .desk:not(.has-sel) .dkchat,.desk:not(.has-sel) .dkside,.desk.has-sel .dklist,.desk.has-sel:not(.show-info) .dkside,.desk.show-info .dkchat{display:none}
   .desk.has-sel .dkchat{display:flex}.desk.show-info .dkside{display:flex}
+  .desk.show-info:has(#dkin:focus) .dkside{display:none} /* clavier ouvert : la fiche ne recouvre pas le champ du message pendant qu'on écrit */
   .dkback,.dkinfo,.desk.show-info .dkinfo-x{display:inline-grid;place-items:center}
   .dkhead{padding:6px 8px}.dkacts{width:100%}.dkacts select{flex:1;min-width:0}.dkm{max-width:86%}
   .deskadm{height:calc(100vh - 150px);min-height:480px;border-radius:12px}

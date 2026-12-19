@@ -17,7 +17,7 @@ export function morph(el, html) {
   // les autres champs déjà remplis mais pas encore enregistrés gardent leur valeur
   el.querySelectorAll('input,textarea').forEach(i => { if (i === act || i.type === 'file' || i.type === 'checkbox' || i.type === 'radio' || i.value === i.defaultValue) return; const k = keyOf(i), n = k && t.querySelectorAll(k); if (n && n.length === 1) n[0].value = i.value; });
   const same = (o, n) => o.nodeType === n.nodeType && o.nodeName === n.nodeName && (o.nodeType !== 1 || ((o.id || '') === (n.id || '') && hasA(o) === hasA(n)));
-  const attrs = (o, n) => { for (const x of [...o.attributes]) if (!n.hasAttribute(x.name)) o.removeAttribute(x.name); for (const x of n.attributes) if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value); };
+  const attrs = (o, n) => { for (const x of [...o.attributes]) if (!n.hasAttribute(x.name) && !(x.name === 'open' && o.nodeName === 'DETAILS')) o.removeAttribute(x.name); /* le volet ouvert où l'on écrit ne se referme pas : le champ perdrait le curseur */ for (const x of n.attributes) if (o.getAttribute(x.name) !== x.value) o.setAttribute(x.name, x.value); };
   const one = (o, n) => {
     if (o.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; return; }
     if (o === act) { if (o.placeholder !== undefined && o.placeholder !== n.placeholder) o.placeholder = n.placeholder; return; } // jamais la valeur, ni le curseur, ni la hauteur

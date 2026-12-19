@@ -3,6 +3,7 @@
 // dans les commandes, les paiements ni les soldes.
 // MODE RÉEL (verrouillé) : il faut À LA FOIS le mode « live » et la variable DISPATCH_LIVE = "1" sur le service, posée par le propriétaire.
 // Lectures limitées : une requête quand il n'y a rien à attribuer ; tarifs et retards des restaurants gardés en mémoire ; décisions réécrites seulement si elles changent.
+import { isLive } from './guard.js';
 import { planV2, repairPay, cleanCfg, roadKm } from './v2.js';
 
 const MEM = { tar: null, late: new Map(), prim: new Map() };
@@ -31,8 +32,8 @@ export async function roadMatrix(points, f) {
 // réglages V2 (config/dispatch.v2) : champ imbriqué
 const docCfg = async (f, base, H, dec) => { const r = await f(`${base}/config/dispatch`, { headers: await H() }); if (!r.ok) return null; const j = await r.json(); return j.fields && j.fields.v2 ? dec(j.fields.v2) : null; };
 
-export async function runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec }) {
-  const c2 = cfg.v2 && typeof cfg.v2 === 'object' ? cfg.v2 : ((await docCfg(f, base, H, dec)) || {}), v = cleanCfg({ ...c2, ...(+env.TICK_MIN > 0 ? { tickMin: +env.TICK_MIN, maxOps: Math.round(12000 * Math.min(1, +env.TICK_MIN / 2)) } : {}) }), live = cfg.mode === 'live' && env.DISPATCH_LIVE === '1';
+export async function runV2(env, { f, now, base, H, db, cfg, raw = cfg, ptOf, enc, dec }) {
+  const c2 = cfg.v2 && typeof cfg.v2 === 'object' ? cfg.v2 : ((await docCfg(f, base, H, dec)) || {}), v = cleanCfg({ ...c2, ...(+env.TICK_MIN > 0 ? { tickMin: +env.TICK_MIN, maxOps: Math.round(12000 * Math.min(1, +env.TICK_MIN / 2)) } : {}) }), live = await isLive(env, raw);
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, ''), day = new Date(now + 3 * 3600e3).toISOString().slice(0, 10);
   const flt = (p, op, x) => ({ fieldFilter: { field: { fieldPath: p }, op, value: enc(x) } });
   // seuls les champs utiles au calcul sont lus (moins de données à décoder : calcul du serveur plus court)

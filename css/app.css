@@ -1095,7 +1095,7 @@ html.native .fcode,html.native .vcode b{-webkit-user-select:all;user-select:all}
 #v-pro .sheet .grab,#v-pro .sheet.mini{user-select:none;-webkit-user-select:none}#v-pro .sheet.mini{touch-action:none}
 
 /* ligne « recherche » : zone et rayon (avant : deux textes l'un sur l'autre en fondu, illisibles sur beaucoup de téléphones) */
-.seekr{flex:1;min-width:0}.seekr>*{display:block}
+.seekr{flex:1;min-width:0}
 /* arrêter le travail : glisser (rouge), tout en bas, caché quand le panneau est réduit */
 .gooffw{position:sticky;bottom:0;z-index:2;padding-top:10px;background:var(--bg)}
 .slide.offslide{background:#3a1420;color:#ff8a8a;height:58px}
@@ -1675,3 +1675,6 @@ html.lcopen .gfab,body:has(.chatm) .gfab,#v-pro.hasoffer~.gfab{display:none}
 #v-pro:not(.dk) .ofeta .tot b,#v-pro:not(.dk) .ofline b,#v-pro:not(.dk) .pbn button.on,#v-pro:not(.dk) .osvc button.on,#v-pro:not(.dk) .sq.on span,#v-pro:not(.dk) .ofgrid b.hi,#v-pro:not(.dk) .of2.add .ofamt,:root[data-theme=light] .ritems li b{color:#006a94}
 :root[data-theme=light] #v-client :is(.tadd,.osvc button.on,.stepl .on,.gstp li.on i){color:#006a94}
 .cx .stlist .fchips button.on{color:var(--ink)!important}
+
+#v-pro .seekc small .sdn,.drvui #v-pro .seekc small .sdn{font-size:inherit!important;display:inline}
+.seekr>b,.seekr>small{display:block}

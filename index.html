@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="css/console.css?v=__V__">
 <link rel="stylesheet" href="css/support.css?v=__V__">
 <link rel="stylesheet" href="css/driver.css?v=__V__">
+<link rel="stylesheet" href="css/drvset.css?v=__V__">
 </head>
 <body>
 
@@ -190,6 +191,7 @@
       <div class="phd"><button type="button" class="phback" data-pback aria-label="Retour"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button><h2 data-i="dProf"></h2></div>
       <h3 class="dsec" data-i="dPers"></h3>
       <div id="pprof" class="dinfo"></div>
+      <div id="ppay"></div>
       <h3 class="dsec" data-i="dReports"></h3>
       <p class="note" data-i="dRepS"></p>
       <div id="pstm2"></div>
@@ -310,6 +312,7 @@
       <div class="asec" id="as-clients"></div>
       <div class="asec" id="as-finance"></div>
       <div class="asec" id="as-billing"></div>
+      <div class="asec" id="as-drvpay"></div>
       <div class="asec" id="as-company"></div>
       <div class="asec" id="as-treso"></div>
       <div class="asec" id="as-cash"></div>
@@ -328,6 +331,7 @@
       <div class="row"><label><span data-i="acCode"></span><input id="acc" maxlength="20" autocapitalize="characters"></label><label><span data-i="acPct"></span><input id="acp" type="number" min="0" max="100" step="1"></label></div>
       <div class="row"><label><span data-i="acMax"></span><input id="acm" type="number" min="0" step="any"></label><label><span data-i="acMin"></span><input id="acn" type="number" min="0" step="any"></label></div>
       <div class="row"><label><span data-i="acDays"></span><input id="acd" type="number" min="1" max="365" value="30"></label><label><span data-i="acSvc"></span><select id="acs"><option value="all" data-i="acAll"></option><option value="taxi" data-i="acTaxi"></option><option value="food" data-i="acFood"></option></select></label></div>
+      <div class="row"><label><span data-i="acBy"></span><select id="acb"></select></label></div><p class="note" data-i="acByS"></p>
       <button class="pri" id="acgo" data-i="acCreate"></button><p class="note" id="acmsg"></p><div id="aclist"></div></div>
     <div class="card"><b data-i="anT"></b><p class="note" data-i="anS"></p><textarea id="antxt" rows="2" maxlength="200"></textarea><div class="row"><button class="pri" id="ango" data-i="anGo"></button><button id="anoff" data-i="anOff"></button></div><p class="note" id="anmsg"></p></div>
     <div class="card"><b data-i="bonT"></b><p class="note" data-i="bonS"></p>

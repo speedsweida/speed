@@ -50,6 +50,13 @@ export function rateFn(rid, resto, tarifs, log = []) {
 // solde antérieur : ce qui était déjà sur le solde Speed avant la période facturée (parts reçues depuis le début de la période déduites)
 export const prevOf = (balC, claimedSinceC) => Math.max(0, Math.round((+balC || 0) - (+claimedSinceC || 0)));
 
+// codes promo financés par le restaurant (order.cdby = son identifiant) : le client a payé moins, le chauffeur est remboursé par Speed (js/drvcalc.js), le
+// restaurant rend ce montant à Speed sur sa facture. Une seule ligne d'ajustement par facture ; les codes payés par Speed n'apparaissent jamais ici.
+export const PROMO_WHY = 'Codes promo financés par le restaurant · أكواد خصم يموّلها المطعم';
+export function promoAdj(rid, wk, orders, by = 'speed-auto', now = Date.now()) {
+  const L = (orders || []).filter(o => o && o.rid === rid && o.status === 3 && o.cdby === rid && (o.doneAt || 0) >= wk && (o.doneAt || 0) < wk + 7 * DAY), c = L.reduce((a, o) => a + C(o.cdisc), 0);
+  return c > 0 ? [{ amtC: -c, why: PROMO_WHY, kind: 'promo', n: L.length, by, at: now }] : [];
+}
 // orders : commandes (celles des autres restaurants sont ignorées) ; rate : commission fixe en %, ou rateAt(o) ; adj : ajustements [{ amtC, why }]
 // prevC : solde antérieur sur le solde Speed (1re facture) ; prevDueC : commissions en espèces antérieures encore dues (1re facture) ;
 // wdbackC : anciennes demandes de retrait refusées après la 1re facture (l'argent est revenu sur le solde) ; adj : ajustements

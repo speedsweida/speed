@@ -6,6 +6,7 @@ import { decide, DEFAULTS } from './engine.js';
 import { runV2 } from './run2.js';
 import { PLD } from '../../js/places.js';
 import { gtoken, fsdb, PROJECT } from '../security/core.js';
+import { isLive } from './guard.js';
 
 const PLACES = Object.fromEntries(PLD.map(([id, , , lat, lon]) => [id, { lat, lon }]));
 export const ptOf = (o, w) => { const g = o[w + 'Pos']; if (g && g.lat != null) return { lat: +g.lat, lon: +g.lon }; return PLACES[o[w]] || null; };
@@ -20,10 +21,11 @@ export async function runDispatch(env, deps = {}) {
   const base = env.FS_BASE || `https://firestore.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/databases/(default)/documents`;
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   const db = fsdb(env, f);
-  const conf = await db.get('config/dispatch'); const cfg = { ...DEFAULTS, ...((conf && conf.data) || {}) };
+  // lecture complète (listes et réglages imbriqués) : le sceau du propriétaire porte sur tout le document
+  const rc = await f(base + '/config/dispatch', { headers: await H() }); if (!rc.ok && rc.status !== 404) throw new Error('lecture impossible config'); const raw = rc.ok ? Object.fromEntries(Object.entries((await rc.json()).fields || {}).map(([k, v]) => [k, dec(v)])) : {}, cfg = { ...DEFAULTS, ...raw };
   if (cfg.mode !== 'sim' && cfg.mode !== 'live') return { skipped: 'off' };
   // moteur choisi dans Speed Admin : V1 (par défaut) ou V2 (tournées de 1 à 5 commandes) ; un seul des deux tourne
-  if (cfg.engine === 'v2') return runV2(env, { f, now, base, H, db, cfg, ptOf, enc, dec });
+  if (cfg.engine === 'v2') return runV2(env, { f, now, base, H, db, cfg, raw, ptOf, enc, dec });
   const query = async (coll, field, op, value, limit) => {
     const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) });
     if (!r.ok) throw new Error('lecture impossible ' + coll);
@@ -52,7 +54,7 @@ export async function runDispatch(env, deps = {}) {
   // Le serveur propose la commande au chauffeur choisi (champ disp, comme aujourd'hui) ; le chauffeur accepte dans son appli.
   // Condition sur la version du document : jamais de proposition par-dessus une acceptation simultanée ; jamais 2 chauffeurs à la fois.
   let offers = 0;
-  if (cfg.mode === 'live' && env.DISPATCH_LIVE === '1') {
+  if (await isLive(env, raw)) {
     const byId = Object.fromEntries(orders.map(o => [o.id, o]));
     for (const d of D) {
       const o = byId[d.oid]; if (!o || d.action !== 'offer' || !d.best || o.pid || (o.disp && o.disp.until > now)) continue;
