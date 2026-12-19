@@ -12,6 +12,8 @@ import { createStore } from './store.js?v=__V__';
 import { guardRights } from './rights.js?v=__V__';
 import { makeMap, draw, route, multiRoute, haversine, navRoute } from './maps.js?v=__V__';
 import { tracker } from './track.js?v=__V__';
+import { predict, known, wrong } from './gpspred.js?v=__V__';
+import { isBusy, backoff, busyBar, busyText } from './resil.js?v=__V__';
 import { initGuide, liteMode } from './guide.js?v=__V__';
 import { initLiveChat } from './livechat.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
@@ -319,7 +321,7 @@ async function authGo(box, btn) {
   try {
     try { localStorage.setItem('osgo-known', '1'); } catch (e) {}
     // nouveau compte par e-mail : l'adresse devra être confirmée par un code à 6 chiffres (service « Speed Security »)
-    if (m === 'up') { const nu = await store.userRegister(em, pw); if (!em.endsWith(TELDOM)) { ls.set('osgo-ev', nu); secGate(store, () => lang).catch(e => console.warn(e)); } if (nu && nu !== UID) { location.reload(); return; } const role = { spro: 'pro' }[box.id.slice(4)] || box.id.slice(4); if (!acctRole()) { acct = { ...(acct || {}), role }; delete acct.id; await store.put('private', UID, { role }, 'set').catch(e => console.warn(e)); } box.dataset.k = ''; render(); }
+    if (m === 'up') { const nu = await store.userRegister(em, pw); if (!em.endsWith(TELDOM)) { ls.set('osgo-ev', nu); secGate(store, () => lang).catch(e => console.warn(e)); } if (nu && nu !== UID) { location.reload(); return; } const role = { spro: 'pro' }[box.id.slice(4)] || box.id.slice(4); if (!acctRole()) { acct = { ...(acct || {}), role }; delete acct.id; await store.put('private', UID, { role }, 'set').catch(e => console.warn(e)); } if (store.guest && role !== 'client') { location.reload(); return; } if (store.guest) { LC.watch(); CX.watch(); } box.dataset.k = ''; render(); }
     else { await store.userLogin(em, pw); location.reload(); }
   } catch (e) { console.warn(e); err.textContent = t(AUERR[e && e.code] || 'auErrNet'); }
   btn.disabled = false;
@@ -630,7 +632,8 @@ function renderClientForm() {
   if (!mapHooked) { mapHooked = true; getMap('cmap').m.on('click', e => setPin(e.latlng.lat, e.latlng.lng)); }
   $('#cbiz').hidden = svc !== 'biz'; $('#cveh').hidden = !VEHQ(svc);
   const np = nearPros(q.a, S.s).filter(p => vehOk(p, { nveh: VEHQ(svc) ? +$('#nveh').value : 0 })), n = np.length;
-  $('#cnear').innerHTML = `<span class="dot ${n ? 'on' : ''}"></span><span>${esc(n ? t('nearN', n, nm(q.from)) : t('nearNone'))}</span>`;
+  const gst = !!(store && store.guest && store.anon); // visiteur sans compte : les chauffeurs ne lui sont pas lisibles, on n'affirme pas « aucun chauffeur »
+  $('#cnear').hidden = gst; $('#cnear').innerHTML = `<span class="dot ${n ? 'on' : ''}"></span><span>${esc(n ? t('nearN', n, nm(q.from)) : t('nearNone'))}</span>`;
   $('#pdist').textContent = q.rt.km ? `${nm(q.from)} → ${nm(q.to)} · ${t('eta', kmf(q.rt.km), q.rt.min)}` : nm(q.from);
   $('#pdet').textContent = q.det; { const pt2 = job && !q.sub ? t('quote') : eur2(q.total), [a1, a2] = pt2.split(' · '); $('#ptot').innerHTML = esc(a1) + (a2 ? `<small>${esc(a2)}</small>` : ''); if (q.cdisc) $('#ptot').innerHTML += `<small class="cpnl">🏷️ −${esc(eur(q.cdisc))}</small>`; if (q.tip) $('#ptot').innerHTML += `<small class="cpnl">🙏 +${esc(eur(q.tip))}</small>`; }
   { const xo = $('#xopts'); if (xo) { xo.hidden = SV[svc].k !== 'now'; $('#xfor').hidden = svc !== 'taxi'; const xt = $('#xtip'); if (xt) xt.hidden = !(svc === 'taxi' || svc === 'food'); } }
@@ -640,7 +643,7 @@ function renderClientForm() {
       $('#ctf').textContent = myPos ? t('nearP', nm(q.from)) : nm(q.from); const has = q.to !== q.from || toPin; $('#ctt').textContent = has ? (toPin ? t('nearP', nm(q.to)) : nm(q.to)) : t('tripWhere'); $('#ctt').classList.toggle('ph', !has);
       $('#ptname').textContent = t('taxiName'); if (q.rt.km) $('#pdist').textContent = t('taxiSub', kmf(q.rt.km), q.rt.min);
       // taxi : durée, distance, places et chauffeurs proches en pastilles (le texte long reste pour les lecteurs d'écran)
-      { const m = $('#txmeta'); if (m) m.innerHTML = (q.rt.km ? `<span>📏 ${esc(kmf(q.rt.km))}</span><span>⏱ ~${esc(String(q.rt.min))} ${esc(t('txMin'))}</span>` : '') + `<span>👤 4</span><span class="${n ? 'on' : ''}">🚕 ${esc(n ? t('txDrv', n) : t('nearNone'))}</span>`; }
+      { const m = $('#txmeta'); if (m) m.innerHTML = (q.rt.km ? `<span>📏 ${esc(kmf(q.rt.km))}</span><span>⏱ ~${esc(String(q.rt.min))} ${esc(t('txMin'))}</span>` : '') + `<span>👤 4</span>` + (gst ? '' : `<span class="${n ? 'on' : ''}">🚕 ${esc(n ? t('txDrv', n) : t('nearNone'))}</span>`); }
       // options secondaires regroupées : remarque, code promo, pourboire, course programmée, pour une autre personne
       { const b = $('#txmore'), k = [($('#pnote') || {}).value, cpn, q.tip, ($('#schat') || {}).value, ($('#forn') || {}).value].filter(Boolean).length; b.hidden = false; $('#txmoren').textContent = k ? String(k) : ''; } }
     else { const m = $('#txmeta'); if (m) m.innerHTML = ''; $('#txmore').hidden = true; } }
@@ -855,10 +858,13 @@ function renderClient() {
   if (!act && TRK) { TRK.stop(); TRK = null; }
   $('#ctrackw').hidden = !act;
   if (act && $('#c-list').classList.contains('on')) {
-    const dp = DRV[act.pid] && DRV[act.pid].lat != null ? DRV[act.pid] : DRVL[act.pid] && DRVL[act.pid].lat != null ? DRVL[act.pid] : null, car = dp && dp.lat != null && inZone(dp) ? { lat: dp.lat, lon: dp.lon, veh: +(act.pveh ?? dp.veh ?? 0) || 0, hd: +dp.hd || 0, at: +dp.at || +dp.gpsAt || 0 } : null;
+    const dp0 = DRV[act.pid] && DRV[act.pid].lat != null ? DRV[act.pid] : null; if (dp0) { const h = DRVP[act.pid] || (DRVP[act.pid] = {}); if (!h.b || h.b.at !== +dp0.at) { h.a = h.b; h.b = { lat: dp0.lat, lon: dp0.lon, at: +dp0.at || 0 }; h.off = Math.min(h.off ?? Infinity, Date.now() - h.b.at); } }
+    // entre deux envois : même estimation que le chauffeur (horloges différentes : décalage mesuré à la réception)
+    const est = dp0 && DRVP[act.pid].a ? predict(DRVP[act.pid].a, DRVP[act.pid].b, Date.now() - (DRVP[act.pid].off || 0)) : null;
+    const dp = est ? { ...dp0, ...est } : DRV[act.pid] && DRV[act.pid].lat != null ? DRV[act.pid] : DRVL[act.pid] && DRVL[act.pid].lat != null ? DRVL[act.pid] : null, car = dp && dp.lat != null && inZone(dp) ? { lat: dp.lat, lon: dp.lon, veh: +(act.pveh ?? dp.veh ?? 0) || 0, hd: +dp.hd || 0, at: +dp.at || +dp.gpsAt || 0 } : null;
     // position en direct (lisible seulement pendant la course) ; si elle n'est pas encore partagée, on réessaie toutes les 8 s
     // position précise pas encore partagée (ou chauffeur sans GPS) : position approchée (≈ 400 m) en attendant, signalée comme telle
-    if (!DRVW[act.pid]) { const k = act.pid, near = () => { if (!DRVL['w' + k]) DRVL['w' + k] = store.watchDoc('pros', k, d => { DRVL[k] = d; renderClient(); }); }; const w = store.watchDoc('pos', k, d => { DRV[k] = d; if (!d || d.lat == null) near(); renderClient(); }, () => { near(); setTimeout(() => { if (DRVW[k] === w) { delete DRVW[k]; renderClient(); } }, 8000); }); DRVW[k] = w; }
+    if (!DRVW[act.pid] && !document.hidden) { const k = act.pid, near = () => { if (!DRVL['w' + k]) DRVL['w' + k] = store.watchDoc('pros', k, d => { DRVL[k] = d; renderClient(); }); }; const w = store.watchDoc('pos', k, d => { DRV[k] = d; if (!d || d.lat == null) near(); renderClient(); }, () => { near(); setTimeout(() => { if (DRVW[k] === w) { delete DRVW[k]; renderClient(); } }, 8000); }); DRVW[k] = w; }
     const food = act.service === 'food' && act.rid, A = pt(act, 'from'), B = pt(act, 'to') || A, ns = act.status === 2 ? nextStop(act) : -1, target = act.status === 1 ? A : ns >= 0 ? stopPt(act.stops[ns], ns) : B;
     if (!TRK) { TRK = tracker(getMap('ctrack')); window.__speedTrk = TRK; }
     const r = target ? TRK.update({ padB: act.service === 'taxi' ? 150 : 46, id: act.id, phase: act.status === 1 ? 'pick' : 'drop', car, target, rest: food ? { ...A, label: '🍴 ' + (act.rname || A.label || '') } : act.status === 1 ? { ...A, label: A.s || A.label } : null, dest: act.to !== act.from || act.toPos ? { ...B, label: '🏠 ' + (B.s || B.label || '') } : null }, renderClient) : {};
@@ -1096,7 +1102,7 @@ function renderPro() {
     if (tasks.length > 1 && !inc) h += `<div class="stk seq">${tasks.map((x, i) => `<div class="sq ${i === 0 ? 'on' : 'lock'}"><i>${i === 0 ? '▶' : '🔒'}</i><span>${esc(t((x.k === 'p' ? 'sqPick' : 'sqDrop') + (x.o.service === 'taxi' ? 'T' : '')))} · ${NO()} <bdi dir="ltr">${esc(x.o.no || '')}</bdi></span><small>${esc(x.k === 'p' ? (x.o.rname || placeLabel(x.o, 'from')) : placeLabel(x.o, 'to'))}</small></div>`).join('')}</div>`;
     const o = cur.find(x => x.id === curSel) || cur[0], S = SV[o.service], A = pt(o, 'from'), B = o.to !== o.from || o.toPos ? pt(o, 'to') : null;
     const ns = o.status === 2 ? nextStop(o) : -1, SP = ns >= 0 ? stopPt(o.stops[ns], ns) : null;
-    const target = o.status === 1 ? A : (SP || B || A), rt = route(here, target, renderPro);
+    const target = o.status === 1 ? A : (SP || B || A), rt = route(here, target, renderPro, false);
     const nx = o.status === 1 ? (S.k === 'now' ? (o.service === 'taxi' ? t('onboard') : t('picked')) : t('start')) : t('finish');
     const tgt = o.status === 1 ? A : (SP || B || A), two = !!B;
     const title = SP ? t('stStop', ns + 1, o.stops.length) : o.status === 1 ? (S.k === 'job' ? t('stPickJob') : o.service === 'taxi' ? t('stPickTaxi') : o.service === 'food' ? t('stPickFood') : t('stPickJob')) : (B ? t('stDrop') : t('stJobRun'));
@@ -1220,15 +1226,17 @@ function onPos(lat, lon, x) {
     const near = orders.some(o => { if (o.pid !== UID || (o.status !== 1 && o.status !== 2)) return false; const T0 = pt(o, o.status === 1 ? 'from' : (o.to !== o.from || o.toPos ? 'to' : 'from')); return T0 && haversine(live, T0) < 0.25; });
     if (near || spd >= 8) { every = GPS_JOB_MS; minM = near ? 4 : 10; } else if (spd >= 2) { every = 6e3; minM = 10; } else { every = 15e3; minM = 15; }
     beat = 30e3; }
-  if (me.online && store && (!lastSent || (now - lastSent.t >= every && haversine(lastSent, live) * 1000 > minM) || now - lastSent.t > beat || (onJob && !lastSent.job))) {
-    lastSent = { ...live, t: now, job: onJob }; sendPos(now);
+  // en course, loin de l'arrivée : position que le client sait déjà calculer à 12 m près → pas d'envoi (js/gpspred.js)
+  const skip = onJob && lastSent && lastSent.job && minM !== 4 && known(prevSent, lastSent.p, live, now), fix = onJob && lastSent && lastSent.job && wrong(prevSent, lastSent.p, live, now);
+  if (me.online && store && (!lastSent || fix || (!skip && now - lastSent.t >= every && haversine(lastSent, live) * 1000 > minM) || now - lastSent.t > beat || (onJob && !lastSent.job))) {
+    prevSent = lastSent && lastSent.job && onJob ? lastSent.p : null; lastSent = { ...live, t: now, job: onJob, p: { lat: +live.lat.toFixed(6), lon: +live.lon.toFixed(6), at: now } }; sendPos(now);
   }
   // heures réelles : arrivée du chauffeur au restaurant (ts.arr) et chez le client (ts.arc), enregistrées une fois
   if (store && me.online) orders.filter(o => o.pid === UID && (o.status === 1 || o.status === 2)).forEach(o => { const k = o.status === 1 ? 'arr' : 'arc', P0 = pt(o, o.status === 1 ? 'from' : (o.to !== o.from || o.toPos ? 'to' : 'from')); if (!P0 || (o.ts && o.ts[k]) || ARR[o.id + k] || haversine(live, P0) > 0.12) return; ARR[o.id + k] = 1; put('orders', o.id, { ts: { ...(o.ts || {}), [k]: Date.now() } }, true); });
   if (navOn) navTick();
   if (view() === 'pro') renderPro();
 }
-const ARR = {};
+const ARR = {}; let prevSent = null; // avant-dernière position envoyée (même calcul que chez le client)
 let lastPros = null, SHR = [], shrStop = null, POSOK = null;
 // espèces : commission due à Speed sur les courses payées en espèces, moins les versements enregistrés par l'équipe ; au-delà de la limite, plus de nouvelles courses
 let CASHS = [], RESP = [], myCashMax = null;
@@ -1460,7 +1468,9 @@ function sosOpen(o) {
     <p class="note" id="sosmsg" aria-live="polite"></p><button class="txtb" data-a="sosX">${esc(t('qrClose'))}</button></div>`;
 }
 // suivi : état « signal perdu » / « hors connexion » mis à jour même sans nouvelle position
-setInterval(() => { if (TRK) renderClient(); }, 15000); window.addEventListener('online', () => { if (TRK) renderClient(); }); window.addEventListener('offline', () => { if (TRK) renderClient(); });
+const DRVP = {}; setInterval(() => { if (TRK && !document.hidden) renderClient(); }, 3000);
+// écran éteint ou autre appli : on n'écoute plus la position (chaque envoi était lu pour rien) ; reprise immédiate au retour
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (TRK) renderClient(); return; } Object.keys(DRVW).forEach(k => { try { DRVW[k](); } catch (e) {} delete DRVW[k]; delete DRVP[k]; }); }); window.addEventListener('online', () => { if (TRK) renderClient(); }); window.addEventListener('offline', () => { if (TRK) renderClient(); });
 const DRVL = {}; let TRK = null; let HELP = null, GUIDE = null, LC = null, DISPC = null;
 // conseils : suivent l'étape en cours sans tout redessiner
 setInterval(() => { if (GUIDE) GUIDE.tick(); }, 1000);
@@ -2045,17 +2055,26 @@ async function globalNo() { let no; try { no = await Promise.race([store.nextNo(
 let SEQR = null;
 async function seqRules() { if (SEQR !== null) return SEQR; try { await store.get('rulesv', 'v27-2026-12-14'); SEQR = true; } catch (e) { if (/permission/i.test(String(e && (e.code || e.message)))) SEQR = false; else return false; } return SEQR; }
 // écrit la commande ops[0] (et les documents liés) avec son numéro ; o est l'objet commande (ops[0][2])
+// Réponse perdue (réseau coupé juste après l'enregistrement) : avant de réécrire, on demande au serveur si la commande existe déjà.
+// Ainsi jamais deux commandes, et jamais « refusée » alors qu'elle est bien partie. Charge passagère : nouveaux essais espacés pendant ≈ 1 min.
 async function writeOrder(o, ops) {
-  const k = seqKey(o);
+  const k = seqKey(o), fb = store.mode === 'firebase', seen = async () => { if (!fb || !store.sent) return false; const x = await store.sent(o.cid, o.createdAt); if (x && x.no) o.no = x.no; return !!x; };
+  let tried = false, err = null;
   if (k && store.seqBatch && navigator.onLine !== false && await seqRules()) {
     // compteur très demandé au même instant : la transaction peut être refusée (le compteur a avancé entre-temps) → on relit et on réessaie
     for (let i = 0; i < 6; i++) {
       try { const n = await store.seqBatch(k, k === 'taxi' ? 'tno' : 'rno', ops, 0); o[k === 'taxi' ? 'tno' : 'rno'] = n; o.no = String(n).padStart(4, '0'); return; }
-      catch (e) { console.warn('numéro séquentiel', i, e && (e.code || e.message)); if (navigator.onLine === false) break; await new Promise(r => setTimeout(r, 150 + Math.random() * 400 * (i + 1))); }
+      catch (e) { console.warn('numéro séquentiel', i, e && (e.code || e.message)); err = e; tried = true; if (navigator.onLine === false) break; if (await seen().catch(() => false)) return; await new Promise(r => setTimeout(r, isBusy(e) ? backoff(i, 600, 8000) : 150 + Math.random() * 400 * (i + 1))); }
     }
   }
   if (!o.no) o.no = await globalNo();
-  await store.batch(ops);
+  // hors connexion dès le départ : gardée par le téléphone et envoyée au retour du réseau, comme avant
+  if (!fb || !store.now || (navigator.onLine === false && !tried)) { await store.batch(ops); return; }
+  for (let i = 0; i < 6; i++) {
+    try { if (tried && await seen()) return; await store.now(ops); return; }
+    catch (e) { err = e; tried = true; if (!isBusy(e)) { if (await seen().catch(() => false)) return; throw e; } await new Promise(r => setTimeout(r, backoff(i, 1000, 15000))); }
+  }
+  if (await seen().catch(() => false)) return; throw err;
 }
 async function put(c, id, data, merge) { try { await store.put(c, id, data, merge); if (c === 'orders' && data && ('disp' in data || 'status' in data || 'rstatus' in data)) pushEv('order', id); return true; } catch (e) { console.warn(e); window.__wrej = { c, at: Date.now(), code: (e && e.code) || String(e), keys: Object.keys(data || {}).join(',') }; if (window.__repErr && !/unavailable|network/i.test(window.__wrej.code)) window.__repErr('write-refused ' + c + ' ' + window.__wrej.code + ' [' + window.__wrej.keys + ']', 'put:' + c); sync(false, 'refused'); setTimeout(() => sync(true, store.mode === 'demo' ? 'demo' : 'syncFb'), 3000); return false; } }
 // case géographique publiée : toujours présente quand le chauffeur est en ligne (avant, un GPS coupé un instant l'effaçait et plus personne ne le trouvait)
@@ -2309,7 +2328,8 @@ async function sendOrder() {
   const asx = ASSIST && ASSIST.svc === o.service ? ASSIST : null; if (asx) { o.asst = asx.by; ASSIST = null; }
   // anti-abus : chaque commande inscrit son heure dans le compte (au plus une commande toutes les 20 s, vérifié par les règles)
   o.createdAt = Math.max(Date.now(), (+(acct && acct.lastOrd) || 0) + 20001); if (acct) acct.lastOrd = o.createdAt;
-  writeOrder(o, [['orders', oid, o], ['private', UID, { lastOrd: o.createdAt }], ...(usedCpn ? [['cpnuse', usedCpn.code + '_' + UID, { uid: UID, c: usedCpn.code, oid, at: Date.now() }]] : []), ...(asx ? [['assist', asx.id, { st: 'accepted', oid, upd: Date.now() }]] : [])]).then(() => { pushEv('order', oid); return true; }).catch(e => { console.warn(e); alert(t('refused')); return false; }).then(ok => { if (ok && usedCpn) { cpn = null; const m = $('#cpnmsg'); if (m) m.textContent = ''; } { if (ok && needCode(o)) { const c = String(1000 + Math.floor(Math.random() * 9000)); ls.set('osgo-dc-' + oid, c); DC[oid] = c; put('dcodes', oid, { cid: UID, c }); } if (ok) put('contacts', oid, { cid: UID, cphone: forPh || cph, pcode: String(1000 + Math.floor(Math.random() * 9000)), ...(o.rid ? { rid: o.rid } : {}) }); } }); cart = {}; renderMenu();
+  const slow = setTimeout(() => busyBar('ord'), 4000);
+  writeOrder(o, [['orders', oid, o], ['private', UID, { lastOrd: o.createdAt }], ...(usedCpn ? [['cpnuse', usedCpn.code + '_' + UID, { uid: UID, c: usedCpn.code, oid, at: Date.now() }]] : []), ...(asx ? [['assist', asx.id, { st: 'accepted', oid, upd: Date.now() }]] : [])]).then(() => { pushEv('order', oid); return true; }).catch(e => { console.warn(e); lastSend = { sig: '', at: 0 }; alert(isBusy(e) ? busyText('ko', lang) : t('refused')); return false; }).finally(() => { clearTimeout(slow); busyBar(''); }).then(ok => { if (ok && usedCpn) { cpn = null; const m = $('#cpnmsg'); if (m) m.textContent = ''; } { if (ok && needCode(o)) { const c = String(1000 + Math.floor(Math.random() * 9000)); ls.set('osgo-dc-' + oid, c); DC[oid] = c; put('dcodes', oid, { cid: UID, c }); } if (ok) put('contacts', oid, { cid: UID, cphone: forPh || cph, pcode: String(1000 + Math.floor(Math.random() * 9000)), ...(o.rid ? { rid: o.rid } : {}) }); } }); cart = {}; renderMenu();
   tipP = 0; $$('#xtip [data-tip]').forEach(x => x.classList.toggle('on', x.dataset.tip === '0'));
   { const x = $('#xcpn'); if (x) x.open = false; const ci = $('#cpnin'); if (ci) ci.value = ''; const cm = $('#cpnmsg'); if (cm) cm.textContent = ''; }
   $('#v-client .tabs [data-t="c-list"]').click();
@@ -2676,7 +2696,7 @@ fillCfg(); $('#comm').value = comm; $('#rcomm').value = rcomm();
 route_();
 (async () => {
   try { __bm('store-start'); } catch (e) {}
-  store = await createStore(); UID = store.uid;
+  store = await createStore(); UID = store.uid; store.onUid = u => { UID = u; WAL.setUid(u); }; // visiteur : le compte créé plus tard reprend les écoutes, sans recharger la page
   // autre compte sur ce téléphone (compte supprimé, nouveau compte, autre personne) : on efface les données locales de l'ancien compte
   // (menu du restaurant, profil chauffeur, accès employé…) pour qu'elles ne passent jamais dans le nouveau compte
   { const last = ls.get('osgo-owner'); if (last && last !== UID && !store.anon) { ['osgo-resto', 'osgo-restost', 'osgo-pro', 'osgo-prost', 'osgo-staff', 'osgo-fstaff', 'osgo-cn', 'osgo-cp', 'osgo-biz'].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
@@ -2815,11 +2835,12 @@ route_();
     // commandes en cours, quelle que soit la date de leur téléphone (horloge fausse, créées hors de la période) : toujours visibles
     store.watch('orders', [['status', '>=', 0], ['status', '<', 3]], d => { W.act = d; mergeOrders(); }, 2000); }
   store.watch('offers', [['cid', '==', UID]], d => { offA = d; mergeOrders(); });
-  store.watch('offers', [['pid', '==', UID]], d => { offB = d; mergeOrders(); });
+  if (NEED.pro) store.watch('offers', [['pid', '==', UID]], d => { offB = d; mergeOrders(); });
   nearTick(); setInterval(nearTick, 5000); document.addEventListener('visibilitychange', nearTick);
   // employé sans le droit « Comptes » : jamais les commandes complètes (montants, clients) ; Speed Fleet reçoit la vue de travail du serveur
   if ((acctRole() === 'fleet' || acctRole() === 'fstaff' || view() === 'fleet') && !(store.mode === 'firebase' && FST && !(FST.perms || []).includes('accounts'))) store.watch('orders', [['fleet', '==', FST ? FST.fleet : UID]], d => { W.fleet = d; mergeOrders(); }, 1500);
-  store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], d => { restos = d; render(); });
+  let rOk = false; setTimeout(() => { if (!rOk && store.mode === 'firebase' && ['client', 'home'].includes(view())) busyBar('busy'); }, 9000); // liste pas encore reçue : message clair, jamais de restaurants fictifs
+  store.watch('restos', store.isAdmin ? [] : [['status', '==', 'approved']], (d, cached) => { if (d.length || !cached) { if (!rOk) busyBar(''); rOk = true; } restos = d; render(); });
   store.watch('config', [], d => { const cx0 = JSON.stringify(CXC); CXC = d.find(x => x.id === 'connect') || {}; if (JSON.stringify(CXC) !== cx0 && view() !== 'client') { try { render(); } catch (e) { console.warn(e); } } /* Speed Connect : boutons d'appel dans TOUTES les applis dès que les réglages arrivent */ CITIES = d.find(x => x.id === 'cities') || {}; maint(d.find(x => x.id === 'maint')); SUP = d.find(x => x.id === 'support') || {}; HELP = d.find(x => x.id === 'help') || null; DISPC = d.find(x => x.id === 'dispatch') || {}; CTRC = d.find(x => x.id === 'contracts') || {}; { const z = d.find(x => x.id === 'dset') || {}, ch = !!z.on !== !!DSC.on; DSC = z; if (ch && ['pro', 'fleet', 'admin'].includes(view())) { try { render(); } catch (e) { console.warn(e); } } } ctrSync(); renderSupport(); if (view() === 'client') render(); const c = d.find(x => x.id === 'tarifs'), cc = d.find(x => x.id === 'cash'); if (c) { cfg = { ...TARIFS, ...c, ...(cc && cc.cashMax != null ? { cashMax: +cc.cashMax } : {}), grpFrom: (cc && +cc.grpFrom) || 0, grpSw: (cc && cc.grpSw) || [] }; if (c.comm != null) comm = c.comm; fillCfg(); if (document.activeElement !== $('#comm')) $('#comm').value = comm; if (document.activeElement !== $('#rcomm')) $('#rcomm').value = rcomm(); applyLang(); } });
   if (me.name && view() === 'pro' && me.online) gps(true); // la fiche n'est réécrite que si elle a changé (voir l'écoute pros/{uid})
   render();
@@ -2892,7 +2913,8 @@ function nearWatch(pt) {
 function nearTick() {
   if (!store || !UID) return; const v = view(), vis = !document.hidden;
   // client : chauffeurs autour du point de départ (rafraîchi toutes les 60 s, seulement écran ouvert)
-  if (v === 'client' && vis) { let pt = null; try { pt = quote().a; } catch (e) { pt = P[$('#from') && $('#from').value]; } const L = nearFor(pt, 60e3); if (L !== pros) { pros = L; } }
+  if (v === 'client' && vis && cstep !== 'pick' && $('#c-new').classList.contains('on') && !(svc === 'food' && fstep !== 'cart')) { let pt = null; // seulement quand le nombre de chauffeurs est affiché (avant : relu chaque minute, même sur l'accueil)
+    try { pt = quote().a; } catch (e) { pt = P[$('#from') && $('#from').value]; } const L = nearFor(pt, 60e3); if (L !== pros) { pros = L; } }
   // commandes libres : seulement en ligne ; partages de course : seulement pendant une course
   const onl = me.online && proSt === 'approved', seeOpen = (v === 'pro' && proSt === 'approved' && (me.online || vis)) || (v === 'spro' && proSt === 'approved' && vis);
   // seulement les services que ce chauffeur sait faire : une commande d'un autre métier ne réveille plus son téléphone (lectures)

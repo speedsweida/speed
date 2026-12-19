@@ -10,18 +10,28 @@
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { noStore, markStaff } from './rights.js?v=__V__';
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
+import { wait, backoff, isBusy, busyBar } from './resil.js?v=__V__';
 import { DEL } from './priv.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
+// Mode démo : seulement sans projet Firebase, ou sur l'ordinateur de test (localhost). JAMAIS sur le site officiel, même si Firebase est en panne :
+// avant, un refus de Firebase (trop de nouveaux comptes, réseau) affichait des restaurants fictifs à de vrais clients.
+const DEMO_OK = () => !FIREBASE.apiKey || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 export async function createStore() {
-  if (FIREBASE.apiKey) {
-    try { return await firebaseStore(); }
-    catch (e) { console.error('Firebase indisponible, passage en mode démo', e); }
+  for (let i = 0; FIREBASE.apiKey; i++) {
+    try { const s = await firebaseStore(); busyBar(''); return s; }
+    catch (e) { console.error('Firebase indisponible', e); if (DEMO_OK()) break;
+      busyBar('busy'); await wait(backoff(i, 1500, 45000)); // nouvel essai automatique, espacé et au hasard
+      // un fichier refusé par le réseau peut rester « en échec » dans la page : on la recharge (rien n'est encore saisi à ce stade)
+      if (i >= 2 && navigator.onLine !== false && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) { location.reload(); await wait(60000); } }
   }
   return demoStore();
 }
+
+// Données publiques (règles : lecture pour tous) : lues sans compte. Le reste attend qu'un compte existe.
+const PUBLIC = new Set(['restos', 'config', 'banners', 'announce', 'rush', 'demand', 'mimg', 'rulesv']);
 
 async function firebaseStore() {
   const [{ initializeApp }, A, F] = await Promise.all([
@@ -34,17 +44,28 @@ async function firebaseStore() {
   const open = m => { try { return F.initializeFirestore(app, { localCache: m ? F.memoryLocalCache() : F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); } catch (e) { return F.getFirestore(app); } };
   const clean = async d => { try { await F.clearIndexedDbPersistence(d); return true; } catch (e) { console.warn('cache', e && e.code); return false; } };
   const mem = noStore(); let db = open(mem); if (mem) await clean(db);
-  // Garde la session existante (compte admin par e-mail) ; sinon connexion anonyme
-  const user = await new Promise((res, rej) => {
-    const stop = A.onAuthStateChanged(auth, u => { stop(); if (u) res(u); else A.signInAnonymously(auth).then(c => res(c.user)).catch(rej); });
-  });
+  // Garde la session existante. Sans session : VISITEUR, aucun compte n'est créé (Firebase n'accepte que 100 nouveaux comptes par heure et par
+  // adresse IP, et tout un opérateur mobile peut partager la même). Le compte vient à l'inscription, ou à la première action qui en exige un.
+  const user0 = await new Promise((res, rej) => { const stop = A.onAuthStateChanged(auth, u => { stop(); res(u); }, rej); });
+  const G = user0 ? '' : 'v_' + [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(36)).join(''), user = user0 || { uid: G, isAnonymous: true, email: '' };
+  let real = user0 ? user0.uid : '', entering = null, ST = null; const later = new Set();
+  // identifiant provisoire du visiteur → vrai identifiant, partout où il apparaît (documents, filtres, données)
+  const id = v => !G || !real ? v : typeof v === 'string' ? v.split(G).join(real) : Array.isArray(v) ? v.map(id) : v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [id(k), id(x)])) : v;
+  const enter = uid => { if (real || !G) return; real = uid; ST.uid = uid; if (ST.onUid) try { ST.onUid(uid); } catch (e) { console.warn(e); } [...later].forEach(x => x.start()); later.clear(); };
+  // action qui exige un compte (question au support…) : session anonyme créée à ce moment-là seulement
+  const need = () => real ? null : (entering = entering || A.signInAnonymously(auth).then(c => enter(c.user.uid)).finally(() => { entering = null; }));
+  const priv = c => !real && !PUBLIC.has(c);
+  // écoute d'un visiteur sur des données privées : réponse vide tout de suite (0 lecture), vraie écoute dès que le compte existe
+  const hold = (empty, start, cb) => { let stop = null, off = false; const x = { start: () => { if (!off) stop = start(); } }; later.add(x); setTimeout(() => { if (!off && !stop) cb(empty); }); return () => { off = true; later.delete(x); if (stop) stop(); }; };
+  // écoute coupée par une erreur passagère (quota, charge, réseau) : reprise automatique espacée ; un refus des règles reste définitif
+  const alive = (open, onErr) => { let stop = null, off = false, n = 0, tm = 0; const go = () => { if (off) return; stop = open(() => { n = 0; }, e => { if (onErr) onErr(e); if (!off && isBusy(e)) tm = setTimeout(go, backoff(n++, 2000, 120000)); }); }; go(); return () => { off = true; clearTimeout(tm); if (stop) stop(); }; };
   // Compte d'administration : document admins/{uid} (role 'owner' ou 'staff', perms, active)
   let admin = null; if (user.isAnonymous) markStaff(false);
   if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); if (markStaff(!!admin && admin.role !== 'owner', !mem)) { await F.terminate(db); await clean(db); db = open(true); } } catch (e) {} }
   // déconnexion : les copies de ce compte ne restent pas sur le téléphone ; une action pas encore envoyée (réseau coupé) est d'abord envoyée, sinon gardée
   const leave = async () => { const sent = await Promise.race([F.waitForPendingWrites(db).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 4000))]); await A.signOut(auth); markStaff(false); if (sent) try { await F.terminate(db); await clean(db); } catch (e) {} };
-  return {
-    mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
+  return ST = {
+    mode: 'firebase', guest: !!G, onUid: null, fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
     async token() { return auth.currentUser ? auth.currentUser.getIdToken() : ''; },
     curEmail() { return (auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.email) || ''; },
@@ -54,10 +75,10 @@ async function firebaseStore() {
     // Comptes utilisateurs (client, chauffeur, restaurant) : e-mail ou téléphone + mot de passe.
     // Depuis une session anonyme, on « relie » le mot de passe au même identifiant : rien n'est perdu.
     async userRegister(email, pw) {
-      const u = auth.currentUser;
+      if (entering) await entering.catch(() => {}); const u = auth.currentUser;
       if (u && u.isAnonymous) await A.linkWithCredential(u, A.EmailAuthProvider.credential(email, pw));
       else await A.createUserWithEmailAndPassword(auth, email, pw);
-      this.anon = false; this.email = email; this.uid = auth.currentUser.uid; return this.uid;
+      this.anon = false; this.email = email; enter(auth.currentUser.uid); this.uid = auth.currentUser.uid; return this.uid;
     },
     async userLogin(email, pw) { await A.signInWithEmailAndPassword(auth, email, pw); return auth.currentUser.uid; },
     async userLogout() { await leave(); },
@@ -77,50 +98,55 @@ async function firebaseStore() {
     },
     async changePassword(pw) { await A.updatePassword(auth.currentUser, pw); },
     watch(c, filters, cb, lim, onErr) {
-      let q = F.collection(db, c);
-      if (filters && filters.length) q = F.query(q, ...filters.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
-      else q = F.query(q, F.limit(lim || 300));
-      return F.onSnapshot(q, s => { try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() }))); }, e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + ((filters || []).length ? ' · ' + filters.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} });
+      const open = () => { const FL = id(filters || []); let q = F.collection(db, id(c));
+        q = F.query(q, ...FL.map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 300));
+        return alive((ok, ko) => F.onSnapshot(q, s => { ok(); try { if (window.__werr) delete window.__werr[c]; } catch (x) {} cb(s.docs.map(d => ({ id: d.id, ...d.data() })), s.metadata.fromCache); }, ko),
+          e => { console.warn(c, e.code); if (onErr) try { onErr(e); } catch (x) {} try { (window.__werr = window.__werr || {})[c] = (e.code || String(e)) + (FL.length ? ' · ' + FL.map(f => f[0] + f[1]).join(' ') : ''); } catch (x) {} }); };
+      return priv(c) ? hold([], open, cb) : open();
     },
     // merge === 'set' : fusion qui crée le document s'il n'existe pas encore (updateDoc échoue sur un document absent)
-    async put(c, id, data, merge) { const r = F.doc(db, c, id); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
-    async del(c, id) { await F.deleteDoc(F.doc(db, c, id)); },
-    async bump(c, id, k) { await F.setDoc(F.doc(db, c, id), { [k]: F.increment(1) }, { merge: true }); },
+    async put(c, id0, data, merge) { if (!real) { if (c === 'errlog' || c === 'perf') return; await need(); } data = id(data); const r = F.doc(db, id(c), id(id0)); merge === 'set' ? await F.setDoc(r, data, { merge: true }) : merge ? await F.updateDoc(r, data) : await F.setDoc(r, data); },
+    async del(c, i) { if (!real) await need(); await F.deleteDoc(F.doc(db, id(c), id(i))); },
+    async bump(c, i, k) { if (!real) await need(); await F.setDoc(F.doc(db, c, id(i)), { [k]: F.increment(1) }, { merge: true }); },
     // Écritures liées (portefeuille) : tout passe ou rien ne passe ; chaque document est fusionné
     // transaction : documents relus au moment d'écrire, fn([docs]) → [[collection, id, données | DEL, maj?], ...] ; tout passe ou rien ne change (une erreur dans fn annule tout).
     // données fusionnées ; maj = champs remplacés en entier, DEL = champ (ou document) supprimé
-    async txn(refs, fn) { const R = ([c, id]) => F.doc(db, c, id), del = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === DEL ? F.deleteField() : v]));
+    async txn(refs, fn) { if (!real) await need(); const R = ([c, i]) => F.doc(db, id(c), id(i)), del = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === DEL ? F.deleteField() : v]));
       return F.runTransaction(db, async tx => { const D = []; for (const r of refs) { const s = await tx.get(R(r)); D.push(s.exists() ? s.data() : null); } const L = fn(D) || []; L.forEach(([c, id, d, up]) => d === DEL ? tx.delete(R([c, id])) : up ? tx.update(R([c, id]), del(d)) : tx.set(R([c, id]), d, { merge: true })); return L.length; }); },
     watchUid(cb) { return A.onAuthStateChanged(auth, u => cb(u ? u.uid : null)); },
     // droit retiré : copies gardées par ce téléphone effacées avant de recharger la page
     async wipe() { try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch (e) { console.warn('wipe', e && e.code); } },
-    async batch(ops) { const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
-    async get(c, id) { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
+    async batch(ops) { if (!real) await need(); ops = id(ops); const b = F.writeBatch(db); ops.forEach(([c, id, d]) => b.set(F.doc(db, c, id), d, { merge: true })); await b.commit(); },
+    async get(c, i) { if (priv(c)) { if (String(c).includes(G) || String(i).includes(G)) return null; await need(); } const s = await F.getDoc(F.doc(db, id(c), id(i))); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // page triée (pagination par curseur) : lim documents à partir de « after » (valeur du champ de tri)
     // pagination par identifiant (égalités seulement + ordre des identifiants : aucun index composite à créer)
     async pageId(c, filters, lim, after, srv) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(F.documentId()), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await (srv ? F.getDocsFromServer : F.getDocs)(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     async page(c, filters, field, dir, lim, after) { const q = [...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.orderBy(field, dir || 'desc'), ...(after != null ? [F.startAfter(after)] : []), F.limit(lim || 50)]; const s = await F.getDocs(F.query(F.collection(db, c), ...q)); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // lecture unique (pas d'écoute) : on paie seulement les documents renvoyés, une fois
-    async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
+    async query(c, filters, lim) { if (priv(c)) return []; filters = id(filters || []); const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // réponse du serveur seulement (jamais une copie locale) : droits d'accès
     watchLive(c, id, cb) { return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, s => { if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) cb(s.exists() ? { id: s.id, ...s.data() } : null); }, e => console.warn(c, e.code)); },
     // droits d'un employé : cb(fiche, vérifié sur le serveur à l'instant ?)
     watchRights(c, id, cb) { return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, s => cb(s.exists() ? { id: s.id, ...s.data() } : null, !s.metadata.fromCache), e => cb(null, /permission/.test(e.code || ''))); },
     async fresh(c, id) { const s = await F.getDocFromServer(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
-    watchDoc(c, id, cb, onErr) { return F.onSnapshot(F.doc(db, c, id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn(c, e.code); if (onErr) onErr(e); }); },
+    watchDoc(c, i, cb, onErr) { const open = () => alive((ok, ko) => F.onSnapshot(F.doc(db, id(c), id(i)), s => { ok(); cb(s.exists() ? { id: s.id, ...s.data() } : null); }, ko), e => { console.warn(c, e.code); if (onErr) onErr(e); }); return priv(c) ? hold(null, open, cb) : open(); },
+    // commande déjà enregistrée ? (réponse perdue par le réseau alors que l'écriture était passée) : lue sur le serveur, jamais dans la copie du téléphone
+    async sent(cid, createdAt) { const s = await F.getDocsFromServer(F.query(F.collection(db, 'orders'), F.where('cid', '==', id(cid)), F.where('createdAt', '==', createdAt), F.limit(1))); return s.docs.length ? { id: s.docs[0].id, ...s.docs[0].data() } : null; },
+    // tout ou rien, SEULEMENT si le serveur répond (jamais gardé dans le téléphone pour partir des heures plus tard)
+    async now(ops) { if (!real) await need(); ops = id(ops); await F.runTransaction(db, async tx => { ops.forEach(([c, i, d]) => tx.set(F.doc(db, c, i), d, { merge: true })); }); },
     // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur
     // Firebase avec la commande elle-même ; les règles vérifient « ancien + 1 » et le lien compteur ↔ commande : jamais deux fois le même.
     async seqBatch(key, field, ops, i) {
-      return F.runTransaction(db, async tx => {
-        const cr = F.doc(db, 'counters', key), s = await tx.get(cr), n = (s.exists() ? +s.data().n || 0 : 0) + 1, [c, id, d] = ops[i];
-        tx.set(cr, { n, oid: id });
+      if (!real) await need(); ops = id(ops); return F.runTransaction(db, async tx => {
+        const cr = F.doc(db, 'counters', key), s = await tx.get(cr), n = (s.exists() ? +s.data().n || 0 : 0) + 1, [, oid, d] = ops[i];
+        tx.set(cr, { n, oid });
         ops.forEach(([c2, id2, d2], j) => tx.set(F.doc(db, c2, id2), j === i ? { ...d, [field]: n, no: String(n).padStart(4, '0') } : d2, { merge: true }));
         return n;
       }, { maxAttempts: 30 });
     },
-    async take(id, patch) {
+    async take(oid, patch) {
       return F.runTransaction(db, async tx => {
-        const r = F.doc(db, 'orders', id), s = await tx.get(r);
+        const r = F.doc(db, 'orders', oid), s = await tx.get(r);
         if (!s.exists() || s.data().status !== 0) return false;
         tx.update(r, patch); return true;
       });
@@ -129,7 +155,7 @@ async function firebaseStore() {
     // à chaque essai ; numéro = compteur × 100 + rang (0000 → 9999, unique sur 10 000 commandes). Avec un seul compteur,
     // le test de charge montrait des conflits dès 100 commandes simultanées (attente de 6 s puis numéro au hasard, en double).
     async nextNo() {
-      let last;
+      if (!real) await need(); let last;
       for (let i = 0; i < 4; i++) {
         const k = Math.floor(Math.random() * 100), id = 'o' + String(k).padStart(2, '0');
         try {

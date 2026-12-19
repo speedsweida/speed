@@ -62,6 +62,7 @@ export function initWallet(ctx) {
     st().watch('wd', [['uid', '==', uid]], d => { wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     st().watch('tx', [['to', 'array-contains', uid]], d => { txs = d; claimAll(); });
   }
+  const setUid = u => { if (uid) uid = u; };
   // part revenant au chauffeur / restaurant : créditée automatiquement quand la commande est terminée
   async function claimAll() {
     if (busy) return;
@@ -174,5 +175,5 @@ export function initWallet(ctx) {
   const key = p => p + bal() + panel + pick + buys.map(x => x.status).join('') + (ctx.SUP() || {}).sc + ((ctx.SUP() || {}).qr || '').length + flash;
   // paiement automatique d'une commande « payée par solde » dès qu'un chauffeur l'accepte
   const payNow = o => pay(o, { disabled: false, textContent: '' });
-  return { key, refresh: () => ctx.rerender(), wds: () => wds, wdSt: k => w('wSt')[k] || k, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow };
+  return { key, refresh: () => ctx.rerender(), wds: () => wds, wdSt: k => w('wSt')[k] || k, start, card, orderLine, proLine, restoLine, proCard, bal, split, payNow, setUid };
 }

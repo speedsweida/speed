@@ -2,12 +2,19 @@
 import { TILES, ROUTERS, START } from './config.js?v=__V__';
 // itinéraire : serveur principal, puis serveur de secours (8 s chacun) ; le dernier serveur qui a répondu est essayé en premier
 let RI = 0;
+// serveur en panne ou saturé : mis de côté 2 min (5 min s'il répond « trop de demandes ») au lieu de faire attendre 8 s à chaque trajet
+const REST = ROUTERS.map(() => 0); export const routersDown = () => REST.every(t => t > Date.now()); export const resetRouters = () => { RI = 0; REST.fill(0); };
+const FLY = new Map(); // même trajet demandé plusieurs fois au même instant : une seule demande
 export async function osrm(path, f = fetch) {
+  if (FLY.has(path)) return FLY.get(path); const p = ask(path, f); FLY.set(path, p); try { return await p; } finally { FLY.delete(path); }
+}
+async function ask(path, f) {
   let err;
   for (let k = 0; k < ROUTERS.length; k++) {
-    const i = (RI + k) % ROUTERS.length, ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac ? setTimeout(() => ac.abort(), 8000) : 0;
-    try { const r = await f(ROUTERS[i] + path, ac ? { signal: ac.signal } : {}); clearTimeout(to); if (!r.ok) throw new Error('http ' + r.status); const j = await r.json(); if (j.code && j.code !== 'Ok') throw new Error(j.code); RI = i; return j; }
-    catch (e) { clearTimeout(to); err = e; }
+    const i = (RI + k) % ROUTERS.length; if (REST[i] > Date.now()) continue;
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac ? setTimeout(() => ac.abort(), 8000) : 0;
+    try { const r = await f(ROUTERS[i] + path, ac ? { signal: ac.signal } : {}); if (!r.ok) throw Object.assign(new Error('http ' + r.status), { st: r.status }); const j = await r.json(); clearTimeout(to); if (j.code && j.code !== 'Ok') throw Object.assign(new Error(j.code), { st: 1 }); RI = i; return j; }
+    catch (e) { clearTimeout(to); err = e; if (e.st !== 1 && e.st !== 400 && !(typeof navigator !== 'undefined' && navigator.onLine === false)) REST[i] = Date.now() + (e.st === 429 ? 300e3 : 120e3); }
   }
   throw err || new Error('no-router');
 }
@@ -30,13 +37,16 @@ export function baseLayers(m) {
       L.tileLayer(E + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { ...Z })]),
     plan: L.tileLayer(TILES.url, { maxZoom: TILES.maxZoom, attribution: TILES.attribution })
   };
+  // fond de carte en panne (6 carrés refusés de suite, réseau présent) : l'autre fond prend le relais, sans changer le choix de la personne
+  const swap = { sat: 'plan', plan: 'sat' }, bad = { sat: 0, plan: 0 }; let shown = STYLE;
+  Object.entries(L3).forEach(([k, g]) => (g.getLayers ? g.getLayers().slice(0, 1) : [g]).forEach(x => { x.on('tileload', () => { bad[k] = 0; }); x.on('tileerror', () => { if (++bad[k] < 6 || shown !== k || navigator.onLine === false || bad[swap[k]] >= 6) return; m.removeLayer(L3[k]); shown = swap[k]; L3[shown].addTo(m); m.getContainer().dataset.sty = shown; }); }));
   L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE;
   const ICO = { sat: '🛰️', plan: '🗺️' };
   const C = L.Control.extend({ options: { position: 'bottomleft' }, onAdd() {
     const b = L.DomUtil.create('button', 'mapsw'); b.type = 'button'; b.title = 'Satellite / Plan';
     const nx = () => STY[(STY.indexOf(STYLE) + 1) % STY.length]; b.textContent = ICO[nx()];
     L.DomEvent.disableClickPropagation(b);
-    b.onclick = () => { m.removeLayer(L3[STYLE]); STYLE = nx(); try { localStorage.setItem('osgo-map', STYLE); } catch (e) {} L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE; b.textContent = ICO[nx()]; };
+    b.onclick = () => { m.removeLayer(L3[shown]); STYLE = nx(); shown = STYLE; bad[STYLE] = 0; try { localStorage.setItem('osgo-map', STYLE); } catch (e) {} L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE; b.textContent = ICO[nx()]; };
     return b; } });
   new C().addTo(m);
 }
@@ -111,16 +121,22 @@ export function draw(map, s, key) {
 
 // ---- Itinéraire par la route (OSRM), avec cache ----
 const cache = new Map();
+// trajets réels gardés 30 jours sur le téléphone (120 au plus) : moins de demandes aux serveurs gratuits, et prix / distance identiques s'ils tombent.
+// Jamais de position de chauffeur ici : seulement les trajets départ → arrivée (keep = false pour la route du chauffeur).
+const RK = 'osgo-routes-v1'; let kept = null;
+const keptR = () => { if (kept) return kept; try { const j = JSON.parse(localStorage.getItem(RK) || '{}'), min = Date.now() - 30 * 864e5; kept = Object.fromEntries(Object.entries(j).filter(([, v]) => v && v.t > min)); } catch (e) { kept = {}; } return kept; };
+const keepR = (k, v) => { try { const K = keptR(); K[k] = { km: v.km, min: v.min, line: v.line.map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]), t: Date.now() }; const L = Object.entries(K); if (L.length > 120) { L.sort((a, b) => b[1].t - a[1].t); kept = Object.fromEntries(L.slice(0, 100)); } localStorage.setItem(RK, JSON.stringify(kept)); } catch (e) { try { localStorage.removeItem(RK); } catch (x) {} } };
 export function haversine(a, b) {
   const r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r;
   const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 /** Retourne tout de suite {km, min, line, real}; si la route réelle n'est pas encore connue, la demande et appelle onReady. */
-export function route(a, b, onReady) {
+export function route(a, b, onReady, keep = true) {
   const k = [a.lat, a.lon, b.lat, b.lon].map(v => (+v).toFixed(4)).join(',');
   const c = cache.get(k);
   if (c && c.km != null) return c;
+  if (!c && keptR()[k]) { const v = { ...keptR()[k], real: true }; cache.set(k, v); return v; }
   const est = haversine(a, b) * 1.3 + 0.3;
   const guess = { km: est, min: Math.round(4 + est * 1.6), line: [[a.lat, a.lon], [b.lat, b.lon]], real: false };
   if (!c) {
@@ -134,7 +150,7 @@ export function route(a, b, onReady) {
         if (snapKm > 1.5 || km > straight * 2.6 + 4) throw 0;
         // la ligne part du point exact et arrive au point exact : elle passe toujours par les repères numérotés
         const line = [[a.lat, a.lon], ...rt.geometry.coordinates.map(([x, y]) => [y, x]), [b.lat, b.lon]];
-        cache.set(k, { km, min: Math.round(rt.duration / 60), line, real: true });
+        cache.set(k, { km, min: Math.round(rt.duration / 60), line, real: true }); if (keep) keepR(k, cache.get(k));
         onReady && onReady();
       })
       .catch(() => { cache.set(k, guess); onReady && onReady(); });
