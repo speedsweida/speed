@@ -1232,7 +1232,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
-  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true); await t('rules marker v31 readable', vcl.doc('rulesv/v31-2026-12-17').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true); await t('rules marker v31 readable', vcl.doc('rulesv/v31-2026-12-19').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- v30 : chaque commande garde ses commissions ; comptes passés figés ; invitation Fleet ----------
@@ -1337,6 +1337,10 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('closed order: refund mark with the finance right', zf.doc('orders/zc1').update({ refund: { amt: 1 }, hist: [{ a: 'r' }] }), true); await t('closed order: never reopened, even with finance', zf.doc('orders/zc1').update({ status: 1 }), false);
   await t('finished order not deleted without finance', zo.doc('orders/zc1').delete(), false); await t('order paid by balance not deleted without finance', zo.doc('orders/zc2').delete(), false); await t('finished order deleted with finance', zf.doc('orders/zc3').delete(), true); await t('cancelled unpaid order deleted as before', zo.doc('orders/zc4').delete(), true);
   await t('order in progress: staff still manages it', zo.doc('orders/zc5').update({ status: -1, cancelBy: 'adm' }), true); }
+{ // droits « règlements » et « sauvegarde » : le propriétaire peut les donner, lui seul
+  const gr = (u, n) => { const f = env.authenticatedContext(u).firestore(), b = f.batch(), at = Date.now() + n; b.set(f.doc('admins/zperm' + n), { role: 'staff', active: true, perms: { setok: true, setpay: true, backup: true }, updAt: at }); b.set(f.doc('teamlog/zperm' + n + '_' + at), { uid: 'zperm' + n, by: u, at, act: 'create' }); return b.commit(); };
+  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('admins/boss').set({ role: 'owner', active: true }, { merge: true }); await c.firestore().doc('admins/zz9').set({ role: 'staff', active: true, perms: { finance: true, settings: true } }); });
+  await t('owner grants the settlement and backup rights', gr('boss', 1), true); await t('an employee cannot grant them', gr('zz9', 2), false); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

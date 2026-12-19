@@ -1,5 +1,5 @@
 rules_version = '2';
-// VERSION DES RÈGLES : v31-2026-12-17 — 31e version (règlement hebdomadaire des chauffeurs : approbation et paiement par droits séparés, jamais deux fois) ; précédente : v30 — (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// VERSION DES RÈGLES : v31-2026-12-19 — 31e version (règlement hebdomadaire des chauffeurs : approbation et paiement par droits séparés, jamais deux fois) ; précédente : v30 — (tarifs, commissions, villes, limites d'espèces, compte de paiement et Smart Dispatch : propriétaire seulement ; Speed Fleet : un employé sans le droit « Comptes » ne lit plus ni les commandes complètes ni les finances de la flotte ; données privées des chauffeurs et finances des flottes séparées des fiches ; « heure de pointe » : équipe et serveur seulement ; chaque commande garde ses commissions ; commande terminée figée) ; précédente : v29 (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
 // Règles de sécurité Speed.
 // - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
 // - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
@@ -18,6 +18,8 @@ service cloud.firestore {
     function ownerUid() { return 'fR2BDxSjx6hP5JDmZs4l9LXd7Ws1'; }
     function isOwner() { return isAdmin() && me() == ownerUid() && adminDoc().get('role', '') == 'owner'; }
     function can(p) { return isAdmin() && (isOwner() || (adminDoc().get('role', '') == 'staff' && adminDoc().get('perms', {}).get(p, false) == true)); }
+    // compte de sauvegarde (Robot) : droit « backup », donné et retiré par le propriétaire ; LECTURE seulement, et seulement des collections listées ci-dessous
+    function bk() { return isAdmin() && adminDoc().get('role', '') == 'staff' && adminDoc().get('perms', {}).get('backup', false) == true; }
     // employé d'un restaurant : droit p (« orders », « menu », « stats ») donné par le propriétaire
     function stf(rid, p) { return authed() && rid != '' && exists(/databases/$(db)/documents/staff/$(me()))
       && get(/databases/$(db)/documents/staff/$(me())).data.rid == rid && p in get(/databases/$(db)/documents/staff/$(me())).data.get('perms', []); }
@@ -1310,8 +1312,14 @@ service cloud.firestore {
     }
     // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
     // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
+    // Sauvegarde chiffrée : collections qu'aucun compte ne pouvait lister. Aucune écriture, aucune autre collection.
+    match /{c}/{id} {
+      allow read: if c in ['deleted', 'admins', 'adminlog', 'teamlog', 'fsinv', 'sinv', 'push', 'pushlog', 'seccode', 'secip', 'vcallsec', 'ocard', 'calls', 'shares', 'vcall', 'invgen', 'ctrcnt',
+                           'mimg', 'invdraft', 'dlock', 'counters'] && bk();
+    }
+    match /vcall/{id}/sig/{s} { allow read: if bk(); }
     match /rulesv/{v} {
-      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v30-2026-12-17', 'v31-2026-12-17'];
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v29-sauvegarde-2026-12-19', 'v30-2026-12-17', 'v31-2026-12-19'];
     }
     // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
     match /vcall/{id} {
@@ -1359,7 +1367,7 @@ service cloud.firestore {
       allow update: if isOwner() && uid == me() && nd().get('role', '') == 'owner' && nd().get('active', true) != false;
       // membres : toujours « staff », droits et rôle connus ; chaque changement est inscrit dans « teamlog » (même opération)
       allow create, update: if isOwner() && uid != me() && nd().get('role', '') == 'staff'
-                    && nd().get('perms', {}).keys().hasOnly(['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts'])
+                    && nd().get('perms', {}).keys().hasOnly(['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts', 'backup', 'setok', 'setpay'])
                     && nd().get('preset', '') in ['', 'region', 'finance', 'dispatch', 'sales', 'support', 'marketing', 'audit']
                     && nd().updAt is int && (resource == null || nd().updAt > resource.data.get('updAt', 0))
                     && !exists(tl()) && existsAfter(tl()) && getAfter(tl()).data.by == me() && getAfter(tl()).data.uid == uid;

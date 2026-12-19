@@ -16,7 +16,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | 3 | **Fusionner #71**, heure creuse (matin, hors repas) | après accord écrit | 1 min |
 | 4 | Le service `speed-security` s'installe seul, puis le site après les tests | automatique | 30 à 40 min |
 | 5 | **Contrôles** ci-dessous | propriétaire | 15 min |
-| 6 | **Publier les règles v31-2026-12-17** : `speedsweida.com/rules.html`, Copier, console Firebase, Publier. Seulement quand le nouveau site est en ligne | propriétaire | 2 min |
+| 6 | **Publier les règles v31-2026-12-19** : `speedsweida.com/rules.html`, Copier, console Firebase, Publier. Seulement quand le nouveau site est en ligne | propriétaire | 2 min |
 | 7 | `rules.html` affiche v31 en vert ; ouvrir Speed Fleet, Speed Driver et Speed Admin | propriétaire | 5 min |
 | 8 | **Le même jour** : refaire l'étape 1 (sauvegarde après les règles), puis Speed Admin, accueil › « Les déplacer à l'abri ». Aucune valeur ne change ; en cas de valeurs différentes, rien n'est effacé et Speed Admin demande | propriétaire | 5 min |
 | 9 | Quand vous le décidez : Speed Admin › Espèces › « Activer le calcul unique ». Commandes créées ensuite seulement | propriétaire | 1 min |
