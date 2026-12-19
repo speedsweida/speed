@@ -40,14 +40,14 @@ export function promoOf(o, grossC, discC, rate) {
  *  grossC : prix de la course ou de la livraison (pourboire exclu) ; cashC : espèces reçues du client ; restC : prix des plats, payé au restaurant
  */
 export function line(o, cfg, share) {
-  const s = svcOf(o), wal = o.paid === 'wallet', rate = rateAt(o, cfg.comm, cfg.commH), sp = split(o, rate), tipC = C(sp.tip), grossC = C(sp.base), discC = C(o.cdisc), promoC = promoOf(o, grossC, discC, rate);
-  const base = { oid: o.id, no: String(o.no || ''), at: o.doneAt || 0, s, fl: o.fleet || '', rate, grossC, tipC, discC, promoC, stack: !!o.stack };
+  const s = svcOf(o), wal = o.paid === 'wallet', rate = rateAt(o, cfg.comm, cfg.commH), sp = split(o, rate), tipC = C(sp.tip), grossC = C(sp.base), discC = C(o.cdisc), promoC = wal && share === null ? 0 : promoOf(o, grossC, discC, rate);
+  const base = { oid: o.id, no: String(o.no || ''), at: o.doneAt || 0, s, fl: o.fleet || '', rate, grossC, tipC, discC, promoC, proRC: o.cdby ? promoC : 0, stack: !!o.stack }; // proRC : remise financée par le restaurant (cdby), reprise sur sa facture
   if (wal) { const net = Math.max(0, C(o.total) - (s === 'food' && o.rid ? C(o.sub) : 0) - tipC), walC = share === undefined ? Math.round((net - Math.round(net * rate / 100)) * part(o)) + tipC : n0(share);
     return { ...base, pay: 'wallet', cashC: 0, restC: 0, commC: Math.max(0, grossC + tipC - discC - walC), walC, dueC: 0, netC: walC + promoC }; }
   const cashC = C(o.total), restC = s === 'food' ? C(o.sub) : 0, dueC = owedC(o, cfg);
   return { ...base, pay: 'cash', cashC, restC, commC: dueC, walC: 0, dueC, netC: cashC - restC - dueC + promoC };
 }
-const ZERO = () => ({ n: 0, grossC: 0, tipC: 0, commC: 0, discC: 0, promoC: 0, cashC: 0, restC: 0, walC: 0, dueC: 0, netC: 0 });
+const ZERO = () => ({ n: 0, grossC: 0, tipC: 0, commC: 0, discC: 0, promoC: 0, proRC: 0, cashC: 0, restC: 0, walC: 0, dueC: 0, netC: 0 });
 export const SK = Object.keys(ZERO());
 /** Totaux de la semaine, taxi / repas / autres séparés. orders : [{…, share?}] */
 export function week({ uid, wk, orders, cfg }) {
@@ -93,8 +93,14 @@ export async function fingerprint(d) {
 export const revNo = (no, n) => String(no).replace(/-R\d+$/, '') + '-R' + n, revId = (id, n) => String(id).replace(/_r\d+$/, '') + '_r' + n, revIdx = id => +((/_r(\d+)$/.exec(id) || [])[1] || 0);
 /** Qui peut accepter : droit « approuver » ou « payer », ni le demandeur, ni celui qui a confirmé le paiement. */
 export const revCan = (q, d, me) => !!(q && d && q.st === 'ask' && me && me !== q.by && me !== d.payBy);
-/** Montant reçu valable : entier, de 0 à moins que le montant payé (trop versé : retenue avec motif sur le relevé suivant). */
-export const revOk = (d, sentC) => d && d.status === 'paid' && Number.isInteger(sentC) && sentC >= 0 && (sentC === 0 || sentC < (d.paidC || 0));
+/** Montant reçu valable : entier, différent du montant payé ; plus petit : nouveau relevé pour le reste ; plus grand : trop versé, voir overWrites. */
+export const revOk = (d, sentC) => d && d.status === 'paid' && Number.isInteger(sentC) && sentC >= 0 && sentC <= 1e7 && (sentC === 0 || sentC !== (d.paidC || 0));
+/** Trop versé : rien n'est rouvert ; la différence s'ajoute à ce que le chauffeur doit (versement négatif « dsx_ »), une seule fois. */
+export function overWrites({ set: d, req: q }, me, now) {
+  const c = q.sentC - (d.paidC || 0), ut = q._ut ? { pre: { updateTime: q._ut } } : {};
+  return { no: '', over: c, W: [{ path: 'dsrev/' + q.id, data: { st: 'ok', okBy: me.id, okByName: me.name, okAt: now, overC: c }, mask: ['st', 'okBy', 'okByName', 'okAt', 'overC'], ...ut },
+    { path: 'cashset/dsx_' + d.id, data: { who: d.uid, kind: 'd', name: d.name || '', amt: -c / 100, ref: d.no || '', st: 'settlement', set: d.id, why: q.why, by: me.id, byName: me.name, at: now }, pre: { exists: false } }] };
+}
 /**
  * Écritures d'une correction acceptée (calcul pur). D : { set, req, wal, wds:[…], dsfl:[…], ref, rk } lus à l'instant ; me : { id, name }.
  * Renvoie [{ path, data, mask?, pre? }] — le règlement d'origine n'est jamais dans la liste.
@@ -114,4 +120,27 @@ export function revWrites({ set: d, req: q, wal, wds = [], dsfl = [], ref, rk },
   if (ref && ref.set === d.id && rk) W.push({ path: 'dsref/' + rk, data: { void: true }, mask: ['void'], ...ut(ref) });
   dsfl.forEach(x => { const { id: _, _path, _ut, payAt, paidC, rv, ...r } = x; W.push({ path: 'dsfl/' + x.id, data: { rv: no }, mask: ['rv'], ...ut(x) }, { path: `dsfl/${id}_${x.fleet}`, data: { ...r, set: id, no, st: 'pending', at: now }, pre: { exists: false } }); });
   return { id, no, payC: N.payC, W };
+}
+/**
+ * Relevé financier hebdomadaire de la direction (une semaine). sets : règlements de la semaine, corrections comprises ; revs : corrections acceptées (dsrev), par règlement { set: { sentC } }.
+ *  contrôle : toPayC = paidC + leftC − overC (toujours vrai : rien ne disparaît)
+ */
+export function summary(sets, revs = {}) {
+  const S = { n: 0, shareC: 0, promoC: 0, promoSC: 0, promoRC: 0, wdC: 0, plusC: 0, minusC: 0, offC: 0, duesC: 0, toPayC: 0, paidC: 0, leftC: 0, overC: 0, debtC: 0, nPaid: 0, nLeft: 0, nFix: 0, fleetC: 0, lateC: 0, svc: { taxi: ZERO(), food: ZERO(), other: ZERO() }, tot: ZERO() }, by = {};
+  (sets || []).forEach(d => {
+    const r = by[d.uid] = by[d.uid] || { uid: d.uid, name: d.name || '', duesC: 0, offC: 0, toPayC: 0, paidC: 0, leftC: 0, overC: 0, debtC: 0, promoC: 0, to: d.payee && d.payee !== d.uid ? 'fleet' : 'driver', st: d.status }, put = (k, v) => { S[k] += v; if (k in r) r[k] += v; };
+    // relevé corrigé : seul l'argent vraiment reçu compte ; le relevé « -R » porte le reste
+    const fx = revs[d.id] && revs[d.id].st === 'ok' ? { realC: revs[d.id].sentC || 0 } : null, isFix = !!d.of, pay0 = Math.max(0, d.payC || 0), pay = fx ? Math.min(fx.realC, d.paidC || 0) : pay0;
+    if (!isFix) {
+      const late = { dueC: d.lateDueC || 0, proRC: (d.late || []).reduce((a, l) => a + (l.proRC || 0), 0) }, rC = Math.min(d.promoC || 0, ((d.tot || {}).proRC || 0) + late.proRC), adj = (d.adj || []).map(a => a.amtC);
+      S.n++; put('shareC', d.shareC || 0); put('promoC', d.promoC || 0); S.promoRC += rC; S.promoSC += (d.promoC || 0) - rC; put('wdC', d.wdC || 0); put('offC', d.offC || 0); S.plusC += adj.filter(x => x > 0).reduce((a, x) => a + x, 0); S.minusC -= adj.filter(x => x < 0).reduce((a, x) => a + x, 0);
+      put('duesC', (d.shareC || 0) + (d.promoC || 0) + (d.wdC || 0)); put('debtC', Math.max(0, (d.debtC || 0) - (d.openOffC || 0) - (d.offC || 0))); S.lateC += late.dueC || 0; if (d.payee && d.payee !== d.uid) S.fleetC += pay0;
+      SVC.forEach(k => SK.forEach(x => { const v = ((d.svc || {})[k] || {})[x] || 0; S.svc[k][x] += v; S.tot[x] += v; }));
+    }
+    put('toPayC', pay); // règlement et corrections : chaque montant une seule fois
+    if (d.status === 'paid') { const real = fx ? fx.realC : d.paidC || 0; put('paidC', real); if (!isFix && pay) S.nPaid++; if (fx) { S.nFix++; if (fx.realC > d.paidC) put('overC', fx.realC - d.paidC); } }
+    else if (pay) { put('leftC', pay); S.nLeft++; }
+    if (!isFix || OPEN.includes(d.status)) r.st = d.status;
+  });
+  S.ok = S.toPayC === S.paidC + S.leftC - S.overC; S.by = Object.values(by).sort((a, b) => b.leftC - a.leftC || b.toPayC - a.toPayC || String(a.name).localeCompare(String(b.name))); return S;
 }

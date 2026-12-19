@@ -101,6 +101,16 @@ with sync_playwright() as p:
     ids['drv1'] += '_r1'; OK.select_option(F + 'select[data-dsf="wk"]', ''); OK.wait_for_timeout(500); tap(OK, 'open', 'drv1'); shot(OK, 'a_rev_new', True); tap(OK, 'validated', 'drv1'); assert st('drv1')['status'] == 'validated'
     PY.bring_to_front(); PY.select_option(F + 'select[data-dsf="wk"]', ''); PY.wait_for_timeout(500); tap(PY, 'open', 'drv1'); tap(PY, 'payf', 'drv1', 300); PY.fill('#dsref', 'SC-556677'); tap(PY, 'paid', 'drv1', 1200); z = st('drv1'); assert z['status'] == 'paid' and z['payRef'] == 'SC-556677' and db(A)['wallets']['drv1']['bal'] == W0, 'payé une seule fois, même n° réutilisable après correction'
     D.bring_to_front(); D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); T = D.inner_text('#pwal'); assert '-R1' in T, T; shot(D, 'd_rev', True)
+    # ================= trop versé : la différence devient une dette, après l'accord d'une 2e personne =================
+    tap_ = ids['drv5']; hist(OK); OK.click(F + f'[data-ds="open"][data-id="{tap_}"]'); OK.wait_for_timeout(500); z = st('drv5'); tap(OK, 'revf', 'drv5', 300); OK.fill(F + '[data-dsf="rvWhy"]', 'حوّلنا مبلغاً أكبر'); OK.fill(F + '[data-dsf="rvAmt"]', '%.2f' % (z['paidC'] / 100)); tap(OK, 'rev', 'drv5'); assert len(db(A)['dsrev']) == 1, 'même montant refusé'
+    OK.fill(F + '[data-dsf="rvAmt"]', '%.2f' % (z['paidC'] / 100 + 3)); tap(OK, 'rev', 'drv5'); assert len(db(A)['dsrev']) == 2; W0 = db(A)['wallets']['drv5']['bal']; PY.bring_to_front(); PY.wait_for_timeout(500); shot(PY, 'a_over_ok', True); PY.click(F + '[data-ds="revok"]'); PY.wait_for_timeout(900); X = db(A)
+    assert X['cashset']['dsx_' + tap_]['amt'] == -3 and X['wallets']['drv5']['bal'] == W0 and len(X['dset']) == 6 and st('drv5') == z, X['cashset']
+    # ================= relevé financier de la direction : écran, PDF, tableur =================
+    A.bring_to_front(); A.click(F + '[data-ds="rep"]'); A.wait_for_timeout(700); T = A.inner_text(F); shot(A, 'a_rep', True); assert 'الكشف المالي الأسبوعي' in T and 'المجاميع غير متطابقة' not in T and 'ديون متبقية على السائقين' in T and 'ليث غانم' in T and 'زيادة مدفوعة صارت ديناً' in T, T
+    with A.expect_download(timeout=40000) as dl: A.click(F + '[data-ds="reppdf"]')
+    dl.value.save_as('/tmp/rep.pdf'); assert os.path.getsize('/tmp/rep.pdf') > 20000 and A.evaluate("window.__lastDsPdf.real") == 2
+    with A.expect_download() as dl: A.click(F + '[data-ds="repcsv"]')
+    dl.value.save_as('/tmp/rep.csv'); V = open('/tmp/rep.csv', encoding='utf-8-sig').read(); assert 'ليث غانم' in V and '"USD"' in V, V
     # ================= éteint par le propriétaire : l'ancien affichage revient, rien n'est perdu =================
     A.click(F + '[data-ds="sw"]'); A.wait_for_timeout(500); assert db(A)['config']['dset']['on'] is False and len(db(A)['dset']) == 6; D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); assert D.query_selector('#pwal .wcard') and not D.query_selector('#pwal .dsdue')
     print('erreurs', errs); assert not errs; print('TOUT OK tdrvset')

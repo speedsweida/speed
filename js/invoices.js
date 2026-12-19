@@ -6,7 +6,7 @@
 // • PDF généré dans le navigateur (bibliothèques hébergées avec Speed) à partir de la facture figée : coordonnées, logo, taux
 //   et montants enregistrés dans la facture, empreinte SHA-256 du document payé : identique à chaque téléchargement, sans stockage payant.
 import { noW } from './num.js?v=__V__';
-import { computeInvoice, verify, weekStart, nextSettle, invId, rateFn, prevOf, fingerprint, sellerOf, SELK, shareOf, cashDueOf, netOf, C, NEXT, DAY, TZ } from './invcalc.js?v=__V__';
+import { computeInvoice, promoAdj, verify, weekStart, nextSettle, invId, rateFn, prevOf, fingerprint, sellerOf, SELK, shareOf, cashDueOf, netOf, C, NEXT, DAY, TZ } from './invcalc.js?v=__V__';
 const TX = {
   fr: { sec: 'Facturation hebdomadaire', inv: 'Facture', no: 'N° de facture', per: 'Période', from: (a, b) => `du ${a} au ${b}`, rst: 'Restaurant', seller: 'Émetteur', buyer: 'Client (restaurant)',
     st: { pending: 'En attente de validation', validated: 'Validée', due: 'En attente de paiement', paid: 'Payée', dispute: 'Litige' }, all: 'Toutes',
@@ -210,7 +210,7 @@ export function initInvoices(ctx) {
   // ---------- Speed Store : finances du restaurant ----------
   function storeHtml(rid) {
     watchStore(rid);
-    const now = Date.now(), wk = weekStart(now), rate = ctx.rate(), cur = computeInvoice({ rid, wk, orders: ctx.orders(), rate, rateAt: ctx.rateOf });
+    const now = Date.now(), wk = weekStart(now), rate = ctx.rate(), cur = computeInvoice({ rid, wk, orders: ctx.orders(), rate, rateAt: ctx.rateOf, adj: promoAdj(rid, wk, ctx.orders()) });
     const k = (lbl, v, c = '') => `<div class="${c}"><span>${esc(lbl)}</span><b>${esc(v)}</b></div>`;
     const hist = STORE.map(i => `<div class="ivrow"><div><b>${esc(i.no)}</b> ${chip(i.status)}<div class="note">${esc(span(i))} · ${esc(s('n'))} ${i.n}</div><div class="ivamt ${i.netC >= 0 ? 'pos' : 'neg'}">${esc(netTxt(i.netC))} : <b>${esc(m(Math.abs(i.netC)))}</b>${i.status === 'paid' ? ` · ${esc(s('payDone', dfmt(i.payAt), L().pm[i.payMode] || i.payMode))}` : ''}</div></div>
       <div class="ivbtns"><button data-iv="pdf" data-id="${esc(i.id)}">⬇️ ${esc(s('invPdf'))}</button><button data-iv="stmt" data-id="${esc(i.id)}">📄 ${esc(s('stmtBtn'))}</button></div></div>`).join('');
@@ -270,7 +270,7 @@ export function initInvoices(ctx) {
       const id = invId(wk, rid); if (INV().some(x => x.id === id)) { skip++; continue; }
       if (st.get) { try { if (await st.get('inv', id)) { skip++; continue; } } catch (e) {} }
       const r = ctx.restos().find(x => x.id === rid) || {}, ra = rateAt(rid), first = await firstFor(rid, wk, ra), wds = (ctx.wds() || []).filter(w => w.uid === rid && w.status === 'rejected' && w.inv === '');
-      const now = Date.now(), adj = first && first.overC ? [{ amtC: first.overC, why: 'Trop-perçu antérieur (commissions en espèces)', kind: 'over', by: ctx.uid(), at: now }] : [];
+      const now = Date.now(), adj = first && first.overC ? [{ amtC: first.overC, why: 'Trop-perçu antérieur (commissions en espèces)', kind: 'over', by: ctx.uid(), at: now }] : []; adj.push(...promoAdj(rid, wk, ctx.orders(), ctx.uid(), now));
       const c = computeInvoice({ rid, wk, orders: ctx.orders(), rateAt: ra, resto: r, prevC: first ? first.prevC : 0, prevDueC: first ? first.prevDueC : 0, wdbackC: first ? 0 : wds.reduce((a, w) => a + (+w.amt || 0), 0), adj });
       if (!c.n && !c.prevC && !c.prevDueC && !c.wdbackC && !c.adjC) continue;
       const inv = { ...c, id, seller, logo, buyer: buyerOf(rid), status: 'pending', pub: false, rev: 1, at: now, upd: now, gen: 'admin', wds: wds.map(w => w.id) };

@@ -70,6 +70,8 @@ service cloud.firestore {
       function cdOk(o) { return !('cpn' in o) || (o.cpn is string && exists(/databases/$(db)/documents/coupons/$(o.cpn))
           && get(/databases/$(db)/documents/coupons/$(o.cpn)).data.on == true && get(/databases/$(db)/documents/coupons/$(o.cpn)).data.until > request.time.toMillis()
           && o.cdisc is number && o.cdisc > 0 && o.cdisc <= get(/databases/$(db)/documents/coupons/$(o.cpn)).data.max + 0.01
+          // code payé par un restaurant : seulement chez lui, et la commande le dit (« cdby ») ; sinon c'est Speed qui paie
+          && o.get('cdby', '') == get(/databases/$(db)/documents/coupons/$(o.cpn)).data.get('rid', '') && (!('cdby' in o) || (o.cdby != '' && o.get('rid', '') == o.cdby))
           && existsAfter(/databases/$(db)/documents/cpnuse/$(o.cpn + '_' + me())) && !exists(/databases/$(db)/documents/cpnuse/$(o.cpn + '_' + me()))); }
       function waitOk() { return request.resource.data.get('wmin', 0) is int && request.resource.data.get('wmin', 0) >= 0 && request.resource.data.get('wmin', 0) <= 60
           && (request.resource.data.get('wl', []) is list && request.resource.data.get('wl', []).size() <= 4)
@@ -82,7 +84,7 @@ service cloud.firestore {
       // code promo réservé aux comptes inscrits (un compte anonyme créé à la chaîne ne peut pas le réutiliser)
       function amtOk(o) { return o.get('sub', 0) is number && o.get('sub', 0) >= 0 && o.get('fee', 0) is number && o.get('fee', 0) >= 0
           && o.get('km', 0) is number && o.get('km', 0) >= 0 && o.get('cdisc', 0) is number && o.get('cdisc', 0) >= 0
-          && (('cpn' in o) || o.get('cdisc', 0) == 0) && (!('cpn' in o) || request.auth.token.get('firebase', {}).get('sign_in_provider', '') != 'anonymous'); }
+          && (('cpn' in o) || (o.get('cdisc', 0) == 0 && !('cdby' in o))) && (!('cpn' in o) || request.auth.token.get('firebase', {}).get('sign_in_provider', '') != 'anonymous'); }
       function priceOk(o) { let km = o.get('km', 0); let tip = o.get('tip', 0); let tot = o.total + o.get('cdisc', 0) - tip;
         return amtOk(o) && cdOk(o) && cityOn(o) && tip is number && tip >= 0 && tip <= o.total * 0.2 && (o.get('service', '') != 'taxi' || tot >= (ctf(o, 'tb', 1) + ctf(o, 'tk', 0.35) * km) * 0.9 - 0.05)
             && (o.get('service', '') != 'food' || (o.fee is number && o.sub is number && o.fee >= (ctf(o, 'fb', 0.5) + ctf(o, 'fk', 0.15) * km) * 0.9 - 0.05
@@ -294,7 +296,13 @@ service cloud.firestore {
     match /coupons/{code} {
       allow get: if authed();
       allow list: if canR('finance') || canR('orders') || canR('marketing') || can('audit');
-      allow write: if can('finance') || can('orders') || can('marketing');
+      // « rid » : restaurant qui paie la réduction (absent : Speed). Créé par « Finances » seulement, sur un restaurant existant ; jamais changé ensuite.
+      function payer(d) { return d.get('rid', ''); }
+      allow create: if (can('finance') || can('orders') || can('marketing')) && (!('rid' in request.resource.data)
+                    || (can('finance') && request.resource.data.rid is string && request.resource.data.rid != '' && request.resource.data.get('svc', '') == 'food' && request.resource.data.get('rby', '') == me()
+                        && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid))));
+      allow update: if (can('finance') || can('orders') || can('marketing')) && payer(request.resource.data) == payer(resource.data);
+      allow delete: if can('finance') || can('orders') || can('marketing');
     }
     match /cpnuse/{id} {
       allow read: if authed() && (resource.data.uid == me() || canR('finance'));
@@ -732,7 +740,7 @@ service cloud.firestore {
                     && id == 'dst_' + request.resource.data.set && get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'validated'
                     && getAfter(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.status == 'paid' && get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.uid == request.resource.data.who
                     && request.resource.data.amt == get(/databases/$(db)/documents/dset/$(request.resource.data.set)).data.offC / 100.0;
-      allow create: if !id.matches('dst_.*') && !(request.resource.data.get('orig', '').matches('dst_.*')) && can('finance') && request.resource.data.by == me() && request.resource.data.who is string && request.resource.data.kind in ['d', 'r'] && request.resource.data.amt is number && ((
+      allow create: if !id.matches('(dst|dsx)_.*') && !(request.resource.data.get('orig', '').matches('(dst|dsx)_.*')) && can('finance') && request.resource.data.by == me() && request.resource.data.who is string && request.resource.data.kind in ['d', 'r'] && request.resource.data.amt is number && ((
                       request.resource.data.amt > 0 && request.resource.data.amt < 100000 && !('orig' in request.resource.data))
                     // contre-écriture d'un versement : l'exact opposé, une seule fois, avec un motif
                     || (id == 'rv_' + request.resource.data.orig && exists(/databases/$(db)/documents/cashset/$(request.resource.data.orig))
