@@ -146,7 +146,8 @@ async function vSend(env, deps, tok, ip) {
   if (!EMAIL.test(em) || em.endsWith(TELDOM)) return [422, 'pas d’adresse e-mail sur ce compte'];
   if (u.emailVerified) return [200, { verified: true }];
   if (!await ipOk(env, db, ip, 'v', LIM.ipCheck)) { await log(db, { op: 'suspect', why: 'ip_v', uid: u.localId, em }); return [429, 'trop de demandes, réessayez plus tard']; }
-  if (!await mailOk(db)) { await log(db, { op: 'limit', why: 'mail_hour', kind: 'v', uid: u.localId, em }); return [429, { err: 'beaucoup d’inscriptions en ce moment, réessayez dans quelques minutes', wait: 600 }]; }
+  if (!await mailOk(db)) { await log(db, { op: 'limit', why: 'mail_hour', kind: 'v', uid: u.localId, em }); await db.commit([{ path: 'secacct/' + u.localId, data: { em, ev: false, at: Date.now() }, mask: ['em', 'ev', 'at'] }]);
+    return [429, { err: 'beaucoup d’inscriptions en ce moment', full: true }]; } // l'appli laisse entrer la personne ; l'adresse reste « à confirmer » et sera redemandée à une prochaine ouverture
   const r = await issue(env, db, 'v_' + u.localId, { uid: u.localId, em, kind: 'v' });
   if (r.wait) return [429, { err: 'attendez avant de renvoyer', wait: r.wait }];
   if (r.limit) { await log(db, { op: 'limit', kind: 'v', uid: u.localId, em }); return [429, 'trop d’envois : réessayez dans une heure']; }

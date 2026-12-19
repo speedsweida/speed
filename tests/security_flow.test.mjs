@@ -57,6 +57,7 @@ t('code expires after 5 minutes', s === 400 && /expir/.test(j.err), [s, j]);
 let n = 0; for (let i = 0; i < 6; i++) { const [x] = await call('/v/send', {}, { tok: B.idToken, ip: '10.0.0.3' }); if (x === 200) n++; }
 t('at most 5 codes per hour for one account', n <= 3 && S.mails.filter(m => m.to === 'bilal@exemple.com').length === 5, n);
 LIM.gap = 60000;
+{ const D = await signUp('dana@exemple.com', 'mdp-dana'), m0 = LIM.mailHour, k = S.mails.length; LIM.mailHour = 0; const [x, y] = await call('/v/send', {}, { tok: D.idToken, ip: '10.0.0.7' }); LIM.mailHour = m0; t('mailbox limit reached: clear answer, nobody locked out, address still to confirm', x === 429 && y.full === true && S.mails.length === k && (await doc('secacct/' + D.localId)).ev.booleanValue === false, [x, y]); }
 [s, j] = await call('/v/send', {}, { tok: 'faux.jeton.x' });
 t('no code without a real signed-in account', s === 401, [s, j]);
 const P1 = await signUp('0991234567@tel.speed-sy.app', 'mdp-tel');

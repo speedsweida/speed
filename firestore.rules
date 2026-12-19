@@ -642,10 +642,14 @@ service cloud.firestore {
       // Firebase rend toujours un document entier : une ancienne fiche qui contient encore des finances n'est jamais donnée à un compte sans droit « Comptes » / « Finances »,
       // même avant le rangement (js/priv.js). Les employés sans « Comptes » passent par le serveur (workers/fleet/ops.js).
       function clean(d) { return !d.keys().hasAny(fleetFin()); }
+      // un prix peut aussi être caché DANS un véhicule d'une ancienne fiche (vehicles[].price) : les 12 premiers sont contrôlés un par un (les règles n'ont pas de boucle) ;
+      // flotte plus grande : seulement après le rangement (px), qui contrôle chaque véhicule
+      function vk(L, i) { return L.size() <= i || L[i].keys().hasOnly(['id', 'plate', 'model', 'type', 'ins', 'reg']); }
+      function vehOk(d) { let L = d.get('vehicles', []); return (L.size() > 12 && d.get('px', false) == true) || (L.size() <= 12 && vk(L, 0) && vk(L, 1) && vk(L, 2) && vk(L, 3) && vk(L, 4) && vk(L, 5) && vk(L, 6) && vk(L, 7) && vk(L, 8) && vk(L, 9) && vk(L, 10) && vk(L, 11)); }
       // px : « fiche sans finance », impossible à poser (ou à garder) sur une fiche qui en contient. Vérifié fiche par fiche, jamais par un état global.
       function pxOk(d) { return d.get('px', false) == false || (d.px == true && clean(d)); }
       function finAdm() { return canR('drivers') && canR('finance'); }
-      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && resource.data.get('px', false) == true && canR('drivers'))); // « px » exigé : une fiche pas encore rangée peut cacher un prix dans un véhicule (vehicles[].price), que les règles ne savent pas chercher
+      allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && canR('drivers') && vehOk(resource.data)));
       allow list: if finAdm() || (canR('drivers') && resource.data.px == true); // équipe sans « Finances » : seulement les fiches marquées sans finance
       allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && clean(request.resource.data) && pxOk(request.resource.data) && !exists(/databases/$(db)/documents/deleted/$(uid))
                     && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';

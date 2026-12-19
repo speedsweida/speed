@@ -85,6 +85,8 @@ function drawVerify() {
 async function vSend(o) {
   const r = await api('/v/send', {}, true);
   if (r.verified) return done();
+  // trop d'inscriptions cette heure (la boîte e-mail est limitée à 200 envois) : la personne entre quand même, l'adresse sera confirmée plus tard
+  if (r.full) { sss('osgo-evfull', String(Date.now() + 3600e3)); close(); return; }
   if (r.ok) { V.until = Date.now() + 60000; V.demo = r.demo || ''; sss('osgo-evsent', String(Date.now())); }
   else if (r.wait) V.until = Date.now() + r.wait * 1000;
   o = drawVerify(); if (r.ok && o) info(o, T('sent')); else if (!r.ok && !r.wait) err(o, r.err || T('eNet'));
@@ -100,6 +102,7 @@ export async function secGate(store, getLang, justRegistered) {
   if (!need && store.mode === 'firebase') { const d = await store.get('secacct', i.uid).catch(() => null); need = !!(d && d.ev === false); }
   // tant que le service n'est pas configuré (mot de passe de noreply@, compte de service), on ne bloque personne
   if (!need || !await health()) return false;
+  if (+ssg('osgo-evfull') > Date.now()) return false;
   V = { mode: 'v', email: i.email, until: 0 }; const o = drawVerify();
   const last = +ssg('osgo-evsent') || 0;
   if (Date.now() - last > 60000) await vSend(o); else { V.until = last + 60000; countdown(o, V.until); }
