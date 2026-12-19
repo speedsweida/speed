@@ -94,7 +94,7 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
         const j = await r.json().catch(() => ({})); if (j.code === '80000000') sent++; else if (['80300007', '80100000'].includes(j.code)) bad.push(k);
       } else {
         const msg = { token: x.tok, notification: { title, body: text }, data: Object.fromEntries(Object.entries({ ...data, kind }).map(([a, b]) => [a, String(b)])),
-          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: kind === 'offer' || kind === 'order_new' || kind === 'call' ? 'speed_orders' : 'speed_info' } },
+          android: { priority: 'HIGH', notification: { sound: 'default', channel_id: /^offer|^order_new|^call/.test(kind) ? 'speed_orders' : 'speed_info' } },
           webpush: { headers: { Urgency: 'high' }, notification: { icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: kind + (data.id || '') }, fcm_options: { link: url } } };
         const r = await f(`https://fcm.googleapis.com/v1/projects/${env.PROJECT || PROJECT}/messages:send`, { method: 'POST', headers: { Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg }) });
         if (r.ok) sent++; else { const t = await r.text(); if (/UNREGISTERED|INVALID_ARGUMENT|NOT_FOUND/.test(t)) bad.push(k); }

@@ -5,6 +5,7 @@ name: Sauvegarde Speed
 on:
   schedule:
     - cron: '47 1 * * *'
+    - cron: '17 3 * * 0'   # dimanche : TOUTE la base et tous les documents, restaurée dans une base isolée à chaque fois
   workflow_dispatch:
     inputs:
       tout: { description: 'Tout l’historique (avant une publication) : 1', default: '' }
@@ -16,7 +17,13 @@ concurrency:
 jobs:
   backup:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      TOUT: ${{ (github.event.schedule == '17 3 * * 0' || inputs.tout == '1') && '1' || '' }}
+      R2_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_KEY_ID: ${{ secrets.R2_KEY_ID }}
+      R2_SECRET: ${{ secrets.R2_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - name: Sauvegarder (lecture seule, chiffré)
@@ -24,12 +31,22 @@ jobs:
           SPEED_BOT_EMAIL: ${{ secrets.SPEED_BOT_EMAIL }}
           SPEED_BOT_PASSWORD: ${{ secrets.SPEED_BOT_PASSWORD }}
           SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
-          BACKUP_ALL: ${{ inputs.tout }}
+          BACKUP_ALL: ${{ env.TOUT }}
+          SPEED_AC_DEBUG: ${{ secrets.SPEED_AC_DEBUG }}
         run: python3 scripts/backup_data.py
       - name: Vérifier qu'aucun fichier en clair n'est conservé
         run: find backup -type f ! -name '*.enc' -delete 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      # espace privé d'abord ; sans lui, la petite sauvegarde quotidienne chiffrée reste dans GitHub comme avant, mais JAMAIS la complète (pièces d'identité) : dépôt public
+      - name: Ranger dans l'espace privé
+        id: prive
         if: always()
+        run: |
+          F=$(ls backup/*.enc 2>/dev/null | head -1); [ -n "$F" ] || exit 0
+          if bash scripts/stockage_prive.sh "$F" "$([ -n "$TOUT" ] && echo complete || echo jour)"; then echo "ok=1" >> $GITHUB_OUTPUT; exit 0; else R=$?; fi
+          [ "$R" = 2 ] || exit 1
+          [ -z "$TOUT" ] || echo "perdue=1" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.prive.outputs.ok != '1' && env.TOUT != '1'
         with:
           name: sauvegarde-chiffree
           path: backup/*.enc
@@ -37,13 +54,13 @@ jobs:
           if-no-files-found: ignore
       # Avant une publication : la sauvegarde est restaurée dans une base isolée (émulateur), relue champ par champ, puis le rangement des données privées
       # et son retour arrière sont répétés SUR CETTE COPIE, avec les règles de cette branche. Aucune valeur n'est affichée ; la vraie base n'est jamais écrite.
-      - if: inputs.tout == '1'
+      - if: env.TOUT == '1'
         uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - if: inputs.tout == '1'
+      - if: env.TOUT == '1'
         uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - if: inputs.tout == '1'
+      - if: env.TOUT == '1'
         name: Restaurer et répéter la migration sur une copie isolée
         env:
           SPEED_BACKUP_KEY: ${{ secrets.SPEED_BACKUP_KEY }}
@@ -52,3 +69,6 @@ jobs:
           (openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass pass:mauvaise-cle -in "$F" > /dev/null 2>&1 && echo "LISIBLE SANS CLÉ (problème)" && exit 1) || echo "✔ illisible sans la clé"
           cd tests && npm install --no-audit --no-fund > /dev/null
           npx firebase emulators:exec --only firestore --project speed-restore "python3 ../scripts/restore_backup.py $F && node migration.test.mjs copie"
+      - if: always() && steps.prive.outputs.perdue == '1'
+        name: Conservation (échec si la sauvegarde complète n'est gardée nulle part)
+        run: echo "::error::Sauvegarde complète lue et testée, mais NON CONSERVÉE, l'espace privé R2 n'est pas configuré (docs/SAUVEGARDE.md). Ne pas publier sur cette base." && exit 1

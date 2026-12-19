@@ -11,7 +11,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             s = open(ROOT + '/js/store.js', encoding='utf-8').read(); n = s.count('F.initializeFirestore(app, {'); assert n == 1 and s.count('const auth = A.getAuth(app);') == 1
             b = s.replace('F.initializeFirestore(app, {', "F.initializeFirestore(app, { host: '127.0.0.1:8080', ssl: false,").replace('const auth = A.getAuth(app);', "const auth = A.getAuth(app); A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });").encode()
         elif p.endswith('/js/config.js'):   # service Speed : le vrai code, en local (tests/pub_srv.mjs)
-            b = open(ROOT + '/js/config.js', encoding='utf-8').read().replace("'https://api.speedsweida.com'", "'http://127.0.0.1:8791'").encode()
+            b = open(ROOT + '/js/config.js', encoding='utf-8').read().replace("'https://api.speedsweida.com'", "'http://127.0.0.1:8791'").replace("sitekey: ''", "sitekey: 'cle-essai'").encode()
         else: return super().do_GET()
         self.send_response(200); self.send_header('Content-Type', 'application/javascript'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
     def log_message(self, *a): pass
@@ -30,10 +30,12 @@ def ok(n, c, x=''):
     if not c: bad.append(n)
 with sync_playwright() as p:
     b = p.chromium.launch(); cx = b.new_context(viewport={'width': 390, 'height': 844}, service_workers='block', geolocation={'latitude': 32.7089, 'longitude': 36.5694}, permissions=['geolocation']); g = cx.new_page(); errs = []; g.on('pageerror', lambda e: errs.append(str(e)[:200])); log = []; g.on('console', lambda m: log.append(m.text[:200])); dlg = []; g.on('dialog', lambda d: (dlg.append(d.message), d.accept()))
-    lose = {'n': 0}
+    lose = {'n': 0}; seen = []
     def net(r):
         u = r.request.url
+        if u.startswith('http://127.0.0.1:8080') and 'ACJETON' in (u + str(r.request.headers) + (r.request.post_data or '')): seen.append(1)
         if u.startswith('http://127.0.0.1:'): return r.continue_()
+        if 'challenges.cloudflare.com' in u: return r.fulfill(content_type='application/javascript', body="window.turnstile={render:(e,o)=>{setTimeout(()=>o.callback('TS-OK'),50);return 1},remove(){}}")
         r.abort()
     g.route('**/*', net); g.goto('http://127.0.0.1:8790/?app=go'); g.wait_for_timeout(5000)
     g.click('[data-s="food"]'); g.wait_for_selector('[data-fr="rX"]', timeout=20000); ok('visiteur : le vrai restaurant est affiché', True); ok('visiteur : AUCUN compte Firebase créé', len(accounts()) == 0, accounts())
@@ -56,6 +58,7 @@ with sync_playwright() as p:
     O = docs('orders'); A = accounts(); uid = A[0]['localId'] if A else ''
     ok('la commande commencée est partie toute seule, une fois', len(O) == 1, [O, g.inner_text('#v-client')[:500], dlg, log[-8:]]); ok('au nom du vrai compte', bool(O) and O[0][1]['cid']['stringValue'] == uid, O[:1]); ok('profil client enregistré', any(i == uid and f.get('role', {}).get('stringValue') == 'client' for i, f in docs('private')), docs('private'))
     ok('la commande s’affiche sans recharger la page (écoutes reprises)', 'Chez Sami' in g.inner_text('#c-list'), g.inner_text('#c-list')[:300]); ok('rien ne garde l’identifiant provisoire', 'v_' not in json.dumps([x for c in ('orders', 'private', 'contacts', 'dcodes') for x in docs(c)]).replace('rev_', ''), '')
+    n = json.loads(urllib.request.urlopen('http://127.0.0.1:8791/compte').read()); ok('App Check : preuve vérifiée par le service, jeton joint aux demandes Firebase', n['ac'] >= 1 and bool(seen), [n, len(seen)])
     ok('commande au nouveau prix', bool(O) and float(list(O[0][1]['sub'].values())[0]) == 3.0, O[:1])
     # historique : complet, mais l'ancien n'est payé qu'une fois par jour
     now = int(time.time() * 1000); D36 = '0123456789abcdefghijklmnopqrstuvwxyz'

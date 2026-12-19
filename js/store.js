@@ -9,9 +9,10 @@
 //   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { noStore, markStaff } from './rights.js?v=__V__';
-import { FIREBASE, DEMO_ADMIN, SEC_URL } from './config.js?v=__V__';
+import { FIREBASE, DEMO_ADMIN, SEC_URL, APPCHECK } from './config.js?v=__V__';
 import { wait, backoff, isBusy, busyBar } from './resil.js?v=__V__';
 import { DEL } from './priv.js?v=__V__';
+import { startAppCheck } from './acheck.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
@@ -47,6 +48,7 @@ async function firebaseStore() {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]);
   const app = initializeApp(FIREBASE);
+  if (APPCHECK.sitekey) await startAppCheck(app, APPCHECK, SEC_URL, FB).catch(e => console.warn('app check', e && e.message)); // avant tout accès à Firebase ; éteint par défaut
   const auth = A.getAuth(app);
   // cache local (IndexedDB) : l'appli s'ouvre tout de suite avec les dernières données, puis se met à jour ;
   // long-polling automatique pour les réseaux lents / proxys

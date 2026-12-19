@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      tenue: { description: 'Personnes présentes en continu (charge tenue)', default: '1000' }
+      minutes: { description: 'Durée de la charge tenue', default: '5' }
+      parmin: { description: 'Commandes par minute', default: '60' }
       paliers: { description: 'charge globale : nombres de personnes', default: '100,500,1000,5000,10000' }
 jobs:
   rules:
@@ -80,7 +83,7 @@ jobs:
       - working-directory: tests
         run: npm install --no-audit --no-fund
       - working-directory: tests
-        env: { JAVA_TOOL_OPTIONS: "-Xmx8g", CG_LEVELS: "${{ inputs.paliers || '100,500,1000' }}", CG_CHAUFFEURS: '500,1000' }
+        env: { JAVA_TOOL_OPTIONS: "-Xmx8g", CG_LEVELS: "${{ inputs.paliers || '100,500,1000' }}", CG_CHAUFFEURS: '500,1000', CG_TENUE: "${{ inputs.tenue || '1000' }}", CG_MINUTES: "${{ inputs.minutes || '5' }}", CG_PARMIN: "${{ inputs.parmin || '60' }}" }
         run: npx firebase emulators:exec --only firestore --project speed-charge "node --max-old-space-size=5000 charge_globale.test.mjs"
 
   # le site TEL QU'IL EST PUBLIÉ (minifié, versions par fichier) : parcours principaux des 7 applis

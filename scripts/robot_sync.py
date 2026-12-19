@@ -44,8 +44,20 @@ def iso_ms(s):
     try: return calendar.timegm(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S')) * 1000
     except Exception: return 0
 
+# Firebase App Check appliqué : les robots GitHub prouvent leur identité avec un jeton de débogage enregistré dans la console (secret SPEED_AC_DEBUG). Absent : comme avant.
+_AC = {'t': None}
+def ac_header():
+    if _AC['t'] is None:
+        _AC['t'] = ''; D = os.environ.get('SPEED_AC_DEBUG', ''); A = re.search(r'appId:\s*"([^"]+)"', open(f'{ROOT}/js/config.js').read())
+        if D and A:
+            try:
+                rq = urllib.request.Request(f'https://firebaseappcheck.googleapis.com/v1/projects/{PROJECT}/apps/{A.group(1)}:exchangeDebugToken?key={KEY}', data=json.dumps({'debugToken': D}).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+                _AC['t'] = json.loads(urllib.request.urlopen(rq, timeout=30).read()).get('token', '')
+            except Exception as e: print('::warning::App Check du robot impossible', str(e)[:120])
+    return {'X-Firebase-AppCheck': _AC['t']} if _AC['t'] else {}
+
 def http(method, url, body=None, token=None, gh=False):
-    h = {'Content-Type': 'application/json'}
+    h = {'Content-Type': 'application/json', **(ac_header() if 'firestore.googleapis.com' in url else {})}
     if token: h['Authorization'] = 'Bearer ' + token
     if gh: h.update({'Authorization': 'Bearer ' + GH, 'Accept': 'application/vnd.github+json'})
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=h, method=method)

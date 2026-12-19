@@ -647,7 +647,7 @@ service cloud.firestore {
       function vk(L, i) { return L.size() <= i || L[i].keys().hasOnly(['id', 'plate', 'model', 'type', 'ins', 'reg']); }
       function vehOk(d) { let L = d.get('vehicles', []); return (L.size() > 12 && d.get('px', false) == true) || (L.size() <= 12 && vk(L, 0) && vk(L, 1) && vk(L, 2) && vk(L, 3) && vk(L, 4) && vk(L, 5) && vk(L, 6) && vk(L, 7) && vk(L, 8) && vk(L, 9) && vk(L, 10) && vk(L, 11)); }
       // px : « fiche sans finance », impossible à poser (ou à garder) sur une fiche qui en contient. Vérifié fiche par fiche, jamais par un état global.
-      function pxOk(d) { return d.get('px', false) == false || (d.px == true && clean(d)); }
+      function pxOk(d) { return d.get('px', false) == false || (d.px == true && clean(d) && vehOk(d)); } // vehOk : une fiche marquée « sans finance » ne peut plus recevoir un prix dans un véhicule
       function finAdm() { return canR('drivers') && canR('finance'); }
       allow get: if authed() && (uid == me() || fstf(uid, 'accounts') || finAdm() || (clean(resource.data) && canR('drivers') && vehOk(resource.data)));
       allow list: if finAdm() || (canR('drivers') && resource.data.px == true); // équipe sans « Finances » : seulement les fiches marquées sans finance
