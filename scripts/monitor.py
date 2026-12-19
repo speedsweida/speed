@@ -98,6 +98,13 @@ c, _ = get(f'{FS}/rulesv/{RULESV}?key={KEY}', tries=2)
 if c == 403: warn.append(f'règles Firebase pas à jour : republiez-les (version {RULESV}) avec rules.html')
 elif c not in (200, 404): warn.append(f'Firebase injoignable depuis la surveillance (HTTP {c})')
 
+# 3 bis. charge : temps de réponse du site, du serveur et de Firebase ; quota épuisé (scripts/charge_alertes.py)
+import charge_alertes as CH
+for nom, u in (('Le site', HOSTS[0] + '/v.json?d=' + str(now)), ('Le serveur Speed', 'https://api.speedsweida.com/health'), ('Firebase', f'{FS}/announce/now?key={KEY}')):
+    cc, ss = CH.probe(u); a1, a2 = CH.judge(nom, cc, ss); info.append(f'{nom} {ss:.1f} s')
+    if a1: crit.append(a1)
+    if a2: warn.append(a2)
+
 # 4. pic d'erreurs réelles sur la version en ligne
 tok, spike = None, ''
 if EMAIL and PW:
@@ -108,6 +115,9 @@ if tok and V:
     rows = [{k: val(v) for k, v in r['document']['fields'].items()} for r in (http('POST', FS + ':runQuery', q, tok) or []) if 'document' in r]
     bad = [r for r in rows if r.get('v') == V and not str(r.get('m', '')).startswith('write-refused')]
     devs = {r.get('dev') or r.get('sig') for r in bad}
+    b1, b2 = CH.errors(rows)
+    if b1: crit.append(b1)
+    if b2: warn.append(b2)
     info.append(f'{len(rows)} erreurs en 30 min, {len(devs)} téléphones touchés sur la version en ligne')
     if len(devs) >= SPIKE_DEVICES: spike = f'pic d’erreurs : {len(devs)} téléphones plantent sur la version {V} en 30 min'; crit.append(spike)
 elif not (EMAIL and PW): warn.append('compte Robot non configuré : pas de suivi des erreurs des téléphones')
