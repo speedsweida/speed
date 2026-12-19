@@ -33,14 +33,11 @@ Adresse : `https://teams.speed-essai.pages.dev` (code d'accès donné au propri�
 
 **A. Aujourd'hui : démonstration.** Toutes les fonctions marchent, avec des données fictives gardées sur chaque appareil. Deux téléphones ne partagent rien.
 
-**B. Version partagée entre téléphones**, environ 10 minutes, gratuit, par le propriétaire :
-1. `console.firebase.google.com` › Ajouter un projet › `speed-teams-essai` › sans Analytics, formule Spark.
-2. Authentication › activer « Adresse e-mail/Mot de passe » › Users › Add user : le compte propriétaire d'essai.
-3. Firestore Database › Créer, région Europe, mode production.
-4. Paramètres du projet › Vos applications › Web › copier `firebaseConfig`.
-5. Comptes de service › Générer une clé privée. Ne l'envoyer à personne.
-6. GitHub › Settings › Secrets and variables › Actions : `TEAMS_ESSAI_FIREBASE` (étape 4), `TEAMS_ESSAI_SA` (étape 5), `TEAMS_ESSAI_OWNER` (adresse de l'étape 2).
-7. Relancer « Speed Teams (essai) » sur la branche `essai/teams` : règles, compte et site se mettent en place seuls. Le projet de production est refusé.
+**B. Vraie base partagée : projet Firebase `speed-teams`**, séparé du projet Speed. Un seul secret GitHub, `TEAMS_ESSAI_SA` (clé du compte de service), ajouté par le propriétaire. Le workflow lit la configuration Web, fixe le propriétaire (le seul compte existant au premier passage), publie les règles dans ce projet, contrôle la protection et la synchronisation avec des comptes provisoires effacés ensuite, puis met l'essai à jour. La clé du projet Speed est refusée.
+
+- Règles de ce projet : bloc Teams seul, tout le reste est fermé (`rules.py seul`).
+- Dans ce mode, la partie 4 (lien avec les comptes Speed) est masquée.
+- Les mots « essai » et le code d'accès restent jusqu'à l'accord du propriétaire.
 
 ## 6. Consommation Firebase
 - Une seule écoute permanente : ses propres alertes non lues, coupée quand l'écran est caché. La messagerie n'écoute que la conversation ouverte.
