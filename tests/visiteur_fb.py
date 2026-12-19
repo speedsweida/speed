@@ -64,11 +64,12 @@ with sync_playwright() as p:
         while n: n, r = divmod(n, 36); s = D36[r] + s
         return s
     for i in range(60): at = now - (i + 1) * 86400000; put('orders/o' + b36(at) + 'aaaa', {'cid': 'x', 'pid': uid, 'status': 3, 'createdAt': at, 'service': 'taxi', 'from': 'soueida-centre', 'to': 'soueida-centre', 'total': 1})
-    J = "async () => { const { createStore } = await import('./js/store.js?v=h' + Date.now()); const s = window.__hs = await createStore(); window.__H = []; s.hist('orders', [['pid', '==', s.uid]], d => { window.__H = d; }); }"
-    g.goto('http://127.0.0.1:8790/?app=go'); g.wait_for_timeout(2500); g.evaluate(J); g.wait_for_timeout(5000); ok('historique : 60 commandes, rien de perdu', g.evaluate('__H.length') == 60 and g.evaluate('new Set(__H.map(x => x.id)).size') == 60, g.evaluate('__H.length'))
-    old = 'orders/o' + b36(now - 41 * 86400000) + 'aaaa'; put(old + '?updateMask.fieldPaths=total', {'total': 77}); g.goto('http://127.0.0.1:8790/?app=go'); g.wait_for_timeout(2500); g.evaluate(J); g.wait_for_timeout(5000)
+    VIDE = 'http://127.0.0.1:8790/css/style.css'   # même site, sans l'appli : une seule connexion Firebase par page
+    J = "async () => { const { createStore } = await import('/js/store.js?v=h'); const s = window.__hs = await createStore(); window.__H = []; s.hist('orders', [['pid', '==', s.uid]], d => { window.__H = d; }); }"
+    g.goto(VIDE); g.evaluate(J); g.wait_for_timeout(5000); ok('historique : 60 commandes, rien de perdu', g.evaluate('__H.length') == 60 and g.evaluate('new Set(__H.map(x => x.id)).size') == 60, g.evaluate('__H.length'))
+    old = 'orders/o' + b36(now - 41 * 86400000) + 'aaaa'; put(old + '?updateMask.fieldPaths=total', {'total': 77}); g.goto(VIDE); g.evaluate(J); g.wait_for_timeout(5000)
     ok('2e ouverture le même jour : toujours 60, l’ancien relu dans le téléphone (0 lecture)', g.evaluate('__H.length') == 60 and not g.evaluate('__H.some(x => x.total === 77)'), g.evaluate('__H.length'))
-    g.evaluate("Object.keys(localStorage).filter(k => k.startsWith('speed-hist:')).forEach(k => localStorage.setItem(k, JSON.stringify({ cut: 1, n: 1 })))"); g.goto('http://127.0.0.1:8790/?app=go'); g.wait_for_timeout(2500); g.evaluate(J); g.wait_for_timeout(5000)
+    g.evaluate("Object.keys(localStorage).filter(k => k.startsWith('speed-hist:')).forEach(k => localStorage.setItem(k, JSON.stringify({ cut: 1, n: 1 })))"); g.goto(VIDE); g.evaluate(J); g.wait_for_timeout(5000)
     ok('le lendemain : une correction faite sur une vieille commande arrive', g.evaluate('__H.some(x => x.total === 77)') and g.evaluate('__H.length') == 60)
     ok('aucune erreur', not errs, errs)
     b.close()

@@ -84,7 +84,7 @@ t('confirmation e-mail sent after the change', htmlOf(last().data).includes('ØªÙ
 t('reset code cannot be used twice', s === 400 && (await signIn('amal@exemple.com', 'nouveau-mdp'))[0] === 200, [s, j]);
 const b2 = S.mails.length; [s, j] = await call('/r/start', { email: '0991234567@tel.speed-sy.app' }, { ip: '10.1.0.2' });
 t('phone accounts: same neutral answer, no e-mail', s === 200 && S.mails.length === b2, [s, j]);
-let lim = 0; for (let i = 0; i < 12; i++) { const [x] = await call('/r/start', { email: 'x' + i + '@exemple.com' }, { ip: '10.9.9.9' }); if (x === 429) lim++; }
+let lim = 0; for (let i = 0; i < LIM.ipStart + 2; i++) { const [x] = await call('/r/start', { email: 'x' + i + '@exemple.com' }, { ip: '10.9.9.9' }); if (x === 429) lim++; }
 t('automated attempts from one address are blocked', lim >= 2, lim);
 [s, j] = await call('/r/start', { email: 'amal@exemple.com' }, { origin: 'https://pirate.example', ip: '10.1.0.5' });
 t('calls from another website refused', s === 403);
