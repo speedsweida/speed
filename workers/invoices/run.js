@@ -40,6 +40,9 @@ export function restIO(env, f) {
       for (const x of await r.json()) { if (x.found) out[pathOf(x.found.name)] = docOf(x.found); else if (x.missing) out[pathOf(x.missing)] = null; }
       return out;
     },
+    // nombre de documents, sans les lire (1 lecture pour 1 000)
+    async count(coll, where) { const r = await f(base + ':runAggregationQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: coll }], where: { compositeFilter: { op: 'AND', filters: where.map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } })) } } }, aggregations: [{ alias: 'n', count: {} }] } }) });
+      if (!r.ok) throw new Error('compte ' + r.status); const j = await r.json(), x = (Array.isArray(j) ? j : [j]).find(y => y.result); return x ? +dec(x.result.aggregateFields.n) || 0 : 0; },
     // q : { coll, where: [[champ, op, valeur]], order: [champ…, '__name__'], after: [valeurs…], limit }
     async query(q) {
       const W = (q.where || []).map(([fp, op, v]) => ({ fieldFilter: { field: { fieldPath: fp }, op: OPS[op], value: enc(v) } }));

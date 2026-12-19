@@ -10,6 +10,7 @@ export function mem(seed) {
       let L = [...M].filter(([p, e]) => p.startsWith(q.coll + '/') && (q.where || []).every(w => ok(e.d, w))).map(([p, e]) => rd(p, e));
       const O = q.order || ['__name__'], key = d => O.map(k => k === '__name__' ? d.id : d[k]), cmp = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; };
       L.sort((a, b) => cmp(key(a), key(b))); if (q.after) L = L.filter(d => cmp(key(d), q.after) > 0); return L.slice(0, q.limit || 100); },
+    async count(c, W) { cnt.q++; return [...M].filter(([p, e]) => p.startsWith(c + '/') && W.every(w => ok(e.d, w))).length; },
     async commit(W) { cnt.q++; if (io.hook) { const h = io.hook; io.hook = null; await h(); }
       const seen = new Set(); for (const w of W) { if (seen.has(w.path)) throw new Error('double écriture ' + w.path); seen.add(w.path); const e = M.get(w.path); if (w.pre && ((w.pre.exists === false && e) || (w.pre.updateTime && (!e || e.v !== w.pre.updateTime)))) throw Object.assign(new Error('refus'), { status: 409 }); }
       if (io.cut) { io.cut = false; throw new Error('coupure'); }
