@@ -1339,7 +1339,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('v31: finance alone gives no right on a closed order amount', zf.doc('orders/cl3').update({ total: 1 }), false); }
 { // droits « règlements » et « sauvegarde » : le propriétaire peut les donner, lui seul
   const gr = (u, n) => { const f = env.authenticatedContext(u).firestore(), b = f.batch(), at = Date.now() + n; b.set(f.doc('admins/zperm' + n), { role: 'staff', active: true, perms: { setok: true, setpay: true, backup: true }, updAt: at }); b.set(f.doc('teamlog/zperm' + n + '_' + at), { uid: 'zperm' + n, by: u, at, act: 'create' }); return b.commit(); };
-  await env.withSecurityRulesDisabled(async c => { await c.firestore().doc('admins/boss').set({ role: 'owner', active: true }, { merge: true }); await c.firestore().doc('admins/zz9').set({ role: 'staff', active: true, perms: { finance: true, settings: true } }); });
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore(); await d.doc('admins/boss').set({ role: 'owner', active: true }, { merge: true }); await d.doc('admins/zz9').set({ role: 'staff', active: true, perms: { finance: true, settings: true } }); });
   await t('owner grants the settlement and backup rights', gr('boss', 1), true); await t('an employee cannot grant them', gr('zz9', 2), false); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
