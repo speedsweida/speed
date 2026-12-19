@@ -38,13 +38,13 @@ export function baseLayers(m) {
     plan: L.tileLayer(TILES.url, { maxZoom: TILES.maxZoom, attribution: TILES.attribution })
   };
   // fond de carte en panne (6 carrés refusés de suite, réseau présent) : l'autre fond prend le relais, sans changer le choix de la personne
-  const swap = { sat: 'plan', plan: 'sat' }, bad = { sat: 0, plan: 0 }; let shown = STYLE;
-  Object.entries(L3).forEach(([k, g]) => (g.getLayers ? g.getLayers().slice(0, 1) : [g]).forEach(x => { x.on('tileload', () => { bad[k] = 0; }); x.on('tileerror', () => { if (++bad[k] < 6 || shown !== k || navigator.onLine === false || bad[swap[k]] >= 6) return; m.removeLayer(L3[k]); shown = swap[k]; L3[shown].addTo(m); m.getContainer().dataset.sty = shown; }); }));
+  const swap = { sat: 'plan', plan: 'sat' }, bad = { sat: 0, plan: 0 }; let shown = STYLE, relabel = () => {};
+  Object.entries(L3).forEach(([k, g]) => (g.getLayers ? g.getLayers().slice(0, 1) : [g]).forEach(x => { x.on('tileload', () => { bad[k] = 0; }); x.on('tileerror', () => { if (++bad[k] < 6 || shown !== k || navigator.onLine === false || bad[swap[k]] >= 6) return; m.removeLayer(L3[k]); shown = swap[k]; L3[shown].addTo(m); m.getContainer().dataset.sty = shown; relabel(); }); }));
   L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE;
   const ICO = { sat: '🛰️', plan: '🗺️' };
   const C = L.Control.extend({ options: { position: 'bottomleft' }, onAdd() {
     const b = L.DomUtil.create('button', 'mapsw'); b.type = 'button'; b.title = 'Satellite / Plan';
-    const nx = () => STY[(STY.indexOf(STYLE) + 1) % STY.length]; b.textContent = ICO[nx()];
+    const nx = () => STY[(STY.indexOf(shown) + 1) % STY.length]; b.textContent = ICO[nx()]; relabel = () => { b.textContent = ICO[nx()]; }; // selon le fond réellement affiché (relais compris)
     L.DomEvent.disableClickPropagation(b);
     b.onclick = () => { m.removeLayer(L3[shown]); STYLE = nx(); shown = STYLE; bad[STYLE] = 0; try { localStorage.setItem('osgo-map', STYLE); } catch (e) {} L3[STYLE].addTo(m); m.getContainer().dataset.sty = STYLE; b.textContent = ICO[nx()]; };
     return b; } });
