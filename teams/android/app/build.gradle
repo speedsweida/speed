@@ -1,0 +1,12 @@
+// Speed Teams pour Android : ouvre teams.speedsweida.com en plein écran (Trusted Web Activity). Même base et même compte que le navigateur.
+// Projet à part : rien de partagé avec app-android (les cinq applis Speed), sauf la clé de signature, lue dans les secrets GitHub.
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.speedsweida.teams'
+    compileSdk 37
+    defaultConfig { applicationId 'com.speedsweida.teams'; minSdk 26; targetSdk 37; versionCode((System.getenv('TEAMS_BUILD') ?: '1') as int); versionName '1.0.' + (System.getenv('TEAMS_BUILD') ?: '1') }
+    signingConfigs { release { storeFile file(System.getenv('SPEED_KEYSTORE') ?: 'absent.keystore'); storePassword System.getenv('SPEED_KEYSTORE_PASSWORD'); keyAlias System.getenv('SPEED_KEY_ALIAS') ?: 'speed'; keyPassword System.getenv('SPEED_KEYSTORE_PASSWORD') } }
+    buildTypes { release { signingConfig signingConfigs.release; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0' }

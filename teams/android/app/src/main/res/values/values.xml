@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="blue">#0a55d9</color><color name="nav">#ffffff</color><color name="navd">#0b1224</color>
+  <string name="asset_statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://teams.speedsweida.com\" } }]</string>
+  <style name="Teams" parent="android:Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/blue</item><item name="android:statusBarColor">@color/blue</item></style>
+</resources>
