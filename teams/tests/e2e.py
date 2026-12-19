@@ -125,7 +125,7 @@ def run(p):
     T(D).go('cal').a('evNew').f(title='اجتماع', mem=[sid]).send(); ok('calendrier : événement partagé', 'اجتماع' in T(A).go('cal').txt()); ok('calendrier : privé pour les autres', 'اجتماع' not in T(L).go('cal').txt())
     # ---------- hors connexion ----------
     if EMU:
-        L.go('work'); L.c.set_offline(True); L.g.wait_for_selector('#net.off'); L.a('logAct', 'visit').f(note='زيارة بدون إنترنت').send(); L.g.wait_for_selector('#net.off:has-text("1")'); ok('sans réseau : saisie gardée et annoncée', True); assert 'بدون إنترنت' not in O.go('team/' + lid).txt(); L.c.set_offline(False); wf(L.g, "!document.querySelector('#net').className", timeout=60000); O.g.wait_for_timeout(500); O.a and O.g.evaluate("location.reload()"); O.g.wait_for_selector('#pg .acts'); ok('retour du réseau : envoyée seule, visible par la direction', 'زيارة بدون إنترنت' in O.txt())
+        L.go('work'); L.c.set_offline(True); L.g.wait_for_selector('#net.off'); L.a('logAct', 'visit').f(note='زيارة بدون إنترنت').send(); L.g.wait_for_selector('#net.off:has-text("1")'); ok('sans réseau : saisie gardée et annoncée', True); assert 'بدون إنترنت' not in O.go('team/' + lid).txt(); L.c.set_offline(False); wf(L.g, "!document.querySelector('#net').className", timeout=60000); O.g.wait_for_timeout(500); O.a and O.g.evaluate("location.reload()"); O.g.wait_for_selector('#pg .tln'); ok('retour du réseau : envoyée seule, visible par la direction', 'زيارة بدون إنترنت' in O.txt())
     # ---------- parcours simple : visite en 3 gestes, fin de journée, validation en un seul endroit ----------
     T(L).go('home'); n0 = None
     if L.g.locator('[data-a=clock]').count(): L.a('clock', 'start'); L.g.wait_for_selector('.hm.on')
