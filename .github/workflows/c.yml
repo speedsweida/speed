@@ -1,0 +1,17 @@
+name: Contrôle règles (branche de travail)
+on: { push: { branches: ["check/regles-finale"] } }
+permissions: { contents: read }
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: |
+          git worktree add -q ../prod 25e6dbd; cp firestore.rules ../prod/firestore.rules; cd ../prod/tests; npm install --no-audit --no-fund > /dev/null
+          for x in rules push_flow invoices_flow contracts_flow dispatch_flow topup_flow security_flow; do echo "=== en ligne / v31 $x"; npx firebase emulators:exec --only firestore,auth --project speed-test "node $x.test.mjs" > o.txt 2>&1; grep "^✗\|✘\|OK, \|réussis" o.txt | cut -c1-260; done
