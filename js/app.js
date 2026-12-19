@@ -623,7 +623,8 @@ function renderClientForm() {
   pb[0].textContent = myPos ? t('pickSet', t('nearP', nm($('#from').value))) : onlyFrom ? t('pickPlace') : t('pickFrom');
   pb[1].textContent = toPin ? t('pickSet', t('nearP', nm($('#to').value))) : t('pickTo');
   pb[0].classList.toggle('set', !!myPos); pb[1].classList.toggle('set', !!toPin);
-  if (!mapHooked) { mapHooked = true; getMap('cmap').m.on('click', e => setPin(e.latlng.lat, e.latlng.lng)); }
+  const mapOn = !$('#cform').hidden && !$('#cgen').hidden; // carte créée seulement quand elle est visible (avant : dès l'accueil, ~25 images de carte téléchargées pour rien)
+  if (mapOn && !mapHooked) { mapHooked = true; getMap('cmap').m.on('click', e => setPin(e.latlng.lat, e.latlng.lng)); }
   $('#cbiz').hidden = svc !== 'biz'; $('#cveh').hidden = !VEHQ(svc);
   const np = nearPros(q.a, S.s).filter(p => vehOk(p, { nveh: VEHQ(svc) ? +$('#nveh').value : 0 })), n = np.length;
   $('#cnear').innerHTML = `<span class="dot ${n ? 'on' : ''}"></span><span>${esc(n ? t('nearN', n, nm(q.from)) : t('nearNone'))}</span>`;
@@ -652,7 +653,7 @@ function renderClientForm() {
     $('#cpay').innerHTML = `<b>${esc(t('payT'))}</b><div class="seg wide"><button type="button" data-pay="cash" aria-pressed="${payM === 'cash'}">${esc(t('payCash'))}</button><button type="button" data-pay="wallet" aria-pressed="${payM === 'wallet'}" ${low ? 'disabled' : ''}>${esc(t('payWal', '$' + (b / 100).toFixed(2)))}</button></div><p class="note">${esc(low && need > 0 ? t('payLow') : payM === 'wallet' ? t('payWalN') : '')}</p>`; }
   $('#csend').disabled = (svc === 'food' && !q.sub) || (!job && svc !== 'food' && q.from === q.to && !myPos && !toPin) || (job && !$('#jtitle').value.trim()) || (svc === 'biz' && !$('#bizn').value.trim());
   const lab = (p, id, gps) => ({ lat: p.lat, lon: p.lon, label: gps ? '📍 ' + nm(id) : nm(id) });
-  draw(getMap('cmap'), { from: lab(q.a, q.from, myPos && svc !== 'food'), to: q.to !== q.from || (toPin && q.b === toPin) ? lab(q.b, q.to, q.b === toPin) : null, route: q.rt.line, dots: np.map(prosPos), fitPad: [50, 30, 30, 30] }, (pinFrozen ? viewKey : (viewKey = [svc, q.from, q.to, myPos && myPos.lat, q.rt.real].join('|'))));
+  if (mapOn) draw(getMap('cmap'), { from: lab(q.a, q.from, myPos && svc !== 'food'), to: q.to !== q.from || (toPin && q.b === toPin) ? lab(q.b, q.to, q.b === toPin) : null, route: q.rt.line, dots: np.map(prosPos), fitPad: [50, 30, 30, 30] }, (pinFrozen ? viewKey : (viewKey = [svc, q.from, q.to, myPos && myPos.lat, q.rt.real].join('|'))));
   GH.nav();
 }
 const avImg = (src, name) => typeof src === 'string' && src.startsWith('data:image/') ? `<img class="av" src="${esc(src)}" alt="">` : `<span class="av" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;

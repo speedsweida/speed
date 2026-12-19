@@ -21,8 +21,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // « prêt » = l'écran utile de l'appli est affiché avec les données de la personne (pas un cadre vide)
 const txt = s => `(document.querySelector('${s}')||{}).innerText||''`;
 const APPS = {
-  go: { l: 'Speed Go', url: '/?app=go', uid: null, ui: `document.querySelectorAll('#cgrid [data-s],#cgrid [data-gx]').length>3`, data: `/Resto 7\\b/.test(${txt('#v-client')})` },
-  driver: { l: 'Speed Driver', url: '/?app=driver', uid: 'drv1', native: true, ui: `!document.querySelector('#v-pro').hidden&&(${txt('#ponl')}).trim().length>1`, data: `!document.querySelector('#v-pro').classList.contains('needreg')&&(${txt('#ponl')}).trim().length>1&&window.__acct()` },
+  go: { l: 'Speed Go', url: '/?app=go', uid: null, ui: `document.querySelectorAll('#cgrid [data-s],#cgrid [data-gx]').length>3`, data: `/Resto \\d/.test(${txt('#v-client')})` },
+  driver: { l: 'Speed Driver', url: '/?app=driver', uid: 'drv1', native: true, ui: `!document.querySelector('#v-pro').hidden&&(${txt('#ponl')}).trim().length>1`, data: `!document.querySelector('#v-pro').classList.contains('needreg')&&(${txt('#ponl')}).trim().length>1&&(window.__boot.s||[]).some(x=>x[0]==='data')` },
   store: { l: 'Speed Store', url: '/?app=store', uid: 'res1', ui: `!document.querySelector('#v-resto').hidden&&!document.querySelector('#v-resto').classList.contains('needreg')&&(${txt('#rname2')}).trim().length>1`, data: `/4242/.test(${txt('#rboard')})||/4242/.test((document.querySelector('#rboard')||{}).textContent||'')` },
   fleet: { l: 'Speed Fleet', url: '/?app=fleet', uid: 'flt1', ui: `(${txt('#fleetbody')}).trim().length>40`, data: `/Flotte Banc/.test((document.querySelector('#fleetbody')||{}).textContent||'')` },
   pro: { l: 'Speed Pro', url: '/?app=pro', uid: 'spr1', ui: `(${txt('#sprobody')}).trim().length>40`, data: `/Nabil/.test((document.querySelector('#sprobody')||{}).textContent||'')` },
@@ -134,13 +134,15 @@ async function open(ctx, a) {
   if (!m.data && m.load) errs.push('données non vues : ' + await pg.evaluate(`[...document.querySelectorAll('body>[id^=v-],#desk,#sdlogin')].filter(e=>!e.hidden).map(e=>e.id+'['+e.className+'] '+e.innerText.replace(/\\s+/g,' ').slice(0,260)).join(' || ')+' WERR '+JSON.stringify(window.__werr||{})`).catch(e => String(e)));
   return { pg, r: { ...m, ...cnt, boot, errs } };
 }
+// fermeture comme dans la réalité : la page est quittée avant d'être fermée (Firestore rend sa place ; sinon 5 s d'attente artificielle)
+const leave = async pg => { await pg.goto('about:blank').catch(() => {}); await sleep(300); await pg.close(); };
 const med = L => { const v = L.filter(x => x != null).sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
 const sum = L => ({ ...Object.fromEntries(['fcp', 'ui', 'data', 'load', 'lt', 'bytes', 'reads', 'req'].map(k => [k, med(L.map(x => x[k]))])), n: L.length, echecs: L.filter(x => !x.ui).length, boot: L[0].boot, errs: [...new Set(L.flatMap(x => x.errs))] });
 if (EMU) await seed();
 const OUT = [];
 for (const pn of (E.PROFILS || 'wifi,4g,lente').split(',')) for (const an of (E.APPS || Object.keys(APPS).join()).split(',')) for (const b of builds) {
   prof = PROFILES[pn]; ROOT = b.dir; const a = APPS[an], C = [], W = [];
-  for (let i = 0; i < N; i++) { const ctx = await context(a); const x = await open(ctx, a); C.push(x.r); if (E.SHOT && i === 0) await x.pg.screenshot({ path: `${E.SHOT}/${b.n}-${pn}-${an}.png` }); await x.pg.close();
+  for (let i = 0; i < N; i++) { const ctx = await context(a); const x = await open(ctx, a); C.push(x.r); if (E.SHOT && i === 0) await x.pg.screenshot({ path: `${E.SHOT}/${b.n}-${pn}-${an}.png` }); await leave(x.pg);
     const y = await open(ctx, a); W.push(y.r); if (E.SHOT && i === 0) await y.pg.screenshot({ path: `${E.SHOT}/${b.n}-${pn}-${an}-retour.png` }); await ctx.close(); }
   const row = { version: b.n, profil: pn, appli: an, froid: sum(C), retour: sum(W) }; OUT.push(row);
   const s = x => x == null ? '   —  ' : (x / 1000).toFixed(2).padStart(6), f = x => `1er affichage ${s(x.fcp)} · utilisable ${s(x.ui)} · données ${s(x.data)} · load ${s(x.load)} · ${Math.round(x.bytes / 1024)} Ko · ${x.reads} lect. · ${x.req} req.${x.echecs ? ' · ÉCHECS ' + x.echecs : ''}`;

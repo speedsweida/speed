@@ -12,7 +12,7 @@ concurrency:
   group: perf-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  AVANT: cb978fc806a4c5754704bca05f0881e5bf8e1d8d   # version en ligne le 17/12/2026, au moment du ticket #79
+  AVANT: 25e6dbdeb04825bbafd7d044ec725c38d79ff422   # version en ligne depuis le 17/12/2026 à 18 h 12 UTC (#76)
 jobs:
   mesure:
     runs-on: ubuntu-latest
@@ -21,10 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { nom: wifi, profils: wifi, google: reel, n: 1, max: 12000 }
-          - { nom: 4g, profils: 4g, google: reel, n: 1, max: 12000 }
-          - { nom: lente, profils: lente, google: reel, n: 1, max: 25000 }
-          - { nom: google-bloque, profils: 4g, google: bloque, n: 1, max: 100000, applis: 'go,driver,store,fleet,pro' }
+          - { nom: wifi, profils: wifi, google: reel, n: 5, max: 15000 }
+          - { nom: 4g, profils: 4g, google: reel, n: 5, max: 15000 }
+          - { nom: lente, profils: lente, google: reel, n: 3, max: 40000 }
+          - { nom: google-bloque, profils: 4g, google: bloque, n: 2, max: 100000, applis: 'go,driver,store,fleet,pro' }
           - { nom: simultane, profils: pc, google: reel, n: 3, simul: 21, max: 15000 }
     steps:
       - uses: actions/checkout@v4

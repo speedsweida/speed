@@ -135,10 +135,10 @@ for root, _, files in os.walk(out):
         m = re.search(r'<script type="module" src="(js/(?:app|supportapp)\.js\?v=\w+)"', t)
         if not m or 'rel="modulepreload"' in t: continue
         deps = static_graph(m.group(1))
-        links = ''.join(f'<link rel="modulepreload" href="{d}">' for d in [m.group(1)] + deps)
-        # Firebase : demandé dès la lecture de la page (avant : seulement après le téléchargement ET l'exécution de app.js), en priorité
-        # basse pour laisser passer l'interface ; connexions vers Google ouvertes d'avance (aucune donnée, aucune lecture Firebase)
-        links += ''.join(f'<link rel="modulepreload" href="js/vendor/firebase/firebase-{x}.js" fetchpriority="low">' for x in ('app', 'auth', 'firestore'))
+        links = f'<link rel="modulepreload" href="{m.group(1)}" onload="window.__fbp&amp;&amp;__fbp()">' + ''.join(f'<link rel="modulepreload" href="{d}">' for d in deps)
+        # Firebase : demandé dès que app.js est arrivé, sans attendre son exécution. Pas plus tôt : en réseau lent, il prenait le débit de
+        # l'interface. Connexions vers Google ouvertes d'avance (aucune donnée envoyée, aucune lecture Firebase)
+        links = ('<script>window.__fbp=function(){window.__fbp=null;["app","auth","firestore"].forEach(function(x){var l=document.createElement("link");l.rel="modulepreload";l.href="js/vendor/firebase/firebase-"+x+".js";document.head.appendChild(l)})}</script>') + links
         links += ''.join(f'<link rel="preconnect" href="https://{h}.googleapis.com" crossorigin>' for h in ('identitytoolkit', 'firestore'))
         if f == 'index.html':  # module propre à l'appli ouverte (Store, Fleet, Pro, Driver ; administration sur un appareil de l'équipe)
             src = open(os.path.join(out, m.group(1).split('?')[0]), encoding='utf-8').read()
