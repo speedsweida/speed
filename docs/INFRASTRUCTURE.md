@@ -28,5 +28,7 @@ Les quotas gratuits restent compris dans Blaze : on ne paie que le dépassement.
 ## Frein des dépenses
 50 % du budget du jour : notification. 80 % : économie. 100 % : les visiteurs sans compte n'utilisent plus que la copie Cloudflare. Commandes, paiements, attribution, suivi, discussions et appels continuent toujours. Limite : un robot qui interroge Firebase directement, sans passer par les applis, n'est pas arrêté par ce frein ; la réponse est Firebase App Check (à activer d'abord en mode observation).
 
+Calendrier complet, projet d'essai, e-mails et App Check : `docs/LANCEMENT.md`. Sauvegardes : `docs/SAUVEGARDE.md`.
+
 ## Charge réelle
 `Actions › Charge réelle (base d'essai)`. Refuse la production, refuse une base contenant de vraies commandes, demande `oui`, s'arrête au plafond de lectures. Projet d'essai en Blaze, secrets `CHARGE_GCP_SA` et `CHARGE_WEB_KEY`.
