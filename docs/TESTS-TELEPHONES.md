@@ -92,5 +92,7 @@ Dans l'essai seulement, le propriétaire d'essai allume Speed Admin › Règleme
 | R3 | Approuver avec un employé, confirmer avec un autre et un n° fictif | Le solde baisse une seule fois, le chauffeur est prévenu |
 | R4 | Confirmer le même relevé sur deux téléphones en même temps, puis réutiliser le même n° de virement | Un seul paiement passe ; le n° déjà utilisé est refusé |
 | R4b | Corriger un paiement : demande par un employé, accord par un autre | Relevé d'origine intact, nouveau relevé « -R1 », solde rendu une seule fois. Le demandeur ne peut pas accepter |
+| R4d | Corriger un paiement en saisissant un montant plus grand, accord par un autre | La différence s'ajoute une fois à la dette ; aucun nouveau relevé |
+| R4e | Code promo payé par un restaurant, commande chez lui puis essai chez un autre | Accepté chez lui, refusé ailleurs ; réduction sur sa facture, pas sur la part du chauffeur |
 | R4c | La flotte demande à recevoir l'argent, le chauffeur accepte, puis arrête | Bénéficiaire affiché des deux côtés, retour au chauffeur après l'arrêt |
 | R5 | Éteindre l'interrupteur | Plus aucun nouveau relevé ; l'écran du solde redevient comme avant |

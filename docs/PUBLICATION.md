@@ -1,11 +1,11 @@
 # Publication de la version finale (PR #71)
 
-Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, les améliorations utiles de #77 (fermée, branche gardée), #80 (règlement hebdomadaire des chauffeurs), les corrections utiles de #41 et #65, et ce qui est déjà en ligne : Speed Go (#75), Speed Driver et fin du retrait manuel (#73, #74), repas 10 min avant (#76).
+Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule PR : #71.** Elle contient #64 à #70, #72, les améliorations utiles de #77 (fermée, branche gardée), #80 et #84 (règlement hebdomadaire des chauffeurs), les corrections utiles de #41 et #65, et ce qui est déjà en ligne : Speed Go (#75), Speed Driver et fin du retrait manuel (#73, #74), repas 10 min avant (#76).
 
 **État après publication, sans rien cocher :** attribution automatique **allumée** (comme aujourd'hui), regroupement V2 **éteint**, nouvelle formule des espèces **éteinte**, règlement hebdomadaire des chauffeurs **éteint**. Le moteur d'attribution (`workers/dispatch/auto.js`) est celui de #76, au caractère près. Les réglages enregistrés dans `config/dispatch` ne sont ni lus autrement ni réécrits.
 
 ## Avant
-- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `25e6dbd`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #41, #69, #70, #72, #77 ou #80 : même contenu.
+- Aucune autre session ne fusionne sur `main`. Si `main` a changé depuis `25e6dbd`, refaire la réunion et tous les tests d'abord. Ne pas fusionner #41, #69, #70, #72, #77, #80 ou #84 : même contenu.
 - Ne pas changer de commission entre les étapes 3 et 7.
 
 ## Ordre exact
@@ -23,7 +23,7 @@ Rien n'est publié tant que le propriétaire ne l'a pas autorisé. **Une seule P
 | 9 | Quand vous le décidez : Speed Admin › Espèces › « Activer le calcul unique ». Commandes créées ensuite seulement | propriétaire | 1 min |
 | 10 | Quand vous le décidez, séparément : Équipe et accès, donner `setok` (approuver) et `setpay` (confirmer) à deux personnes, puis Speed Admin › Règlements chauffeurs › allumer. Premier relevé le lundi suivant (`docs/REGLEMENTS-CHAUFFEURS.md`) | propriétaire | 5 min |
 
-**Pourquoi les règles passent après le site :** avec v31, un employé de flotte sans le droit « Comptes » ne lit plus les commandes complètes. Le nouveau site passe par le serveur ; l'ancien, non. Le nouveau site fonctionne aussi avec v29 : personne n'est coupé. **Entre les étapes 3 et 6, n'inviter aucun employé de flotte** (il n'y en a aucun aujourd'hui) : tant que les anciennes règles sont en ligne, elles laissent un employé lire la fiche entière, comme aujourd'hui.
+**Pourquoi les règles passent après le site :** avec v31, un employé de flotte sans le droit « Comptes » ne lit plus les commandes complètes. Le nouveau site passe par le serveur ; l'ancien, non. Le nouveau site fonctionne aussi avec v29 : personne n'est coupé. **Entre les étapes 3 et 6, n'inviter aucun employé de flotte et ne créer aucun code promo payé par un restaurant** (il n'y en a aucun aujourd'hui) : tant que les anciennes règles sont en ligne, elles laissent un employé lire la fiche entière, comme aujourd'hui.
 
 **Aucune attente de 48 h :** dès l'étape 6, les anciennes finances sont fermées aux employés et à l'équipe sans « Finances », même avant l'étape 8. L'équipe « Chauffeurs » sans « Finances » retrouve la liste des flottes après l'étape 8.
 
@@ -59,7 +59,7 @@ Depuis #74 (déjà en ligne), l'appli annonce un versement tous les 7 jours, mai
 ## Sauvegarde : droits strictement nécessaires
 - Le droit `backup` ne permet que de **lire**, et seulement les collections qu'aucun compte ne pouvait lister (équipe et journal, comptes supprimés, invitations, notifications, empreintes des codes, appels, compteurs, photos des menus). Aucune écriture. Pour le retirer : même fiche, `backup` = false.
 - Le fichier est chiffré (AES-256) ; la clé reste chez le propriétaire. Le mot de passe du Robot donne désormais accès à plus de données : le changer en cas de doute.
-- La lecture se fait page par page : ce n'est pas une photo instantanée de toute la base. La faire à une heure creuse ; une commande modifiée pendant ces 2 minutes peut apparaître dans l'état d'avant ou d'après.
+- Toutes les lectures demandent l'état de la base **au même instant** (`readTime`). Si Firebase le refuse, la sauvegarde avant publication échoue clairement. Vérifié avec un faux serveur, pas encore sur le vrai Firebase : l'étape 1 le montrera (« Instantané : … »).
 
 ## Surveillance
 La surveillance existante reste active (contrôle automatique et retour automatique du site si une appli ne démarre plus). Entre 3 et 6, elle signale « règles pas à jour » : c'est normal. Pendant 48 h, regarder aussi le quota Firebase.
