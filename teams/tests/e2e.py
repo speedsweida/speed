@@ -68,6 +68,8 @@ def run(p):
         rest('accounts', {'localId': OW, 'email': 'maher@e2e.test', 'password': 'Owner-pass-1'}, 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/%s/' % PID); rest('admins/' + OW, fv({'role': 'owner', 'active': True}), method='PATCH')
         rest('restos/restoE2E', fv({'name': 'مطعم الأصالة', 'phone': '0933123456', 'status': 'pending', 'open': False}), method='PATCH'); rest('onb/restoE2E', fv({'uid': 'restoE2E', 'st': 'sent', 'curNo': 'SPD-1'}), method='PATCH')
         O.g.fill('#em', 'maher@e2e.test'); O.g.fill('#pw', 'faux'); O.g.click('#lg [type=submit]'); O.g.wait_for_selector('#lg .err:not(:empty)'); ok('mauvais mot de passe refusé', True); O.login('maher@e2e.test', 'Owner-pass-1'); ok('propriétaire : premier accès, fiche et espaces créés', True); acc = {}
+        for h, x in (('chat', 'cGr'), ('chat', 'cDm'), ('home', 'tNew')): O.go(h).a(x); O.g.wait_for_selector('#sheet [data-a=uNew]'); O.g.click('#sheet header [data-a=close]')
+        ok('seul dans l’équipe : message clair et bouton « ajouter un employé »', True)
         for nm, em, role in [('Rana', 'rana@e2e.test', 'director'), ('Samer', 'samer@e2e.test', 'employee'), ('Layla', 'layla@e2e.test', 'employee')]:
             O.go('team').a('uNew').f(name=nm, email=em, phone='0999', role=role).send(); pw = O.g.wait_for_selector('#npw').inner_text(); acc[nm] = (em, pw); O.g.click('#sheet [data-a=close]')
         ok('comptes directeur et employés créés', True); O.go('team').a('uNew').f(name='Double', email='samer@e2e.test'); ok('adresse déjà utilisée refusée', O.refused())

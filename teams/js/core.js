@@ -64,6 +64,9 @@ export const sheetClosed = () => { const f = closeFx; closeFx = null; $('#sheet'
 act.close = closeSheet;
 export const ask = (title, txt, yes, o = {}) => new Promise(r => { let v = false; sheet(title, `<p class="lead">${esc(txt)}</p>${o.reason ? `<label class="f"><span>${esc(o.reason)}</span><textarea id="askr" rows="3" maxlength="500"></textarea></label>` : ''}<div class="row end">${btn('close', t('cancel'))}${btn('_yes', yes, { c: o.bad ? 'bad' : 'pri' })}</div>`, { onClose: () => r(v) }); act._yes = () => { const x = $('#askr'); if (x && o.need && !x.value.trim()) return toast(t('eReq'), 1); v = x ? x.value.trim() || true : true; closeSheet(); }; });
 
+/** Équipe relue avant de choisir quelqu'un ; si personne d'autre n'existe, l'écran le dit et propose d'ajouter un employé */
+export async function others(f = u => u.id !== X.me.id) { await loadUsers().catch(() => {}); const L = team().filter(f); if (!L.length) sheet(t('noTeam'), `<p class="lead">${esc(t(can('team') ? 'noTeamA' : 'noTeamB'))}</p>${can('team') ? `<button type="button" class="b pri big" data-a="uNew">${ic('team')}<span>${esc(t('addE'))}</span></button>` : ''}`); return L; }
+
 // ---------- formulaires : brouillon gardé sur l'appareil à chaque frappe, jusqu'à l'envoi ----------
 const dk = k => 'tmd_' + X.me.id + '_' + k;
 export function field(f, v) {
