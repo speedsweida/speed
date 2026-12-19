@@ -24,6 +24,8 @@ jobs:
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_KEY_ID: ${{ secrets.R2_KEY_ID }}
       R2_SECRET: ${{ secrets.R2_SECRET }}
+      COFFRE_REPO: ${{ secrets.COFFRE_REPO }}
+      COFFRE_TOKEN: ${{ secrets.COFFRE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Sauvegarder (lecture seule, chiffré)
@@ -71,4 +73,4 @@ jobs:
           npx firebase emulators:exec --only firestore --project speed-restore "python3 ../scripts/restore_backup.py $F && node migration.test.mjs copie"
       - if: always() && steps.prive.outputs.perdue == '1'
         name: Conservation (échec si la sauvegarde complète n'est gardée nulle part)
-        run: echo "::error::Sauvegarde complète lue et testée, mais NON CONSERVÉE, l'espace privé R2 n'est pas configuré (docs/SAUVEGARDE.md). Ne pas publier sur cette base." && exit 1
+        run: echo "::error::Sauvegarde complète lue et testée, mais NON CONSERVÉE, l'espace privé n'est pas configuré (docs/SAUVEGARDE.md). Ne pas publier sur cette base." && exit 1

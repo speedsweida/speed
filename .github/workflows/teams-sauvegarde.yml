@@ -1,0 +1,48 @@
+# Speed Teams : sauvegarde automatique, chiffrée, restaurée chaque nuit dans une base isolée. Projet Firebase, clé et dossier propres à Speed Teams : rien de Speed n'est lu.
+# Lancé par workers/minuteur (2 h 10 UTC). Scripts pris dans la branche de Speed Teams. Jamais de fichier dans ce dépôt public.
+name: Sauvegarde Speed Teams
+on:
+  schedule:
+    - cron: '10 2 * * *'
+  workflow_dispatch:
+    inputs:
+      branche: { description: 'Branche de Speed Teams', default: 'service/speed-teams' }
+permissions:
+  contents: read
+concurrency: { group: teams-sauvegarde }
+jobs:
+  sauvegarde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.branche || 'service/speed-teams' }}", path: t }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Lire toute la base (lecture seule) et chiffrer
+        env:
+          TEAMS_BACKUP_SA: ${{ secrets.TEAMS_BACKUP_SA }}
+          K: ${{ secrets.TEAMS_BACKUP_KEY }}
+        run: |
+          [ -n "$TEAMS_BACKUP_SA" ] && [ -n "$K" ] || { echo "::error::secrets TEAMS_BACKUP_SA et TEAMS_BACKUP_KEY à créer (docs/SAUVEGARDE.md)"; exit 1; }
+          [ -f t/teams/scripts/backup.mjs ] || { echo "::error::backup.mjs absent de cette branche"; exit 1; }
+          umask 077; node t/teams/scripts/backup.mjs "$RUNNER_TEMP/t.json"; F="$RUNNER_TEMP/teams-$(date -u +%F).enc"
+          gzip -c "$RUNNER_TEMP/t.json" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:K -out "$F"; rm -f "$RUNNER_TEMP/t.json"; echo "F=$F" >> $GITHUB_ENV
+      - name: Restaurer dans une base isolée et tout comparer
+        env: { K: "${{ secrets.TEAMS_BACKUP_KEY }}" }
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:K -in "$F" | gunzip > "$RUNNER_TEMP/r.json"
+          cd t/tests && npm ci --no-audit --no-fund > /dev/null && npx firebase emulators:exec --only firestore --project speed-teams-restore "node ../teams/scripts/restore.mjs $RUNNER_TEMP/r.json speed-teams-restore"; S=$?; rm -f "$RUNNER_TEMP/r.json"; exit $S
+      - name: Conserver dans l'espace privé
+        env:
+          R2_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_KEY_ID: ${{ secrets.R2_KEY_ID }}
+          R2_SECRET: ${{ secrets.R2_SECRET }}
+          COFFRE_REPO: ${{ secrets.COFFRE_REPO }}
+          COFFRE_TOKEN: ${{ secrets.COFFRE_TOKEN }}
+        run: |
+          bash scripts/stockage_prive.sh "$F" teams || { echo "::error::sauvegarde vérifiée mais NON CONSERVÉE : espace privé à configurer (docs/SAUVEGARDE.md)"; exit 1; }

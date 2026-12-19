@@ -18,6 +18,7 @@ export function plan(d) {
   if (m < 30) L.push(['robot.yml', null]);
   if (h === 1 && m >= 30) L.push(['backup.yml', null]);
   if (d.getUTCDay() === 0 && h === 3 && m < 30) L.push(['backup.yml', { tout: '1' }]); // dimanche : toute la base et tous les documents, restaurée dans une base isolée
+  if (h === 2 && m < 30) L.push(['teams-sauvegarde.yml', null]); // Speed Teams : base et clé séparées
   if (h === 2 && m >= 30) L.push(['monitor.yml', { mode: 'nuit', source: 'minuteur' }]);
   return L;
 }
