@@ -3,7 +3,7 @@
 #   python3 teams/tests/e2e.py emu  <site>   vrai SDK Firebase + émulateurs Auth et Firestore + règles Speed réunies (lancé par GitHub Actions)
 import io, json, os, re, struct, subprocess, sys, time, urllib.request, zipfile, zlib
 from playwright.sync_api import sync_playwright
-MODE, SITE = sys.argv[1], sys.argv[2]; EMU = MODE == 'emu'; HERE = os.path.dirname(os.path.abspath(__file__)); B = 'http://127.0.0.1:8791/'; PID = 'speed-teams-e2e'; OW = 'ownerE2Eteams0000000000000001'
+MODE, SITE = sys.argv[1], sys.argv[2]; EMU = MODE == 'emu'; ALONE = EMU and os.environ.get('ALONE') == '1'; HERE = os.path.dirname(os.path.abspath(__file__)); B = 'http://127.0.0.1:8791/'; PID = 'speed-teams-e2e'; OW = 'ownerE2Eteams0000000000000001'
 srv = subprocess.Popen([sys.executable, HERE + '/serve.py', SITE, '8791', '0' if EMU else '1']); time.sleep(1); N = [0]; ERR = []
 def ok(m, c, d=''):
     if not c: raise AssertionError(f'{m} {d}')
@@ -111,7 +111,8 @@ def run(p):
     for per in 'dmx': D.a('hPer', per); D.g.wait_for_timeout(500); assert D.g.locator('.stats').count()
     ok('filtres de période', True)
     # ---------- lien avec un compte Speed ----------
-    if EMU:
+    if ALONE: ok('projet séparé : aucun accès proposé aux comptes Speed', O.go('crm/' + pid).g.locator('[data-a=spFind]').count() == 0)
+    elif EMU:
         O.go('crm/' + pid).a('spFind'); O.g.locator('[data-a=spSet]').first.click(); O.g.wait_for_selector('[data-a=spRef]'); t = O.txt(); ok('compte Speed retrouvé par téléphone et relié', 'SPD-1' in t, t[:600]); ok('compte non activé par Speed Admin : dossier pas « actif »', O.g.locator('.ph .tag.s-active').count() == 0)
         rest('restos/restoE2E?updateMask.fieldPaths=status', fv({'status': 'approved'}), method='PATCH'); O.a('spRef'); O.g.wait_for_selector('.ph .tag.s-active'); ok('activé dans Speed Admin → partenaire actif', True); ok('compte Speed jamais modifié par Speed Teams', rest('restos/restoE2E')['fields'].keys() == {'name', 'phone', 'status', 'open'} or set(rest('restos/restoE2E')['fields']) == {'name', 'phone', 'status', 'open'})
     # ---------- messages ----------

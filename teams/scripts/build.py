@@ -6,9 +6,9 @@
 import hashlib, json, os, re, shutil, subprocess, sys, time
 T = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); R = os.path.dirname(T); out, mode = os.path.abspath(sys.argv[1]), sys.argv[2]
 PROD = ['osgo-soueida', 'api.speedsweida.com', 'topup.speedsweida.com', '463208514442', 'AIzaSyBj2JmKFIIzfe', 'gestion-be34863c']
-src = open(R + '/js/config.js', encoding='utf-8').read(); fb, owner = {'apiKey': ''}, ''
+src = open(R + '/js/config.js', encoding='utf-8').read(); fb, owner, alone = {'apiKey': ''}, '', False
 if mode == 'test':
-    C = json.load(open(sys.argv[3], encoding='utf-8')); fb, owner = C['firebase'], C['owner_uid']
+    C = json.load(open(sys.argv[3], encoding='utf-8')); fb, owner, alone = C['firebase'], C['owner_uid'], C.get('alone') is True
     if any(p in json.dumps(C) for p in PROD): sys.exit('REFUSÉ : projet de PRODUCTION dans essai.json.')
     if not (fb.get('apiKey') and fb.get('projectId') and owner): sys.exit('essai.json incomplet.')
 elif mode == 'prod':
@@ -20,7 +20,7 @@ for d in ('js', 'css', 'icons'): shutil.copytree(f'{T}/{d}', f'{out}/teams/{d}')
 if mode != 'demo': os.remove(out + '/teams/js/demo.js')
 os.makedirs(out + '/js/vendor'); os.makedirs(out + '/icons'); shutil.copy(R + '/js/ctrfont.js', out + '/js/'); shutil.copy(R + '/icons/icon.svg', out + '/icons/'); shutil.copytree(R + '/fonts', out + '/fonts')
 if mode != 'demo': shutil.copytree(R + '/js/vendor/firebase', out + '/js/vendor/firebase', ignore=shutil.ignore_patterns('firebase-messaging.js'))
-open(out + '/js/config.js', 'w').write(f'export const FIREBASE={json.dumps(fb)};export const OWNER_UID={json.dumps(owner)};\n')
+open(out + '/js/config.js', 'w').write(f'export const FIREBASE={json.dumps(fb)};export const OWNER_UID={json.dumps(owner)};export const TEAMS_ALONE={json.dumps(alone)};\n')
 shutil.copy(T + '/manifest.webmanifest', out); shutil.copy(T + '/sw.js', out)
 h = open(T + '/index.html', encoding='utf-8').read().replace('<base href="../">', '<base href="./">').replace('href="teams/manifest', 'href="manifest')
 if mode != 'prod': h = h.replace('</body>', '<div id="essai" style="position:fixed;top:0;inset-inline-start:0;z-index:2147483647;background:#b00020;color:#fff;font:700 10px/15px system-ui;padding:0 8px;border-radius:0 0 8px 8px;margin-inline-start:40%;pointer-events:none">ESSAI · نسخة تجريبية</div></body>')

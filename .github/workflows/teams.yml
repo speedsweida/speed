@@ -56,6 +56,13 @@ jobs:
           python3 teams/scripts/build.py /tmp/emu test /tmp/e.json
           sed "s/\(function ownerUid() { return '\)[^']*/\1ownerE2Eteams0000000000000001/" /tmp/teams.rules > teams-merged.rules
           cd tests && npx firebase emulators:exec --config ../fb-teams.json --only firestore,auth --project speed-teams-e2e "python3 ../teams/tests/e2e.py emu /tmp/emu && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/restore.mjs /tmp/teams-backup.json speed-teams-restore"
+      - name: Projet Firebase propre à Speed Teams (règles seules), droits, parcours à 4 personnes, contrôle provisoire
+        run: |
+          python3 teams/scripts/rules.py seul /tmp/seul.rules ownerE2Eteams0000000000000001; cp /tmp/seul.rules teams-merged.rules
+          echo '{"firebase":{"apiKey":"essai-local","projectId":"speed-teams-e2e","authDomain":"localhost"},"owner_uid":"ownerE2Eteams0000000000000001","alone":true}' > /tmp/e2.json
+          python3 teams/scripts/build.py /tmp/emu2 test /tmp/e2.json; cd tests
+          RULES=/tmp/seul.rules npx firebase emulators:exec --config ../fb-teams.json --only firestore --project speed-teams-rules "node ../teams/tests/rules.test.mjs" | grep -E "contrôles réussis|✗"; [ ${PIPESTATUS[0]} = 0 ]
+          npx firebase emulators:exec --config ../fb-teams.json --only firestore,auth --project speed-teams-e2e "EMU=1 node ../teams/tests/live.mjs /tmp/e2.json && ALONE=1 python3 ../teams/tests/e2e.py emu /tmp/emu2"
   essai:
     needs: tests
     if: github.ref == 'refs/heads/essai/teams'
@@ -68,12 +75,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Projet Firebase d'essai (s'il existe ; sinon démonstration sans base)
-        env:
-          TEAMS_ESSAI_FIREBASE: ${{ secrets.TEAMS_ESSAI_FIREBASE }}
-          TEAMS_ESSAI_SA: ${{ secrets.TEAMS_ESSAI_SA }}
-          TEAMS_ESSAI_OWNER: ${{ secrets.TEAMS_ESSAI_OWNER }}
-        run: python3 teams/scripts/rules.py firestore.rules /tmp/teams.rules && RULES=/tmp/teams.rules node teams/scripts/essai_firebase.mjs essai.json
+      - name: Projet Firebase speed-teams (séparé de Speed ; sans le secret, démonstration)
+        env: { TEAMS_ESSAI_SA: "${{ secrets.TEAMS_ESSAI_SA }}" }
+        run: node teams/scripts/firebase_setup.mjs essai.json
+      - name: Contrôle de la protection et de la synchronisation dans le vrai projet (comptes provisoires, effacés ensuite)
+        run: |
+          grep -q '"demo":true' essai.json && exit 0
+          (cd tests && npm ci --no-audit --no-fund > /dev/null) && ln -s ../tests/node_modules teams/node_modules && node teams/tests/live.mjs essai.json; S=$?; rm -f /tmp/tk; exit $S
       - name: Construire (arrêt si une adresse de production reste)
         run: |
           npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null
