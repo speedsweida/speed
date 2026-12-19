@@ -330,7 +330,7 @@ export function initFleet(ctx) {
     }
     if (!tabOk(tab)) tab = 0; try { fposSync(); } catch (e) {}
     { const h = $('#fttl'); if (h) h.textContent = f('tabs')[tab] || ''; }
-    { const sb = $('#fsvcf'); if (sb) sb.innerHTML = [0, 1, 4, 5, 6].includes(tab) ? FS.bar(SF) : ''; } // filtre Taxi / Repas / Tous
+    { const sb = $('#fsvcf'); if (sb) sb.innerHTML = [0, 1, 4, 5, 6].includes(tab) ? FS.bar(SF, drivers.some(d => d.veh != null && +d.veh === 1) || SF === 'moto') : ''; } // filtre Taxi / Repas / Tous
     box.querySelectorAll('[data-ft]').forEach(b => b.classList.toggle('on', +b.dataset.ft === tab));
     $('#fmapw').hidden = tab !== 2;
     const pane = $('#fpane'), typing = pane.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName);
@@ -368,7 +368,7 @@ export function initFleet(ctx) {
     const t = e.target.closest('[data-ft]'); if (t) { tab = +t.dataset.ft; render(); return; }
     const b = e.target.closest('[data-fl]'); if (!b) return;
     const a = b.dataset.fl;
-    if (a === 'sf') { SF = ['taxi', 'food'].includes(b.dataset.v) ? b.dataset.v : 'all'; render(); return; }
+    if (a === 'sf') { SF = ['taxi', 'moto', 'food'].includes(b.dataset.v) ? b.dataset.v : 'all'; render(); return; }
     if (a === 'opsre') { opsLoad(true); return; }
     if (a === 'goreg') { e.preventDefault(); const r = document.getElementById('freg'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (a === 'reg') register(b);

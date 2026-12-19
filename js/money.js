@@ -14,6 +14,8 @@ const born = o => +o.createdAt || +o.doneAt || 0; // toutes les règles d'argent
  * valeur d'avant, at = 0). Sans historique : valeur actuelle. Un nouveau taux ne recalcule donc jamais une ancienne commande.
  */
 export function rateAt(o, cur, H) { if (!Array.isArray(H) || H.length < 2) return cur; const t = born(o); for (let i = H.length - 1; i >= 0; i--) if (t >= (+H[i].at || 0)) return i === H.length - 1 ? cur : H[i].v; return H[0].v; }
+/** Commission (%) de Speed sur une course : celle du Moto Taxi pour une moto (réglage et historique à part), la générale pour tout le reste, comme avant. */
+export function jobRate(o, comm, cfg) { const m = o && o.service === 'moto' && cfg && cfg.moto, c = m ? val(m.comm) : null; return c !== null ? rateAt(o, c, m.commH) : rateAt(o, comm, cfg && cfg.commH); }
 const val = v => v === null || v === undefined || v === '' || !Number.isFinite(+v) ? null : +v;
 /** nouvel historique après un changement de `was` à `v` (null : pas de taux propre) ; les frappes d'une même saisie (60 s) ne font qu'une ligne */
 export function rateLog(H, was, v, now = Date.now()) { const L = Array.isArray(H) && H.length ? H.map(x => ({ at: +x.at || 0, v: val(x.v) })) : [{ at: 0, v: val(was) }], z = L[L.length - 1], n = val(v);

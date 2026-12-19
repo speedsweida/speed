@@ -1,6 +1,7 @@
 // Speed Support — poste de travail des employés (support.speedsweida.com) : Live Chat avec les clients, chauffeurs,
 // restaurants et flottes. Conversations nouvelles / en cours / non lues / urgentes, employés disponibles, attribution,
 // fiche complète de la commande (client, chauffeur, restaurant, paiement, historique, suivi GPS en direct), notes internes.
+import { isMoto, motoT } from './moto.js?v=__V__';
 import { stateText } from './ordstate.js?v=__V__';
 import { noW } from './num.js?v=__V__';
 import { morph, typingIn } from './morph.js?v=__V__';
@@ -139,7 +140,7 @@ export function initDesk(root, ctx) {
     let h = `<section class="dkcard"><h4>👤 ${esc(T('user'))}</h4><b>${esc(who)}</b><span class="note">${esc((T('role') || {})[c.role] || c.role || '')} · ${esc(T('app'))} : ${esc(c.app || '')}</span>${cl.ph ? `<a href="tel:${esc(cl.ph)}">${esc(cl.ph)}</a>` : ''}${cl.em ? `<span class="note" dir="ltr">${esc(cl.em)}</span>` : ''}</section>`;
     if (!o) return h;
     const hist = (o.hist || []).slice(-20).reverse(), d = S.dsim;
-    h += `<section class="dkcard"><h4>🧾 ${esc(T('order'))} ${noW()} ${esc(o.no || '')}</h4><span>${esc(o.service)} · ${esc(pn(o.from))} → ${esc(pn(o.to))}</span><span class="note">${esc(T('ordSt'))} : <b>${esc(stateText(o, ctx.lang()) ?? ((T('ost') || {})[o.status] || ''))}</b> · ${esc(T('when'))} : ${esc(new Date(o.createdAt || 0).toLocaleString())}</span>${o.note ? `<span class="note">📍 ${esc(o.note)}</span>` : ''}
+    h += `<section class="dkcard"><h4>🧾 ${esc(T('order'))} ${noW()} ${esc(o.no || '')}</h4><span>${esc(isMoto(o.service) ? '🏍️ ' + motoT(ctx.lang(), 'svc') : o.service)} · ${esc(pn(o.from))} → ${esc(pn(o.to))}</span><span class="note">${esc(T('ordSt'))} : <b>${esc(stateText(o, ctx.lang()) ?? ((T('ost') || {})[o.status] || ''))}</b> · ${esc(T('when'))} : ${esc(new Date(o.createdAt || 0).toLocaleString())}</span>${o.note ? `<span class="note">📍 ${esc(o.note)}</span>` : ''}
       <span class="note">${esc(T('pay'))} : <b>${esc(money(o.total))}</b> · ${esc(o.paid === 'wallet' || o.pay === 'wallet' ? T('wallet') : T('cash'))}</span>
       ${(o.items || []).length ? `<span class="note">${esc(T('items'))} : ${esc((o.items || []).map(i => (i.q || 1) + '× ' + i.n).join(', '))}</span>` : ''}
       <div class="dkppl"><div><small>${esc(T('client'))}</small><b>${esc(o.cname || '')}</b></div><div><small>${esc(T('driver'))}</small><b>${esc(o.pname || '—')}</b></div>${o.rid ? `<div><small>${esc(T('resto'))}</small><b>${esc(o.rname || '')}</b><span class="note">${esc(o.rstatus || '')}</span></div>` : ''}</div>

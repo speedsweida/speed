@@ -9,7 +9,7 @@
 //           restaurant est déjà retirée du prix de ses plats, elle ne touche jamais le chauffeur)
 //  payC  = shareC + promoC − offC + wdC (anciennes demandes de retrait, déjà sorties du solde) + adjC (prime ou retenue, avec motif) → montant à virer
 // Un règlement non payé reste dû avec son propre numéro ; le suivant ne reprend ni son argent ni sa dette : rien n'est perdu, rien n'est compté deux fois.
-import { cashDue, split, rateAt, part } from './money.js?v=__V__';
+import { cashDue, split, jobRate, part } from './money.js?v=__V__';
 import { DAY, TZ, weekStart, C, nextSettle } from './invcalc.js?v=__V__';
 export { DAY, TZ, weekStart, C, nextSettle };
 export const dsId = (wk, uid) => 'd_' + wk + '_' + uid;   // un seul règlement par chauffeur et par semaine
@@ -17,17 +17,17 @@ export const dsNo = (wk, uid) => 'DRV-' + new Date(wk + TZ).toISOString().slice(
 // pending : à vérifier ; validated : approuvé, à payer ; paid : payé (définitif) ; dispute : bloqué ; zero : relevé sans rien à payer
 export const NEXT = { pending: ['validated', 'dispute'], validated: ['paid', 'pending', 'dispute'], dispute: ['pending'], paid: [], zero: [] };
 export const OPEN = ['pending', 'validated', 'dispute'];
-export const SVC = ['taxi', 'food', 'other'], svcOf = o => o.service === 'taxi' ? 'taxi' : o.service === 'food' ? 'food' : 'other';
+export const SVC = ['taxi', 'food', 'other'], svcOf = o => o.service === 'taxi' || o.service === 'moto' ? 'taxi' : o.service === 'food' ? 'food' : 'other';
 const n0 = v => Math.round(+v || 0);
 export const refKey = r => String(r || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 60);   // même n° de virement écrit autrement = même clé
 export const accOk = a => /^[A-Za-z0-9]{6,64}$/.test(String(a || ''));
 
 /** Réglages d'argent à partir de config/tarifs et config/cash. */
-export const moneyCfg = (tarifs, cash) => { const t = tarifs || {}, c = cash || {}; return { comm: t.comm != null && t.comm !== '' ? +t.comm : 15, commH: t.commH, P: { from: +c.grpFrom || 0, sw: c.grpSw || [] }, pct: Math.min(100, Math.max(10, +t.stackPct || 50)) }; };
+export const moneyCfg = (tarifs, cash) => { const t = tarifs || {}, c = cash || {}; return { comm: t.comm != null && t.comm !== '' ? +t.comm : 15, commH: t.commH, ...(t.moto ? { moto: t.moto } : {}), P: { from: +c.grpFrom || 0, sw: c.grpSw || [] }, pct: Math.min(100, Math.max(10, +t.stackPct || 50)) }; };
 /** Dette d'une course en espèces, telle que Speed Driver l'affiche. */
-export const owedC = (o, cfg) => C(cashDue(o, rateAt(o, cfg.comm, cfg.commH), cfg.P, cfg.pct));
+export const owedC = (o, cfg) => C(cashDue(o, jobRate(o, cfg.comm, cfg), cfg.P, cfg.pct));
 /** La même, telle que Speed Admin l'affiche (anciennes courses groupées ou avec code promo : montant parfois différent). */
-export const owedAdmC = (o, cfg) => C(cashDue(o, rateAt(o, cfg.comm, cfg.commH), cfg.P));
+export const owedAdmC = (o, cfg) => C(cashDue(o, jobRate(o, cfg.comm, cfg), cfg.P));
 
 /** Part de la remise « code promo » supportée aujourd'hui par le chauffeur, à lui rendre. Espèces : toute la remise (il a encaissé moins, commission calculée sur le prix plein).
  *  Solde : sa part a été calculée sur le prix réduit → la différence avec sa part sur le prix plein. La commission et le prix ne changent pas. */
@@ -40,7 +40,7 @@ export function promoOf(o, grossC, discC, rate) {
  *  grossC : prix de la course ou de la livraison (pourboire exclu) ; cashC : espèces reçues du client ; restC : prix des plats, payé au restaurant
  */
 export function line(o, cfg, share) {
-  const s = svcOf(o), wal = o.paid === 'wallet', rate = rateAt(o, cfg.comm, cfg.commH), sp = split(o, rate), tipC = C(sp.tip), grossC = C(sp.base), discC = C(o.cdisc), promoC = wal && share === null ? 0 : promoOf(o, grossC, discC, rate);
+  const s = svcOf(o), wal = o.paid === 'wallet', rate = jobRate(o, cfg.comm, cfg), sp = split(o, rate), tipC = C(sp.tip), grossC = C(sp.base), discC = C(o.cdisc), promoC = wal && share === null ? 0 : promoOf(o, grossC, discC, rate);
   const base = { oid: o.id, no: String(o.no || ''), at: o.doneAt || 0, s, fl: o.fleet || '', rate, grossC, tipC, discC, promoC, proRC: o.cdby ? promoC : 0, stack: !!o.stack }; // proRC : remise financée par le restaurant (cdby), reprise sur sa facture
   if (wal) { const net = Math.max(0, C(o.total) - (s === 'food' && o.rid ? C(o.sub) : 0) - tipC), walC = share === undefined ? Math.round((net - Math.round(net * rate / 100)) * part(o)) + tipC : n0(share);
     return { ...base, pay: 'wallet', cashC: 0, restC: 0, commC: Math.max(0, grossC + tipC - discC - walC), walC, dueC: 0, netC: walC + promoC }; }

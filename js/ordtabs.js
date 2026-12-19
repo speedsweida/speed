@@ -3,15 +3,15 @@
 // Rien n'est lu en plus dans Firebase : on trie les commandes déjà reçues en temps réel, donc une commande change
 // d'onglet toute seule quand son état change.
 const TX = {
-  ar: { all: 'الكل', rec: 'الطلبات المستلمة', cur: 'قيد التنفيذ', done: 'المكتملة', can: 'الملغاة', q: 'ابحث برقم الطلب', svcAll: 'كل الخدمات', food: 'طعام', taxi: 'تكسي', parcel: 'توصيل', job: 'خدمات', none: 'ما في طلبات هون.', noneQ: q => `ما في طلب رقمه ${q}.` },
-  fr: { all: 'Toutes', rec: 'Reçues', cur: 'En cours', done: 'Terminées', can: 'Annulées', q: 'Rechercher un n° de commande', svcAll: 'Tous les services', food: 'Repas', taxi: 'Taxi', parcel: 'Livraison', job: 'Services', none: 'Aucune commande ici.', noneQ: q => `Aucune commande n° ${q}.` },
-  en: { all: 'All', rec: 'Received', cur: 'In progress', done: 'Completed', can: 'Cancelled', q: 'Search an order number', svcAll: 'All services', food: 'Food', taxi: 'Taxi', parcel: 'Delivery', job: 'Services', none: 'No orders here.', noneQ: q => `No order number ${q}.` } };
+  ar: { all: 'الكل', rec: 'الطلبات المستلمة', cur: 'قيد التنفيذ', done: 'المكتملة', can: 'الملغاة', q: 'ابحث برقم الطلب', svcAll: 'كل الخدمات', food: 'طعام', taxi: 'تكسي', moto: 'موتو تاكسي', parcel: 'توصيل', job: 'خدمات', none: 'ما في طلبات هون.', noneQ: q => `ما في طلب رقمه ${q}.` },
+  fr: { all: 'Toutes', rec: 'Reçues', cur: 'En cours', done: 'Terminées', can: 'Annulées', q: 'Rechercher un n° de commande', svcAll: 'Tous les services', food: 'Repas', taxi: 'Taxi', moto: 'Moto Taxi', parcel: 'Livraison', job: 'Services', none: 'Aucune commande ici.', noneQ: q => `Aucune commande n° ${q}.` },
+  en: { all: 'All', rec: 'Received', cur: 'In progress', done: 'Completed', can: 'Cancelled', q: 'Search an order number', svcAll: 'All services', food: 'Food', taxi: 'Taxi', moto: 'Moto Taxi', parcel: 'Delivery', job: 'Services', none: 'No orders here.', noneQ: q => `No order number ${q}.` } };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const isAct = o => o.status >= 0 && o.status <= 2;
 const when = o => +(o.doneAt || o.cAt || o.upd || o.createdAt || 0);
 // actives d'abord (les plus récentes en haut), puis terminées / annulées de la plus récente à la plus ancienne
 export const sortOrders = L => [...L].sort((a, b) => (+isAct(b) - +isAct(a)) || (isAct(a) ? (+b.createdAt || 0) - (+a.createdAt || 0) : when(b) - when(a)));
-export const svcGroup = s => s === 'food' ? 'food' : s === 'taxi' ? 'taxi' : s === 'parcel' || s === 'move' ? 'parcel' : 'job';
+export const svcGroup = s => s === 'food' ? 'food' : s === 'taxi' ? 'taxi' : s === 'moto' ? 'moto' : s === 'parcel' || s === 'move' ? 'parcel' : 'job';
 // catégories de chaque application
 export const CATS = {
   go: [['all', () => true], ['rec', o => o.status === 0], ['cur', o => o.status === 1 || o.status === 2], ['done', o => o.status === 3], ['can', o => o.status === -1]],
@@ -33,7 +33,7 @@ export function ordTools(key, list, cats, l) {
   const items = sortOrders(base.filter(cur[1]));
   const html = `<div class="otools" data-okey="${esc(key)}"><div class="otabs" role="tablist">${cats.map(([k]) => `<button type="button" role="tab" aria-selected="${k === cur[0]}" class="ot ot-${k} ${k === cur[0] ? 'on' : ''}" data-ot="${esc(key)}" data-k="${k}"><span>${esc(U[k])}</span><i>${cnt[k]}</i></button>`).join('')}</div>
     <div class="otrow"><input id="oq-${esc(key)}" class="oq" type="search" inputmode="numeric" autocomplete="off" data-oq="${esc(key)}" value="${esc(s.q)}" placeholder="🔎 ${esc(U.q)}" aria-label="${esc(U.q)}">
-    ${groups.length > 1 ? `<div class="osvc">${['all', ...['food', 'taxi', 'parcel', 'job'].filter(g => groups.includes(g))].map(g => `<button type="button" class="${s.svc === g ? 'on' : ''}" data-os="${esc(key)}" data-k="${g}">${esc(g === 'all' ? U.svcAll : U[g])}</button>`).join('')}</div>` : ''}</div></div>`;
+    ${groups.length > 1 ? `<div class="osvc">${['all', ...['food', 'taxi', 'moto', 'parcel', 'job'].filter(g => groups.includes(g))].map(g => `<button type="button" class="${s.svc === g ? 'on' : ''}" data-os="${esc(key)}" data-k="${g}">${esc(g === 'all' ? U.svcAll : U[g])}</button>`).join('')}</div>` : ''}</div></div>`;
   return { html, items, empty: q ? U.noneQ(q) : U.none, count: cnt };
 }
 if (typeof document !== 'undefined') {

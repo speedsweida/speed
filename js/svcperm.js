@@ -7,8 +7,10 @@
 // et n'accorde jamais rien : un service doit toujours être dans les qualifications du chauffeur.
 // Les règles Firebase (firestore.rules, fonction wsOk) vérifient la même chose côté serveur à l'acceptation d'une mission.
 export const WS = ['taxi', 'food'];
-export const isWS = s => WS.includes(s);
-const L = v => Array.isArray(v) ? v.filter(isWS) : null;
+// Moto Taxi : même autorisation que le taxi (aucun niveau ni document en plus) ; le véhicule « moto » est vérifié à part (js/moto.js, règles Firebase)
+export const permOf = s => s === 'moto' ? 'taxi' : s;
+export const isWS = s => WS.includes(permOf(s));
+const L = v => Array.isArray(v) ? v.filter(s => WS.includes(s)) : null;
 
 /**
  * p : { skills, fleet, pref }  (document pros)
@@ -29,9 +31,9 @@ export function svcState(p, fp, fd) {
   return out;
 }
 // un chauffeur peut-il recevoir ce service ? (services autres que Taxi / Repas : inchangés)
-export const canWork = (st, service) => !isWS(service) || !!(st && st[service] && st[service].on);
+export const canWork = (st, service) => !isWS(service) || !!(st && st[permOf(service)] && st[permOf(service)].on);
 // liste publiée pour l'envoi des missions (pros.wsvc, pos.svc) : null = ancienne version → filtrage habituel par les qualifications
-export const pubOk = (wsvc, service) => !isWS(service) || !Array.isArray(wsvc) || wsvc.includes(service);
+export const pubOk = (wsvc, service) => !isWS(service) || !Array.isArray(wsvc) || wsvc.includes(permOf(service));
 // choix à 3 cases (Speed Admin, Speed Fleet) ↔ liste
 export const MODES = { both: ['taxi', 'food'], taxi: ['taxi'], food: ['food'] };
 export const modeOf = l => !Array.isArray(l) ? 'both' : l.includes('taxi') && l.includes('food') ? 'both' : l.includes('taxi') ? 'taxi' : l.includes('food') ? 'food' : 'none';

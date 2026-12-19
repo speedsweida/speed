@@ -5,10 +5,11 @@
 //   - à chaque tâche planifiée (chaque minute), qui dort jusqu'au prochain moment utile tant qu'une commande attend.
 // Mêmes critères que les téléphones : UN chauffeur libre à la fois, le plus proche, service autorisé. Aucun regroupement, aucun prix, aucun solde.
 // Il n'écrit que « disp » et « tried » d'une commande encore libre (et le verrou « dlock » du chauffeur), avec condition de version : jamais par-dessus une
-// acceptation ou une autre offre, jamais deux commandes au même chauffeur. Taxi : tout de suite. Repas : environ 10 min avant que ce soit prêt.
+// acceptation ou une autre offre, jamais deux commandes au même chauffeur. Taxi et Moto Taxi : tout de suite (Moto Taxi : motos seulement). Repas : environ 10 min avant que ce soit prêt.
 // Interrupteur : Speed Admin › Smart Dispatch (config/dispatch.auto = false).
 import { PLD } from '../../js/places.js';
-import { pubOk, svcState } from '../../js/svcperm.js';
+import { pubOk, svcState, canWork } from '../../js/svcperm.js';
+import { motoVeh } from '../../js/moto.js';
 import { gtoken, PROJECT } from '../security/core.js';
 import { enc, dec, rest, sendTo, wordOf } from '../push/push.js';
 import { hav } from './engine.js';
@@ -16,7 +17,7 @@ import { hav } from './engine.js';
 const P = Object.fromEntries(PLD.map(([id, , , lat, lon]) => [id, { lat, lon }]));
 const inZone = q => q && q.lat > 32.2 && q.lat < 33.25 && q.lon > 36.1 && q.lon < 37.25;
 const at = (o, w) => { const g = o[w + 'Pos']; return g && g.lat != null ? { lat: +g.lat, lon: +g.lon } : P[o[w]] || null; };
-const VEH_OK = { 1: [0, 3, 4], 2: [3, 4], 3: [4] }, NOW = ['taxi', 'food'], OFFER_S = 60, FRESH = 15 * 60e3, REF = 10 * 60e3, OLD = 3 * 3600e3;
+const VEH_OK = { 1: [0, 3, 4], 2: [3, 4], 3: [4] }, NOW = ['taxi', 'food', 'moto'], OFFER_S = 60, FRESH = 15 * 60e3, REF = 10 * 60e3, OLD = 3 * 3600e3;
 export const posOf = p => p.cl && inZone(p.cl) ? { lat: +p.cl.lat, lon: +p.cl.lon } : inZone(p) ? { lat: +p.lat, lon: +p.lon } : P[p.at] || null;
 
 // Chauffeurs en ligne lus pour trouver le plus proche. Avant : 300 au plus, choisis par Firebase dans l'ordre des identifiants : au-delà, le plus proche pouvait être ignoré.
@@ -36,7 +37,7 @@ export function waiting(o, now, lead = LEAD) {
 /** Chauffeurs possibles, du plus proche au plus lointain (mêmes critères que les applis). busy : identifiants ayant déjà une offre ou une course. */
 export function rankDrivers(o, pros, now, busy = new Set()) {
   const A = at(o, 'from'), B = at(o, 'to') || A;
-  return pros.filter(p => p.online && p.status === 'approved' && !p.busy && !busy.has(p.id) && p.id !== o.cid && (p.skills || []).includes(o.service) && pubOk(p.wsvc, o.service)
+  return pros.filter(p => p.online && p.status === 'approved' && !p.busy && !busy.has(p.id) && p.id !== o.cid && canWork(svcState({ skills: p.skills || [] }, null, null), o.service) && pubOk(p.wsvc, o.service) && motoVeh(p, o.service)
       && now - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) < FRESH && (!o.nveh || (VEH_OK[o.nveh] || []).includes(+p.veh || 0))
       && !(p.homeOn && p.home && P[p.home] && hav(B, P[p.home]) >= hav(A, P[p.home]) + 0.5))
     .map(p => { const q = posOf(p); return q && { p, km: hav(q, A) }; }).filter(x => x && x.km <= (+x.p.rad || 5))
@@ -97,7 +98,7 @@ export async function autoDispatch(env, deps = {}, opt = {}) {
     const run = new Set((await query('orders', ids.length === 1 ? [['pid', 'EQUAL', ids[0]], ['status', 'IN', [1, 2]]] : [['pid', 'IN', ids], ['status', 'IN', [1, 2]]], ids.length * 6, ['pid'])).map(o => o.pid));
     await homes(ids.map(i => G['pros/' + i]));
     for (const w of ask) { const p = G['pros/' + w.c], L = G['dlock/' + w.c]; w.out.add(w.c);
-      if (!p || run.has(w.c) || await locked(L, w.c, w.o.id) || !rankDrivers(w.o, [p], now, held).length || !svcState(p, p.fleet ? K['fleetperm/' + p.fleet] : null, p.fleet ? K['fdsvc/' + w.c] : null)[w.o.service].on) continue;
+      if (!p || run.has(w.c) || await locked(L, w.c, w.o.id) || !rankDrivers(w.o, [p], now, held).length || !canWork(svcState(p, p.fleet ? K['fleetperm/' + p.fleet] : null, p.fleet ? K['fdsvc/' + w.c] : null), w.o.service)) continue;
       w.best = w.c; w.lock = L; w.push = G['push/' + w.c]; held.add(w.c); }
   }
   // commande et verrou du chauffeur écrits ENSEMBLE, à condition que rien n'ait changé : jamais deux offres au même chauffeur ni par-dessus une acceptation
