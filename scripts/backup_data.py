@@ -88,9 +88,11 @@ if ALL:
             for s in S: add(f"{c}/{x['id']}/{s}", all_docs(f"{c}/{x['id']}/{s}"))
     for x in out.get('vcall', []): add(f"vcall/{x['id']}/sig", all_docs(f"vcall/{x['id']}/sig"))
     # compteurs des numéros de commande : tous avec le droit « backup » ; sinon lus un par un (la liste est fermée)
-    ks = ['taxi', 'orders'] + ['o%02d' % i for i in range(100)] + ['r_' + x['id'] for x in out.get('restos', [])]; cnt = [http('GET', f'{FS}/counters/{k}' + (f'?readTime={SNAP}' if SNAP else ''), None, tok) for k in ks]
-    if any(d is None and status(f'counters/{k}') != 404 for k, d in zip(ks, cnt)): refused.append('counters')     # 404 : aucun numéro encore attribué
-    out['counters'] = [rec(d) for d in cnt if d and 'name' in d]
+    if status('counters?pageSize=1') == 200: add('counters', all_docs('counters'))   # y compris ceux des restaurants supprimés
+    else:
+        ks = ['taxi', 'orders'] + ['o%02d' % i for i in range(100)] + ['r_' + x['id'] for x in out.get('restos', [])]; cnt = [http('GET', f'{FS}/counters/{k}' + (f'?readTime={SNAP}' if SNAP else ''), None, tok) for k in ks]
+        if any(d is None and status(f'counters/{k}') != 404 for k, d in zip(ks, cnt)): refused.append('counters')     # 404 : aucun numéro encore attribué
+        out['counters'] = [rec(d) for d in cnt if d and 'name' in d]
 else:
     add('orders', since('orders', 'createdAt', DAYS))
     for c in ['ledger', 'tx']: add(c, since(c, 'at', DAYS))
