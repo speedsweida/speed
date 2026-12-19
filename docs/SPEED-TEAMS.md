@@ -19,6 +19,11 @@ Application interne (équipe, partenaires, documents, rapports, missions, dépen
 - Règles : `teams/rules/teams.rules`. `teams/scripts/rules.py` les réunit aux règles Speed dans un **nouveau** fichier.
 - Aucun index composite à créer : toute requête qui en demanderait un est refusée par `db.js`.
 
+### Écrans simples et affichage
+- Employé : quatre gros boutons (visite, missions, dépense, fin de journée). Une visite = lieu, résultat, enregistrer ; un lieu inconnu crée son dossier. « Fin de journée » arrête les heures et envoie le rapport.
+- Direction : donner une mission, ajouter un employé, « à valider » (rapports et dépenses), équipe du jour. Le reste est dans « Plus », rien n'est supprimé.
+- Jour, nuit ou automatique (`js/theme.js`, choix gardé sur l'appareil). Même site dans le navigateur ou installé (PWA).
+
 ## 3. Droits (contrôlés par le serveur)
 - **Propriétaire** : tout, sauf les messages privés dont il ne fait pas partie. Seul à pouvoir nommer un directeur et effacer définitivement un document archivé.
 - **Directeur** : tout sauf journal et réglages par défaut ; ne donne pas un droit qu'il n'a pas ; ne valide ni son rapport ni ses dépenses.
