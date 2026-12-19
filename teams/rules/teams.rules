@@ -1,0 +1,206 @@
+    // =====================================================================
+    //  SPEED TEAMS — gestion interne (bloc AJOUTÉ aux règles Speed par teams/scripts/rules.py ; aucune règle existante n'est modifiée)
+    //  Collections « tm… » seulement. Utilise authed(), me(), ownerUid(), isOwner() des règles Speed.
+    //  Propriétaire : même identifiant Firebase que Speed Admin. Directeurs et employés : fiche tmUsers/{uid} active + liste de droits.
+    //  Toute opération sensible doit écrire, dans le même envoi, une ligne du journal tmAudit que personne ne peut modifier ni effacer.
+    // =====================================================================
+    function tDoc() { return get(/databases/$(db)/documents/tmUsers/$(me())).data; }
+    function tOwner() { return authed() && me() == ownerUid() && isOwner(); }
+    function tMem() { return authed() && exists(/databases/$(db)/documents/tmUsers/$(me())) && tDoc().active == true; }
+    function tIn() { return tMem() || tOwner(); }
+    function tp(p) { return (tMem() && p in tDoc().perms) || tOwner(); }
+    function tAll() { return ['crm', 'docs', 'exp', 'chat', 'crm_all', 'link', 'docs_all', 'docs_conf', 'library', 'reports', 'expenses', 'tasks', 'stats', 'team', 'announce', 'audit', 'settings']; }
+    // journal : nouvelle ligne écrite dans la même opération, par la même personne, pour ce document
+    function tAud(ref) { return request.resource.data.aud is string && !exists(/databases/$(db)/documents/tmAudit/$(request.resource.data.aud))
+      && getAfter(/databases/$(db)/documents/tmAudit/$(request.resource.data.aud)).data.by == me() && getAfter(/databases/$(db)/documents/tmAudit/$(request.resource.data.aud)).data.ref == ref; }
+    function tNew() { return request.resource.data.ts == request.time; }
+    function tStr(v, n) { return v is string && v.size() <= n; }
+    // liste où l'on ne peut qu'ajouter une ligne, à son nom, à la fin
+    function tAdd(n, o) { return n.size() == o.size() + 1 && (o.size() == 0 || n[0:o.size()] == o) && n[o.size()].by == me(); }
+    function tDay(v) { return v is string && v.matches('20[0-9]{2}-[01][0-9]-[0-3][0-9]'); }
+    function tPdoc(pid) { return get(/databases/$(db)/documents/tmPartners/$(pid)).data; }
+    function tCanP(pid) { return pid is string && pid != '' && (tp('crm_all') || (tMem() && me() in tPdoc(pid).vis)); }
+    function tCanPA(pid) { return pid is string && pid != '' && (tp('crm_all') || (tMem() && me() in getAfter(/databases/$(db)/documents/tmPartners/$(pid)).data.vis)); }
+    function tConvD(cid) { return get(/databases/$(db)/documents/tmConv/$(cid)).data; }
+    function tInC(cid) { return cid is string && cid != '' && tIn() && (tConvD(cid).all == true || me() in tConvD(cid).mem); }
+
+    match /tmAudit/{id} {
+      allow read: if tp('audit');
+      allow create: if tIn() && request.resource.data.by == me() && request.resource.data.at == request.time && request.resource.data.keys().hasOnly(['by', 'at', 'day', 'op', 'ref', 'txt'])
+                    && tDay(request.resource.data.day) && tStr(request.resource.data.op, 40) && tStr(request.resource.data.ref, 120) && tStr(request.resource.data.txt, 300);
+      allow update, delete: if false;
+    }
+    match /tmUsers/{uid} {
+      function nd() { return request.resource.data; }
+      function permOk() { return nd().perms is list && nd().perms.hasOnly(tAll()) && nd().active is bool && (tOwner() || tDoc().perms.hasAll(nd().perms)); }
+      allow read: if tIn() || (authed() && uid == me());
+      allow create: if tAud(uid) && tStr(nd().name, 80) && nd().perms is list && ((tOwner() && uid == me() && nd().role == 'owner' && nd().active == true)
+                    || (tp('team') && uid != me() && (nd().role == 'employee' || (tOwner() && nd().role == 'director')) && permOk()));
+      allow update: if tStr(nd().name, 80) && ((tIn() && uid == me() && changes(['lang']) && nd().lang in ['ar', 'fr', 'en'])
+                    || (tAud(uid) && tOwner() && uid == me() && nd().role == 'owner' && nd().active == true)
+                    || (tAud(uid) && tp('team') && uid != me() && uid != ownerUid() && (nd().role == 'employee' || (tOwner() && nd().role == 'director'))
+                        && (resource.data.role == 'employee' || tOwner()) && permOk()));
+      allow delete: if false;
+    }
+    // coordonnées des employés : la personne elle-même et la gestion de l'équipe
+    match /tmPriv/{uid} {
+      allow read: if tp('team') || (tIn() && uid == me());
+      allow create, update: if request.resource.data.keys().hasOnly(['phone', 'email', 'upd']) && tStr(request.resource.data.get('phone', ''), 40) && tStr(request.resource.data.get('email', ''), 120)
+                    && (tOwner() || (tp('team') && getAfter(/databases/$(db)/documents/tmUsers/$(uid)).data.role == 'employee')
+                        || (tIn() && uid == me() && resource != null && changes(['phone', 'upd'])));
+      allow delete: if false;
+    }
+    // journée de travail : heures et compteurs (1 fiche par employé et par jour)
+    match /tmDay/{id} {
+      function nd() { return request.resource.data; }
+      allow read: if tp('stats') || tp('reports') || (tIn() && (resource == null || resource.data.uid == me()));
+      allow create: if tMem() && nd().uid == me() && tDay(nd().day) && id == me() + '_' + nd().day && dayOk();
+      allow update: if (tMem() && resource.data.uid == me() && nd().uid == me() && nd().day == resource.data.day && dayOk() && resource.data.get('lock', false) == false)
+                    || (tp('reports') && (resource.data.uid != me() || tOwner()) && changes(['lock']) && nd().lock is bool);
+      function dayOk() { return nd().keys().hasOnly(['uid', 'day', 'segs', 'min', 'c', 'exp', 'upd', 'man', 'lock', 'rep']) && nd().get('lock', false) == false && nd().get('segs', []) is list && nd().get('segs', []).size() <= 24
+                    && nd().get('min', 0) is number && nd().get('min', 0) >= 0 && nd().get('min', 0) <= 1440 && nd().get('c', {}) is map && nd().get('c', {}).size() <= 80 && nd().get('exp', 0) is number; }
+      allow delete: if false;
+    }
+    match /tmAct/{id} {
+      function nd() { return request.resource.data; }
+      allow read: if tp('stats') || tp('reports') || (tIn() && (resource.data.uid == me() || (resource.data.pid != '' && tCanP(resource.data.pid))));
+      allow create: if tMem() && nd().uid == me() && tNew() && tDay(nd().day) && nd().at is int && nd().type in ['visit', 'contact', 'call', 'meeting', 'nego', 'contract', 'problem', 'result', 'status', 'new']
+                    && tStr(nd().note, 2000) && tStr(nd().res, 1000) && tStr(nd().pname, 120) && nd().files is list && nd().files.size() <= 10 && (nd().pid == '' || tCanPA(nd().pid));
+      allow update: if tMem() && resource.data.uid == me() && resource.data.get('void', false) == false && tAud(id) && changes(['note', 'res', 'files', 'void', 'why', 'upd', 'aud'])
+                    && tStr(nd().note, 2000) && tStr(nd().res, 1000) && request.time < resource.data.ts + duration.value(48, 'h');
+      allow delete: if false;
+    }
+    // dossiers commerciaux ; numéro de téléphone unique garanti par le serveur (tmKeys)
+    match /tmPartners/{id} {
+      function nd() { return request.resource.data; }
+      function keyOk() { return nd().phoneN == '' || getAfter(/databases/$(db)/documents/tmKeys/$('p_' + nd().phoneN)).data.pid == id; }
+      function shape() { return tStr(nd().name, 120) && nd().name.size() > 0 && tStr(nd().phoneN, 20) && nd().kind in ['resto', 'shop', 'driver', 'taxi', 'moto', 'fleet', 'other'] && nd().vis is list && nd().vis.size() <= 50 && nd().uid is string
+                    && nd().st in ['new', 'contacted', 'meeting', 'visited', 'nego', 'interested', 'docs', 'sign', 'signed', 'activation', 'active', 'refused', 'recontact'] && tStr(nd().get('notes', ''), 5000)
+                    && tStr(nd().get('offer', ''), 2000) && (nd().get('comm', null) == null || (nd().comm is number && nd().comm >= 0 && nd().comm <= 100)); }
+      allow read: if tp('crm_all') || (tMem() && me() in resource.data.vis);
+      allow create: if tp('crm') && nd().by == me() && tNew() && shape() && keyOk() && tAud(id) && nd().st != 'active' && !('speed' in nd()) && (tp('crm_all') || (nd().uid == me() && nd().vis == [me()]));
+      allow update: if shape() && tAud(id) && nd().by == resource.data.by && nd().ts == resource.data.ts && (nd().phoneN == resource.data.phoneN || keyOk())
+                    && (tp('crm_all') || (tp('crm') && me() in resource.data.vis && nd().uid == resource.data.uid && nd().vis == resource.data.vis && nd().get('arch', false) == resource.data.get('arch', false)))
+                    // « partenaire actif » et lien avec un compte Speed : droit « link » seulement
+                    && (tp('link') || ((nd().st == resource.data.st || nd().st != 'active') && nd().get('speed', null) == resource.data.get('speed', null)));
+      allow delete: if false;
+    }
+    match /tmKeys/{k} {
+      function kOk() { let p = getAfter(/databases/$(db)/documents/tmPartners/$(request.resource.data.pid)).data; return request.resource.data.keys().hasOnly(['pid', 'uid', 'name', 'kind'])
+                    && (k == 'p_' + p.phoneN || k == 'n_' + p.nameK) && request.resource.data.uid == p.uid && tCanPA(request.resource.data.pid); }
+      allow get: if tp('crm');
+      allow list: if false;
+      allow create: if tp('crm') && kOk();
+      allow update: if tp('crm') && request.resource.data.pid == resource.data.pid && kOk();
+      allow delete: if tp('crm') && tCanP(resource.data.pid) && k != 'p_' + getAfter(/databases/$(db)/documents/tmPartners/$(resource.data.pid)).data.phoneN && k != 'n_' + getAfter(/databases/$(db)/documents/tmPartners/$(resource.data.pid)).data.nameK;
+    }
+    // archives : fiche + contenu par morceaux ; aucune suppression (le propriétaire seul peut effacer)
+    match /tmFiles/{id} {
+      function nd() { return request.resource.data; }
+      function fShare(d) { return d.conf == false && (d.lib == true || (d.pid != '' && tCanP(d.pid)) || (d.cid != '' && tInC(d.cid))); }
+      function fRead(d) { return (tp('docs_all') && (d.conf == false || tp('docs_conf'))) || (tIn() && (me() in d.vis || fShare(d))); }
+      function fEdit(d) { return (tp('docs_all') && (d.conf == false || tp('docs_conf'))) || (tp('docs') && d.uid == me() && d.lib == false) || (d.lib == true && tp('library')); }
+      function shape() { return tStr(nd().name, 160) && nd().conf is bool && nd().lib is bool && nd().pid is string && nd().cid is string && nd().vis is list && nd().vis.size() <= 60 && nd().uid in nd().vis
+                    && nd().size is int && nd().size <= 8400000 && nd().n is int && nd().n <= 9 && nd().words is list && nd().words.size() <= 60; }
+      allow read: if fRead(resource.data);
+      allow create: if tIn() && (tp('docs') || (nd().cid != '' && tp('chat')) || tp('library')) && nd().uid == me() && nd().updBy == me() && tNew() && shape() && tAud(id) && nd().v == 1 && nd().vers.size() == 1 && nd().arch == false
+                    && (nd().lib == false || tp('library')) && (nd().pid == '' || tCanPA(nd().pid)) && (nd().cid == '' || tInC(nd().cid));
+      allow update: if fEdit(resource.data) && shape() && tAud(id) && nd().updBy == me() && nd().uid == resource.data.uid && nd().ts == resource.data.ts && (
+                    // nouvelle version : les anciennes restent dans la liste
+                    (nd().v == resource.data.v + 1 && tAdd(nd().vers, resource.data.vers)
+                       && changes(['v', 'vers', 'cur', 'name', 'mime', 'size', 'n', 'words', 'upd', 'updBy', 'aud']))
+                    || (changes(['arch', 'upd', 'updBy', 'aud']) && nd().arch is bool)
+                    || (changes(['name', 'cat', 'pid', 'pname', 'conf', 'words', 'vis', 'lib', 'upd', 'updBy', 'aud']) && (nd().lib == resource.data.lib || tp('library')) && (nd().pid == resource.data.pid || nd().pid == '' || tCanP(nd().pid))));
+      allow delete: if tOwner();
+      match /c/{n} {
+        function par() { return get(/databases/$(db)/documents/tmFiles/$(id)).data; }
+        allow read: if fRead(par());
+        allow create: if tIn() && getAfter(/databases/$(db)/documents/tmFiles/$(id)).data.updBy == me() && n.matches(string(getAfter(/databases/$(db)/documents/tmFiles/$(id)).data.v) + '_[0-8]')
+                      && request.resource.data.keys().hasOnly(['b']) && request.resource.data.b is bytes && request.resource.data.b.size() <= 950000;
+        allow update: if false;
+        allow delete: if tOwner();
+      }
+    }
+    match /tmExp/{id} {
+      function nd() { return request.resource.data; }
+      function shape() { return nd().amt is number && nd().amt > 0 && nd().amt <= 10000000000 && nd().cat in ['transport', 'fuel', 'ads', 'print', 'supplies', 'other'] && tStr(nd().note, 500) && nd().files is list && nd().files.size() <= 10 && tDay(nd().day); }
+      allow read: if tp('expenses') || (tIn() && resource.data.uid == me());
+      allow create: if tp('exp') && nd().uid == me() && tNew() && nd().st == 'wait' && !('revBy' in nd()) && shape() && tAud(id);
+      allow update: if tAud(id) && ((tMem() && resource.data.uid == me() && resource.data.st == 'wait' && nd().st in ['wait', 'void'] && changes(['cat', 'amt', 'note', 'files', 'day', 'st', 'upd', 'aud']) && shape())
+                    // personne ne valide ses propres dépenses (sauf le propriétaire)
+                    || (tp('expenses') && (resource.data.uid != me() || tOwner()) && resource.data.st != 'void' && nd().st in ['ok', 'no'] && nd().revBy == me() && changes(['st', 'revBy', 'revAt', 'revTxt', 'aud']) && tStr(nd().revTxt, 500)));
+      allow delete: if false;
+    }
+    match /tmReports/{id} {
+      function nd() { return request.resource.data; }
+      function shape() { return nd().per in ['d', 'w', 'm'] && tDay(nd().day) && tStr(nd().key, 12) && nd().x is map && nd().x.size() <= 12 && nd().auto is map; }
+      allow read: if tp('reports') || (tIn() && (resource == null || resource.data.uid == me()));
+      allow create: if tMem() && nd().uid == me() && id == me() + '_' + nd().per + nd().key && nd().st == 'sent' && nd().com.size() == 0 && !('revBy' in nd()) && tNew() && shape() && tAud(id);
+      allow update: if tAud(id) && ((tMem() && resource.data.uid == me() && resource.data.st in ['sent', 'fix'] && nd().st == 'sent' && changes(['x', 'auto', 'st', 'upd', 'aud']) && shape())
+                    || (tp('reports') && (resource.data.uid != me() || tOwner()) && nd().st in ['sent', 'fix', 'ok'] && nd().revBy == me() && changes(['st', 'com', 'revBy', 'revAt', 'aud'])
+                        && (nd().com == resource.data.com || tAdd(nd().com, resource.data.com))));
+      allow delete: if false;
+    }
+    match /tmTasks/{id} {
+      function nd() { return request.resource.data; }
+      function shape() { return tStr(nd().title, 200) && nd().title.size() > 0 && tStr(nd().desc, 5000) && nd().to is list && nd().to.size() > 0 && nd().to.size() <= 50 && nd().st is map && nd().log is list && nd().log.size() <= 200
+                    && nd().prio in [1, 2, 3] && nd().rec in ['', 'day', 'week', 'month'] && nd().open is bool; }
+      function prev() { return getAfter(/databases/$(db)/documents/tmTasks/$(nd().prev)).data; }
+      allow read: if tp('tasks') || (tIn() && me() in resource.data.to);
+      allow create: if shape() && tAud(id) && tNew() && ((tp('tasks') && nd().by == me())
+                    // tâche récurrente : la suivante est créée quand la précédente est terminée, à l'identique
+                    || (tMem() && id == nd().prev + 'r' && prev().open == false && prev().rec != '' && nd().rec == prev().rec && nd().title == prev().title && nd().desc == prev().desc && nd().to == prev().to && nd().by == prev().by && nd().prio == prev().prio && me() in nd().to));
+      allow update: if tAud(id) && shape() && nd().by == resource.data.by && nd().ts == resource.data.ts && (tp('tasks')
+                    || (tMem() && me() in resource.data.to && changes(['st', 'log', 'open', 'doneDay', 'upd', 'aud']) && nd().st.diff(resource.data.st).affectedKeys().hasOnly([me()]) && nd().st[me()] is int && nd().st[me()] >= 0 && nd().st[me()] <= 100
+                        && (nd().open == resource.data.open || nd().st.values().hasOnly([100]))
+                        && (nd().log == resource.data.log || tAdd(nd().log, resource.data.log))));
+      allow delete: if false;
+    }
+    match /tmGoals/{id} {
+      function nd() { return request.resource.data; }
+      allow read: if tp('tasks') || tp('stats') || (tIn() && ('*' in resource.data.who || me() in resource.data.who));
+      allow create, update: if tp('tasks') && tAud(id) && tStr(nd().title, 200) && nd().target is number && nd().target > 0 && nd().who is list && nd().who.size() > 0 && nd().who.size() <= 60 && tDay(nd().from) && tDay(nd().to);
+      allow delete: if false;
+    }
+    match /tmGoalP/{id} {
+      allow read: if tp('tasks') || tp('stats') || (tIn() && (resource.data.uid == me() || '*' in get(/databases/$(db)/documents/tmGoals/$(resource.data.gid)).data.who || me() in get(/databases/$(db)/documents/tmGoals/$(resource.data.gid)).data.who));
+      allow create, update: if tMem() && request.resource.data.keys().hasOnly(['gid', 'uid', 'n', 'upd']) && request.resource.data.uid == me() && id == request.resource.data.gid + '_' + me() && request.resource.data.n is number;
+      allow delete: if false;
+    }
+    match /tmConv/{id} {
+      function nd() { return request.resource.data; }
+      allow read: if tIn() && (resource == null || resource.data.all == true || me() in resource.data.mem);
+      allow create: if nd().by == me() && nd().mem is list && nd().mem.size() <= 60 && tStr(nd().name, 80) && (
+                    (tp('chat') && nd().all == false && me() in nd().mem && (nd().type == 'group' || (nd().type == 'dm' && nd().mem.size() == 2 && (id == 'dm_' + nd().mem[0] + '_' + nd().mem[1]))))
+                    || (tp('announce') && nd().all == true && id in ['general', 'annonces'] && nd().type == id));
+      allow update: if (tIn() && (resource.data.all == true || me() in resource.data.mem) && changes(['last', 'at']) && nd().last.by == me() && nd().at == request.time && tStr(nd().last.txt, 120) && (id == 'annonces' ? tp('announce') : tp('chat')))
+                    || (tp('chat') && resource.data.type == 'group' && resource.data.by == me() && changes(['name', 'mem']) && tStr(nd().name, 80) && nd().mem is list && nd().mem.size() <= 60 && me() in nd().mem);
+      allow delete: if false;
+      match /m/{mid} {
+        allow read: if tInC(id);
+        allow create: if tInC(id) && (id == 'annonces' ? tp('announce') : tp('chat')) && request.resource.data.by == me() && tNew() && tStr(request.resource.data.txt, 4000) && request.resource.data.keys().hasOnly(['by', 'ts', 'txt', 'file']);
+        allow update, delete: if false;
+      }
+      match /r/{uid} {
+        allow read: if tInC(id);
+        allow create, update: if uid == me() && tInC(id) && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at == request.time;
+      }
+    }
+    match /tmNotif/{id} {
+      function nd() { return request.resource.data; }
+      function shape() { return nd().keys().hasOnly(['to', 'by', 'ts', 'kind', 'txt', 'go', 'read']) && nd().by == me() && tNew() && nd().read == false && tStr(nd().txt, 200) && tStr(nd().go, 120) && tStr(nd().kind, 20) && exists(/databases/$(db)/documents/tmUsers/$(nd().to)); }
+      allow read: if tIn() && resource.data.to == me();
+      allow create: if tIn() && shape();
+      allow update: if (tIn() && resource.data.to == me() && changes(['read'])) || (tIn() && resource.data.by == me() && nd().to == resource.data.to && shape());
+      allow delete: if tIn() && resource.data.to == me();
+    }
+    match /tmEv/{id} {
+      allow read: if tIn() && (me() in resource.data.mem || tp('stats'));
+      allow create: if tMem() && request.resource.data.by == me() && tNew() && me() in request.resource.data.mem && request.resource.data.mem.size() <= 50 && tStr(request.resource.data.title, 200) && request.resource.data.at is int;
+      allow update: if tMem() && resource.data.by == me() && request.resource.data.by == me() && request.resource.data.ts == resource.data.ts && tStr(request.resource.data.title, 200) && request.resource.data.mem.size() <= 50;
+      allow delete: if false;
+    }
+    match /tmConf/{id} {
+      allow read: if tIn();
+      allow write: if tp('settings') && id == 'main' && tAud('conf') && request.resource.data.keys().hasOnly(['eur', 'repH', 'aud', 'upd', 'by']) && (request.resource.data.get('eur', 0) is number) && request.resource.data.get('repH', 18) is int;
+    }
