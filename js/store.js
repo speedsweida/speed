@@ -16,16 +16,17 @@ import { DEL } from './priv.js?v=__V__';
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
-// Mode démo : seulement sans projet Firebase, ou sur l'ordinateur de test (localhost). JAMAIS sur le site officiel, même si Firebase est en panne :
-// avant, un refus de Firebase (trop de nouveaux comptes, réseau) affichait des restaurants fictifs à de vrais clients.
+// Données fictives (démonstration) : seulement sans projet Firebase, ou sur l'ordinateur de test. JAMAIS sur le site officiel, même si Firebase est en panne ou saturé :
+// avant, un refus de Firebase au démarrage affichait des restaurants fictifs à de vrais clients.
 const DEMO_OK = () => !FIREBASE.apiKey || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 export async function createStore() {
-  for (let i = 0; FIREBASE.apiKey; i++) {
-    try { const s = await firebaseStore(); busyBar(''); return s; }
+  const cnt = v => { try { if (v === undefined) return +sessionStorage.getItem('speed-fbtry') || 0; sessionStorage.setItem('speed-fbtry', v); } catch (e) {} return 0; }; // gardé d'un rechargement à l'autre : attentes de plus en plus longues
+  for (let i = cnt(); FIREBASE.apiKey; i++) {
+    try { const s = await firebaseStore(); cnt(0); busyBar(''); return s; }
     catch (e) { console.error('Firebase indisponible', e); if (DEMO_OK()) break;
-      busyBar('busy'); await wait(backoff(i, 1500, 45000)); // nouvel essai automatique, espacé et au hasard
-      // un fichier refusé par le réseau peut rester « en échec » dans la page : on la recharge (rien n'est encore saisi à ce stade)
-      if (i >= 2 && navigator.onLine !== false && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) { location.reload(); await wait(60000); } }
+      busyBar('busy'); cnt(i + 1); await wait(backoff(i, 1500, 45000)); // nouvel essai automatique, espacé et au hasard
+      // Firebase ne s'ouvre qu'une fois par page, et un fichier refusé par le réseau peut y rester « en échec » : on recharge (rien n'est saisi à ce stade)
+      if (navigator.onLine !== false && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) { location.reload(); await wait(60000); } }
   }
   return demoStore();
 }
