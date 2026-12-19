@@ -9,16 +9,24 @@
 //   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
 import { noStore, markStaff } from './rights.js?v=__V__';
+import { wait, backoff, busyBar } from './resil.js?v=__V__';
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 import { DEL } from './priv.js?v=__V__';
 
 // SDK Firebase hébergé sur notre site (plus de dépendance à gstatic.com, lent ou bloqué selon les réseaux)
 const FB = new URL('./vendor/firebase/', import.meta.url).href;
 
+// Données fictives (démonstration) : seulement sans projet Firebase, ou sur l'ordinateur de test. JAMAIS sur le site officiel, même si Firebase est en panne ou saturé :
+// avant, un refus de Firebase au démarrage affichait des restaurants fictifs à de vrais clients.
+const DEMO_OK = () => !FIREBASE.apiKey || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 export async function createStore() {
-  if (FIREBASE.apiKey) {
-    try { return await firebaseStore(); }
-    catch (e) { console.error('Firebase indisponible, passage en mode démo', e); }
+  const cnt = v => { try { if (v === undefined) return +sessionStorage.getItem('speed-fbtry') || 0; sessionStorage.setItem('speed-fbtry', v); } catch (e) {} return 0; }; // gardé d'un rechargement à l'autre : attentes de plus en plus longues
+  for (let i = cnt(); FIREBASE.apiKey; i++) {
+    try { const s = await firebaseStore(); cnt(0); busyBar(''); return s; }
+    catch (e) { console.error('Firebase indisponible', e); if (DEMO_OK()) break;
+      busyBar('busy'); cnt(i + 1); await wait(backoff(i, 1500, 45000)); // nouvel essai automatique, espacé et au hasard
+      // Firebase ne s'ouvre qu'une fois par page, et un fichier refusé par le réseau peut y rester « en échec » : on recharge (rien n'est saisi à ce stade)
+      if (navigator.onLine !== false && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) { location.reload(); await wait(60000); } }
   }
   return demoStore();
 }
