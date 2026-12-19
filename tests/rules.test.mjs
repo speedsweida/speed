@@ -1232,7 +1232,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   await t('ATTACK refused: driver deletes the ride card', vd1.doc('ocard/vo1').delete(), false);
   await t('rules marker v28 readable', vcl.doc('rulesv/v28-2026-12-14').get(), true);
   await t('rules marker v27 still readable (order numbers)', vcl.doc('rulesv/v27-2026-12-14').get(), true);
-  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true); await t('rules marker v31 readable', vcl.doc('rulesv/v31-2026-12-17').get(), true);
+  await t('rules marker v29 readable', vcl.doc('rulesv/v29-2026-12-15').get(), true); await t('rules marker v30 readable', vcl.doc('rulesv/v30-2026-12-17').get(), true); await t('rules marker v31 readable', vcl.doc('rulesv/v31-2026-12-19').get(), true);
   await t('unknown rules marker refused', vcl.doc('rulesv/v99').get(), false);
 }
 // ---------- v30 : chaque commande garde ses commissions ; comptes passés figés ; invitation Fleet ----------
@@ -1251,7 +1251,7 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
     await f.doc('fleets/hfl').set({ name: 'H', status: 'approved', vehicles: [] }); await f.doc('fsinv/OLDBAD01').set({ fleet: 'hfl', perms: ['accounts'], used: false, usedBy: 'hbad', until: Date.now() + 864e5 }); });
   await t('v30: a restaurant cannot rewrite its commission history', as('hr').doc('restos/hr').update({ commH: [] }), false); await t('v30: nor can the team', as('hops').doc('restos/hr').update({ commH: [] }), false); await t('v30: the owner records the change and its history', boss.doc('restos/hr').update({ comm: 9, commH: [{ at: 0, v: 12 }, { at: 3000, v: 8 }, { at: 4000, v: 9 }] }), true);
   await t('v30: the team cannot reopen a finished order', as('hops').doc('orders/hz').update({ status: 2 }), false); await t('v30: nor move it to another fleet', as('hops').doc('orders/hz').update({ fleet: 'fB' }), false); await t('v30: nor reopen a cancelled order', as('hops').doc('orders/hx').update({ status: 0 }), false);
-  await t('v30: the team still annotates or refunds a finished order', as('hops').doc('orders/hz').update({ refund: { amt: 1 } }), true); await t('v30: the team still closes a running order', as('hops').doc('orders/hy').update({ status: 3 }), true);
+  await t('v31: the team still annotates a finished order', as('hops').doc('orders/hz').update({ hist: [{ a: 'note' }] }), true); await t('v30: the team still closes a running order', as('hops').doc('orders/hy').update({ status: 3 }), true);
   await t('v30: fleet invitation cannot be created already assigned', as('hfl').doc('fsinv/BAD00001').set({ fleet: 'hfl', name: 'X', perms: ['accounts'], used: false, usedBy: 'hbad', at: 1, until: Date.now() + 864e5 }), false);
   await t('v30: nobody joins without really consuming the invitation', as('hbad').doc('fstaff/hbad').set({ fleet: 'hfl', perms: ['accounts'], name: 'X', code: 'OLDBAD01', at: 1 }), false);
   // les données d'argent et de personnel d'une flotte restent fermées à une AUTRE flotte, même avec tous les droits
@@ -1328,6 +1328,19 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   t2('rules.html reads the newest marker (list or single)', H.includes("allow get: if v (?:==|in) ([^;]+);/.exec(x)") && H.includes('L[L.length - 1]'), 'rules.html');
   t2('monitor reads the newest marker', M.includes('allow get: if v (?:==|in) ([^;]+);') && M.includes('[-1]'), 'monitor.py');
   t2('admin checks the newest marker', readFileSync('../js/admin.js', 'utf8').includes(`st.get('rulesv', '${last}')`), last); }
+{ // commandes closes : comptes figés pour l'équipe (v31)
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore(); await d.doc('admins/zord').set({ role: 'staff', active: true, perms: { orders: true } }); await d.doc('admins/zof').set({ role: 'staff', active: true, perms: { orders: true, finance: true } });
+    for (const [id, x] of [['cl3', { status: 3 }], ['cl1', { status: -1 }], ['clw', { status: -1, paid: 'wallet' }], ['cl0', { status: 1 }]]) await d.doc('orders/' + id).set({ cid: 'cli', pid: 'drv', total: 9, fee: 2, sub: 7, tip: 0, service: 'food', rid: 'res', rstatus: 'picked', cphone: '09', hist: [], ...x }); });
+  const zo = env.authenticatedContext('zord').firestore(), zf = env.authenticatedContext('zof').firestore();
+  for (const x of [{ total: 1 }, { fee: 0 }, { sub: 1 }, { tip: 5 }, { cdisc: 3 }, { paid: 'wallet' }, { stackPct: 10 }, { pid: 'drv2' }, { doneAt: 1 }, { status: 1 }, { fleet: 'f' }, { total: 1, hist: [{ a: 1 }] }]) await t('v31: closed order, orders staff cannot change ' + Object.keys(x), zo.doc('orders/cl3').update(x), false);
+  await t('v31: closed order, history note allowed', zo.doc('orders/cl3').update({ hist: [{ a: 'note' }] }), true); await t('v31: closed order, old phone number can be removed', zo.doc('orders/cl3').update({ cphone: '' }), true);
+  await t('v31: refund mark without its ledger entry refused', zo.doc('orders/clw').update({ refund: { amt: 9 } }), false); await t('v31: open order still managed by the team', zo.doc('orders/cl0').update({ total: 8, fee: 1 }), true);
+  await t('v31: staff cannot delete a finished order', zo.doc('orders/cl3').delete(), false); await t('v31: … nor a balance-paid one', zo.doc('orders/clw').delete(), false); await t('v31: staff deletes a cancelled unpaid order', zo.doc('orders/cl1').delete(), true);
+  await t('v31: finance alone gives no right on a closed order amount', zf.doc('orders/cl3').update({ total: 1 }), false); }
+{ // droits « règlements » et « sauvegarde » : le propriétaire peut les donner, lui seul
+  const gr = (u, n) => { const f = env.authenticatedContext(u).firestore(), b = f.batch(), at = Date.now() + n; b.set(f.doc('admins/zperm' + n), { role: 'staff', active: true, perms: { setok: true, setpay: true, backup: true }, updAt: at }); b.set(f.doc('teamlog/zperm' + n + '_' + at), { uid: 'zperm' + n, by: u, at, act: 'create' }); return b.commit(); };
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore(); await d.doc('admins/boss').set({ role: 'owner', active: true }, { merge: true }); await d.doc('admins/zz9').set({ role: 'staff', active: true, perms: { finance: true, settings: true } }); });
+  await t('owner grants the settlement and backup rights', gr('boss', 1), true); await t('an employee cannot grant them', gr('zz9', 2), false); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

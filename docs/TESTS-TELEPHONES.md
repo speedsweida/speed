@@ -64,7 +64,7 @@ Au moins 2 téléphones chauffeur, 1 client, 1 restaurant. Faire la liste sur An
 | 21 | iPhone : Speed Driver en arrière-plan 10 min pendant une course | Noter si la position s'arrête : limite connue des pages web sur iPhone |
 | 22 | Android : économie de batterie activée, écran éteint 20 min, puis une offre | Notification avec son en moins de 10 s |
 | 23 | Deux chauffeurs acceptent au même instant | Un seul obtient la course, l'autre lit un message clair |
-| 24 | Chauffeur qui termine une course pendant qu'une autre attend | La course en attente lui arrive en moins de 10 s |
+| 24 | Chauffeur qui termine une course pendant qu'une autre attend | La course en attente lui arrive en 2 min au plus |
 
 Pour chaque échec : heure exacte, numéro de commande, capture d'écran des deux téléphones.
 
@@ -73,6 +73,7 @@ Pour chaque échec : heure exacte, numéro de commande, capture d'écran des deu
 |---|---|---|
 | F1 | Employé avec le droit « Chauffeurs » seulement | Il voit chauffeurs, courses et véhicules, **aucun montant** |
 | F2 | Lui retirer son droit pendant qu'il est connecté | Il perd l'accès en une minute au plus |
+| F2b | Employé « Comptes » : mode avion 4 min, puis Internet de retour | Écran masqué après 3 min, puis rendu |
 | F3 | Deux flottes, chacune sur son téléphone | Aucune course, aucun chauffeur ni montant de l'autre |
 
 ## 5. Espèces (version complète seulement)
@@ -90,4 +91,8 @@ Dans l'essai seulement, le propriétaire d'essai allume Speed Admin › Règleme
 | R2 | Le lundi, ouvrir les règlements | Un seul relevé par chauffeur, taxi et repas séparés, statut « en vérification » |
 | R3 | Approuver avec un employé, confirmer avec un autre et un n° fictif | Le solde baisse une seule fois, le chauffeur est prévenu |
 | R4 | Confirmer le même relevé sur deux téléphones en même temps, puis réutiliser le même n° de virement | Un seul paiement passe ; le n° déjà utilisé est refusé |
+| R4b | Corriger un paiement : demande par un employé, accord par un autre | Relevé d'origine intact, nouveau relevé « -R1 », solde rendu une seule fois. Le demandeur ne peut pas accepter |
+| R4d | Corriger un paiement en saisissant un montant plus grand, accord par un autre | La différence s'ajoute une fois à la dette ; aucun nouveau relevé |
+| R4e | Code promo payé par un restaurant, commande chez lui puis essai chez un autre | Accepté chez lui, refusé ailleurs ; réduction sur sa facture, pas sur la part du chauffeur |
+| R4c | La flotte demande à recevoir l'argent, le chauffeur accepte, puis arrête | Bénéficiaire affiché des deux côtés, retour au chauffeur après l'arrêt |
 | R5 | Éteindre l'interrupteur | Plus aucun nouveau relevé ; l'écran du solde redevient comme avant |

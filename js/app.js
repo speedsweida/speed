@@ -9,6 +9,7 @@ import { PLD } from './places.js?v=__V__';
 import { T } from './i18n.js?v=__V__';
 import { TARIFS, COMMISSION, GPS_JOB_MS, GPS_MIN_M, ADMIN_ROUTE, SEC_URL } from './config.js?v=__V__';
 import { createStore } from './store.js?v=__V__';
+import { guardRights } from './rights.js?v=__V__';
 import { makeMap, draw, route, multiRoute, haversine, navRoute } from './maps.js?v=__V__';
 import { tracker } from './track.js?v=__V__';
 import { initGuide, liteMode } from './guide.js?v=__V__';
@@ -164,9 +165,9 @@ Object.assign(T.en, { surT: 'Surcharges (night and remote villages)', surS: 'Add
 Object.assign(T.fr, { bonTi: 'Paliers : « courses: montant », un par ligne', bonTiPh: '30: 1350\n50: 2000', bonPer: 'Période', bonWeek: 'Semaine (lundi → dimanche)', bonDay: 'Journée', bonTitle: 'Progression de votre bonus', bonGot: v => `Bonus gagné : ${v} (versé par Speed)`, bonTrips: n => `${n} courses`, bonNext: (r, a) => `Encore ${r} courses pour obtenir ${a}`, bonMini: (k, n, a) => `${k}/${n} courses → ${a}`, bonAll: 'Tous les bonus débloqués 🎉' });
 Object.assign(T.ar, { bonTi: 'المراحل: «عدد المهام: المبلغ»، مرحلة في كل سطر', bonTiPh: '30: 1350\n50: 2000', bonPer: 'الفترة', bonWeek: 'أسبوع (الاثنين ← الأحد)', bonDay: 'يوم', bonTitle: 'تقدّم مكافآتك', bonGot: v => `ربحت: ${v} (يدفعها Speed)`, bonTrips: n => `${n} مهمة`, bonNext: (r, a) => `باقٍ ${r} مهمة لتحصل على ${a}`, bonMini: (k, n, a) => `${k}/${n} مهمة ← ${a}`, bonAll: 'فتحت كل المكافآت 🎉' });
 Object.assign(T.en, { bonTi: 'Tiers: “jobs: amount”, one per line', bonTiPh: '30: 1350\n50: 2000', bonPer: 'Period', bonWeek: 'Week (Monday → Sunday)', bonDay: 'Day', bonTitle: 'Your bonus progress', bonGot: v => `Bonus earned: ${v} (paid by Speed)`, bonTrips: n => `${n} jobs`, bonNext: (r, a) => `${r} more jobs to get ${a}`, bonMini: (k, n, a) => `${k}/${n} jobs → ${a}`, bonAll: 'All bonuses unlocked 🎉' });
-Object.assign(T.fr, { acT: 'Codes promo', acS: 'Réduction en % (ou montant fixe si 0 %), plafonnée au maximum ; une seule utilisation par client. La réduction est payée par Speed (le chauffeur garde ses gains).', acCode: 'Code', acPct: 'Réduction (%)', acMax: 'Réduction maximum', acMin: 'Commande minimum', acDays: 'Valable (jours)', acSvc: 'Service', acAll: 'Tous', acTaxi: 'Taxi', acFood: 'Repas', acCreate: 'Créer le code', acBad: 'Code (3 caractères min.) et maximum obligatoires.', anT: 'Annonce dans les applis', anS: 'Un bandeau en haut des applis (clients, chauffeurs, restaurants), jusqu’à ce que la personne le ferme.', anGo: 'Publier', anOff: 'Retirer' });
-Object.assign(T.ar, { acT: 'أكواد الخصم', acS: 'خصم بالنسبة (أو مبلغ ثابت إذا كانت 0 %) بحد أقصى؛ مرة واحدة لكل زبون. Speed يدفع الخصم (السائق يحتفظ بأرباحه).', acCode: 'الكود', acPct: 'الخصم (%)', acMax: 'أقصى خصم', acMin: 'أقل قيمة للطلب', acDays: 'صالح (أيام)', acSvc: 'الخدمة', acAll: 'الكل', acTaxi: 'تكسي', acFood: 'طعام', acCreate: 'إنشاء الكود', acBad: 'الكود (3 أحرف على الأقل) والحد الأقصى مطلوبان.', anT: 'إعلان في التطبيقات', anS: 'شريط أعلى التطبيقات (زبائن، سائقون، مطاعم) حتى يغلقه الشخص.', anGo: 'نشر', anOff: 'إزالة' });
-Object.assign(T.en, { acT: 'Promo codes', acS: 'Discount in % (or fixed amount if 0 %), capped at the maximum; one use per customer. Speed pays the discount (drivers keep their earnings).', acCode: 'Code', acPct: 'Discount (%)', acMax: 'Maximum discount', acMin: 'Minimum order', acDays: 'Valid (days)', acSvc: 'Service', acAll: 'All', acTaxi: 'Taxi', acFood: 'Food', acCreate: 'Create code', acBad: 'Code (3+ characters) and maximum are required.', anT: 'In-app announcement', anS: 'A banner at the top of the apps (customers, drivers, restaurants) until the person closes it.', anGo: 'Publish', anOff: 'Remove' });
+Object.assign(T.fr, { acT: 'Codes promo', acS: 'Réduction en % (ou montant fixe si 0 %), plafonnée au maximum ; une seule utilisation par client. Le chauffeur ne paie jamais la réduction.', acBy: 'Qui paie la réduction ?', acBySp: 'Speed', acByS: 'Restaurant : le code ne marche que chez lui et la réduction est ajoutée à sa facture hebdomadaire. Ce choix ne change plus après la création.', acByQ: n => `La réduction sera facturée à « ${n} ». Le restaurant est-il d’accord ?`, acDup: 'Ce code existe déjà avec un autre payeur. Choisissez un autre code.', cpnOnly: n => `Ce code est valable seulement chez ${n}.`, acCode: 'Code', acPct: 'Réduction (%)', acMax: 'Réduction maximum', acMin: 'Commande minimum', acDays: 'Valable (jours)', acSvc: 'Service', acAll: 'Tous', acTaxi: 'Taxi', acFood: 'Repas', acCreate: 'Créer le code', acBad: 'Code (3 caractères min.) et maximum obligatoires.', anT: 'Annonce dans les applis', anS: 'Un bandeau en haut des applis (clients, chauffeurs, restaurants), jusqu’à ce que la personne le ferme.', anGo: 'Publier', anOff: 'Retirer' });
+Object.assign(T.ar, { acT: 'أكواد الخصم', acS: 'خصم بالنسبة (أو مبلغ ثابت إذا كانت 0 %) بحد أقصى؛ مرة واحدة لكل زبون. السائق لا يدفع الخصم أبداً.', acBy: 'من يدفع الخصم؟', acBySp: 'Speed', acByS: 'إذا اخترت مطعماً، يعمل الكود عنده فقط ويُضاف الخصم إلى فاتورته الأسبوعية. لا يمكن تغيير هذا الاختيار بعد الإنشاء.', acByQ: n => `سيُحسب الخصم على «${n}». هل وافق المطعم؟`, acDup: 'هذا الكود موجود وجهة الدفع مختلفة. اختر كوداً آخر.', cpnOnly: n => `هذا الكود يعمل فقط عند ${n}.`, acCode: 'الكود', acPct: 'الخصم (%)', acMax: 'أقصى خصم', acMin: 'أقل قيمة للطلب', acDays: 'صالح (أيام)', acSvc: 'الخدمة', acAll: 'الكل', acTaxi: 'تكسي', acFood: 'طعام', acCreate: 'إنشاء الكود', acBad: 'الكود (3 أحرف على الأقل) والحد الأقصى مطلوبان.', anT: 'إعلان في التطبيقات', anS: 'شريط أعلى التطبيقات (زبائن، سائقون، مطاعم) حتى يغلقه الشخص.', anGo: 'نشر', anOff: 'إزالة' });
+Object.assign(T.en, { acT: 'Promo codes', acS: 'Discount in % (or fixed amount if 0 %), capped at the maximum; one use per customer. The driver never pays the discount.', acBy: 'Who pays the discount?', acBySp: 'Speed', acByS: 'If you choose a restaurant, the code works only there and the discount is added to its weekly invoice. This choice cannot change after creation.', acByQ: n => `The discount will be charged to “${n}”. Has the restaurant agreed?`, acDup: 'This code already exists with another payer. Choose another code.', cpnOnly: n => `This code works only at ${n}.`, acCode: 'Code', acPct: 'Discount (%)', acMax: 'Maximum discount', acMin: 'Minimum order', acDays: 'Valid (days)', acSvc: 'Service', acAll: 'All', acTaxi: 'Taxi', acFood: 'Food', acCreate: 'Create code', acBad: 'Code (3+ characters) and maximum are required.', anT: 'In-app announcement', anS: 'A banner at the top of the apps (customers, drivers, restaurants) until the person closes it.', anGo: 'Publish', anOff: 'Remove' });
 Object.assign(T.fr, { cpnT: '🏷️ Code promo', cpnPh: 'Votre code', cpnApply: 'Appliquer', cpnBad: 'Code invalide ou expiré.', cpnUsed: 'Vous avez déjà utilisé ce code.', cpnOk: (v, m) => `Réduction ${v} (maximum ${m})`, cpnMin: v => `dès ${v}` });
 Object.assign(T.ar, { cpnT: '🏷️ كود خصم', cpnPh: 'اكتب الكود', cpnApply: 'تطبيق', cpnBad: 'الكود غير صحيح أو منتهي.', cpnUsed: 'استخدمت هذا الكود من قبل.', cpnOk: (v, m) => `خصم ${v} (حتى ${m})`, cpnMin: v => `للطلبات من ${v}` });
 Object.assign(T.en, { cpnT: '🏷️ Promo code', cpnPh: 'Your code', cpnApply: 'Apply', cpnBad: 'Invalid or expired code.', cpnUsed: 'You already used this code.', cpnOk: (v, m) => `Discount ${v} (up to ${m})`, cpnMin: v => `from ${v}` });
@@ -527,7 +528,7 @@ const prosPos = p => p.cl && p.cl.lat != null && inZone(p.cl) ? { lat: p.cl.lat,
 function mergeOrders() {
   orders = mergeLists([W.all, W.act, W.open, W.offd, W.mine, W.job, W.pro, W.rcur, W.resto, W.fleet], o => !!P[o.from]).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   // (supprimé : un seul client sans chauffeur pendant 90 s déclenchait « heure de pointe : beaucoup de clients attendent » chez tous
-  //  les chauffeurs. Le signal vient maintenant du serveur, seulement si au moins 3 commandes attendent vraiment : workers/dispatch/auto.js)
+  //  les chauffeurs. Seule l'équipe peut maintenant envoyer ce signal)
   orders.forEach(o => { if (o.cid === UID && o.pay === 'wallet' && o.paid !== 'wallet' && o.pid && [1, 2, 3].includes(o.status) && o.total && !autoPaid.has(o.id)) { autoPaid.add(o.id); WAL.payNow(o); } });
   const f = new Map();[...offA, ...offB].forEach(o => f.set(o.id, o)); offers = [...f.values()];
   render();
@@ -591,7 +592,7 @@ function quote() {
   if (svc === 'food') { sub = cartLines(r).reduce((a, l) => a + l.unit * l.q, 0); cut = promoCut(r, sub); sub -= cut; fee = (ct('fb', f) + ct('fk', f) * rt.km) * (1 + surPct(f, to) / 100); det = t('detFood', eur(sub), eur(fee)); }
   if (S.k === 'job') { sub = (+$('#jbud').value || 0) / R(); if (svc === 'parcel' && !sub) sub = cfg.pb + cfg.pk * rt.km; det = t('detJob'); }
   let cdisc = 0;
-  if (cpn && (cpn.svc === 'all' || cpn.svc === svc) && sub + fee >= (cpn.min || 0)) cdisc = Math.min(+cpn.max || 0, cpn.pct ? (sub + fee) * cpn.pct / 100 : +cpn.max || 0, sub + fee);
+  if (cpn && (cpn.svc === 'all' || cpn.svc === svc) && (!cpn.rid || (svc === 'food' && r && r.id === cpn.rid)) && sub + fee >= (cpn.min || 0)) cdisc = Math.min(+cpn.max || 0, cpn.pct ? (sub + fee) * cpn.pct / 100 : +cpn.max || 0, sub + fee);
   // pourboire choisi par le client (taxi et repas) : 100 % pour le chauffeur, sans commission
   const tip = (svc === 'taxi' || svc === 'food') && tipP > 0 ? Math.round((sub + fee - cdisc) * tipP) / 100 : 0;
   return { from: f, to, a, b, rt, sub, total: sub + fee - cdisc + tip, det, cut, cdisc, tip };
@@ -599,7 +600,7 @@ function quote() {
 const fresh = p => Date.now() - Math.max(+p.seen || 0, +p.gpsAt || 0, +p.updatedAt || 0) < 10 * 60e3; // signe de vie toutes les 2 min (la date la plus récente compte)
 // commande immédiate restée sans chauffeur depuis plus de 3 h : ancienne commande oubliée, elle ne compte plus comme une demande réelle (l'équipe la voit toujours)
 const oldReq = o => o.status === 0 && Date.now() - Math.max(+o.createdAt || 0, +o.sched || 0, +o.prepAt || 0) > 3 * 3600e3;
-const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
+const liveReq = o => o.status === 0 && SV[o.service]?.k === 'now' && !oldReq(o) && foodDue(o, Date.now(), leadMin());
 const nearFrom = (L, at, skills) => L.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 const nearPros = (at, skills) => pros.filter(p => p.online && p.status === 'approved' && fresh(p) && p.skills && p.skills.some(s => skills.includes(s)) && prosPos(p) && haversine(prosPos(p), at) <= (+p.rad || 5));
 // « vers la maison » : le chauffeur ne reçoit que les courses qui le rapprochent de chez lui
@@ -918,7 +919,7 @@ function etaOf(grp, here) {
 }
 // offres de Smart Dispatch V2 (serveur) : écran et boutons dans offer2.js
 let OF2 = null; const of2 = () => OF2 || (OF2 = initOffer2({ esc, t, lang: () => lang, net, eur, kmf, readyLeft: o => readyLeft(o), place: o => placeLabel(o, 'from'), stops: L => stopsOf(L), tasks: (L, h) => buildTasks(L, h), vil: g => ofVil(g), orders: () => orders, uid: () => UID, me: () => me, av: () => myAv, store: () => store,
-  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); } }));
+  refAsk: () => refAsk, setRefAsk: id => { refAsk = id; }, markRefused: id => markRefused(id), put: (...a) => put(...a), pushEv: (...a) => pushEv(...a), render: () => renderPro(), penalty: () => { me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); } }));
 function offerHtml(inc, here, grp) {
   grp = grp && grp.length ? grp : [inc]; if (isV2(inc)) return of2().html(inc, here, grp);
   const sec = Math.max(0, Math.ceil((inc.disp.until - Date.now()) / 1000)), stk = !!(inc.disp && inc.disp.stack && grp.length === 1);
@@ -1895,6 +1896,7 @@ const loadInvc = () => lazyMod('invc', () => import('./invoices.js?v=__V__'), m 
 let DSET = null, DSC = {};
 const loadDset = () => lazyMod('dset', () => import('./drvset.js?v=__V__'), m => { DSET = m.initDrvset({ esc, lang: () => lang, store: () => store, uid: () => UID, orders: () => orders, cfg: () => cfg, fx: () => (+cfg.rate || 1) * OLD, on: () => !!DSC.on, debt: () => cashState().bal, wds: () => WAL.wds(), wdSt: k => WAL.wdSt(k),
   native: () => NATIVE ? o => CAP.nativePromise('SpeedLocation', 'savePdf', o) : null, can: p => !!(store && store.isAdmin && ADMIN.can(p)), isOwner: () => !!(store && store.isAdmin && ADMIN.isOwner && ADMIN.isOwner()), name: () => (store && store.admin && (store.admin.name || store.admin.em)) || (store && store.email) || '',
+  myFleet: () => ({ id: me.fleet || '', name: me.fleetName || '' }), api: async (p, b) => { const r = await fetch(SEC_URL + p, { method: 'POST', headers: { Authorization: 'Bearer ' + await store.token(), 'Content-Type': 'application/json' }, body: JSON.stringify(b) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(r.status + ' ' + (j.err || '')); return j; },
   fleetName: id => (ADMIN.fleetName ? ADMIN.fleetName(id) : ''), push: (type, id) => pushEv(type, id), openAcc: () => { goPage('p-prof'); setTimeout(() => { const i = $('#dsacc'); if (i) i.scrollIntoView({ block: 'center' }); }, 60); },
   audit: act => store.put('adminlog', 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), { by: UID, em: store.email || '', act, c: 'config', id: 'dset', v: '{}', at: Date.now() }).catch(() => {}),
   rerender: () => { if (['pro', 'fleet'].includes(view())) render(); else if (view() === 'admin') renderAdmin(); } }); if (store && UID && isReg('pro') && !store.isAdmin) DSET.startDriver(UID); });
@@ -2031,10 +2033,8 @@ let syncState = 'connecting', syncOn = false;
 const sync = (on, k) => { syncOn = on; syncState = k; syncTxt(); };
 function syncTxt() { $$('.top .dot').forEach(d => d.classList.toggle('on', syncOn)); $$('.stx').forEach(s => s.textContent = t(syncState)); }
 // notification push : l'appli signale l'événement, le serveur vérifie et choisit les destinataires (une seule fois)
-let srvAt = 0, srvNo = false; // dernière réponse de l'attribution automatique du serveur
-// après un refus : ce chauffeur est libre, une autre commande en attente peut lui être proposée tout de suite (calcul séparé de celui du refus)
-const freeEv = () => setTimeout(() => pushEv('free', UID), 1200);
-function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j || !j.ok) return; if (j.auto && j.auto !== 'off') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off' || j.auto === undefined) srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
+let srvAt = 0, srvNo = false; // dernière réponse de l'envoi automatique du serveur : actif (srvAt) ou arrêté / injoignable (srvNo)
+function pushEv(type, id) { try { if (!store || store.mode !== 'firebase' || store.anon) return; store.token().then(tk => fetch(SEC_URL + '/push/ev', { method: 'POST', headers: { Authorization: 'Bearer ' + tk, 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }), keepalive: true })).then(r => r.json()).then(j => { if (type !== 'order' || !j) return; if (j.auto === 'on') { srvAt = Date.now(); srvNo = false; } else if (j.auto === 'off') srvNo = true; }).catch(() => { if (type === 'order') srvNo = true; }); } catch (e) {} }
 // ---------- numéros de commande ----------
 // Repas : compteur propre à chaque restaurant (0001, 0002…) ; taxi : compteur propre aux courses de taxi. Attribués dans la même
 // transaction que la commande (règles Firebase : « ancien + 1 », lié à cette commande) → jamais de doublon, jamais réutilisé
@@ -2133,7 +2133,7 @@ document.addEventListener('click', async e => {
     let used = null; try { used = await store.get('cpnuse', code + '_' + UID); } catch (e) {}
     if (!c || !c.on || !(c.until > Date.now())) { cpn = null; m.textContent = t('cpnBad'); }
     else if (used) { cpn = null; m.textContent = t('cpnUsed'); }
-    else { cpn = { code, pct: +c.pct || 0, max: +c.max || 0, min: +c.min || 0, svc: c.svc || 'all' }; m.textContent = '✓ ' + t('cpnOk', c.pct ? c.pct + ' %' : eur(c.max), eur(c.max)) + (c.min ? ' · ' + t('cpnMin', eur(c.min)) : ''); }
+    else { cpn = { code, pct: +c.pct || 0, max: +c.max || 0, min: +c.min || 0, svc: c.svc || 'all', ...(c.rid ? { rid: c.rid } : {}) }; m.textContent = c.rid && (curResto() || {}).id !== c.rid ? t('cpnOnly', c.rname || '') : '✓ ' + t('cpnOk', c.pct ? c.pct + ' %' : eur(c.max), eur(c.max)) + (c.min ? ' · ' + t('cpnMin', eur(c.min)) : ''); }
     renderClientForm(); return; }
   if (a === 'tkNew') { const box = b.closest('[data-tk]'), txt = box.querySelector('.tktxt').value.trim().slice(0, 600), m = box.querySelector('.tkmsg'); if (txt.length < 5) { m.textContent = t('tkShort'); return; }
     b.disabled = true; const now = Date.now(), ok = await put('tickets', newId('k'), { uid: UID, role: view() === 'pro' ? 'pro' : view() === 'resto' ? 'resto' : 'client', name: (acct && ((acct.client && acct.client.fn) || (acct.pro && acct.pro.fn) || (acct.resto && acct.resto.rn))) || me.name || '', cat: box.querySelector('.tkcat').value, oid: box.querySelector('.tkord').value, st: 'open', at: now, upd: now, msgs: [{ by: 'u', txt, at: now }] });
@@ -2178,7 +2178,7 @@ document.addEventListener('click', async e => {
     if (ls.get('osgo-nav') === 'gmaps') { const P = o.status === 1 ? pt(o, 'from') : (o.to && (o.to !== o.from || o.toPos) ? pt(o, 'to') : pt(o, 'from')); if (P) { location.href = `https://www.google.com/maps/dir/?api=1&destination=${P.lat},${P.lon}&travelmode=driving`; return; } }
     navStart(o); return; }
   if (a === 'navq') { navOn = null; renderNav(); renderPro(); return; }
-  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); freeEv(); renderPro(); }
+  if (a === 'refuse2') { refAsk = null; markRefused(id); const o = orders.find(x => x.id === id); if (o) put('orders', id, { disp: null, tried: [...new Set([...(o.tried || []), UID])] }, true); me.refAt = Date.now(); ls.set('osgo-pro', JSON.stringify(me)); if (store && isReg('pro')) put('pros', UID, { refAt: me.refAt }, true); renderPro(); }
   if (a === 'retry') put('orders', id, { disp: null, tried: [] }, true);
   if (a === 'cxcall') { const o = orders.find(x => x.id === id); if (o) cxStart({ oid: id, with: b.dataset.w, name: (t('cxWho') || {})[b.dataset.w] + (o.no ? ' · ' + NO() + ' ' + o.no : '') }); return; }
   if (a === 'cxmsg') { const o = orders.find(x => x.id === id); if (!o) return; const x = cxChat(o, b.dataset.w); if (x.pid) CHAT.open({ o, ...x, w: b.dataset.w }); return; }
@@ -2304,7 +2304,7 @@ async function sendOrder() {
   if (!seqKey(o)) o.no = await globalNo(); // repas / taxi : numéro séquentiel attribué à l'envoi (sendOrder)
   cstep = 'pick'; toPin = null; myPos = null; pinFrozen = false; fstep = 'list'; tstops = [];
   if (q.tip > 0) o.tip = +q.tip.toFixed(4);
-  if (q.cdisc > 0 && cpn) { o.cpn = cpn.code; o.cdisc = +q.cdisc.toFixed(4); o.total = +(o.total).toFixed(4); }
+  if (q.cdisc > 0 && cpn) { o.cpn = cpn.code; if (cpn.rid) o.cdby = cpn.rid; /* réduction payée par ce restaurant */ o.cdisc = +q.cdisc.toFixed(4); o.total = +(o.total).toFixed(4); }
   const oid = newId('o'), usedCpn = o.cpn ? cpn : null;
   // commande préparée par Speed Support et confirmée par le client lui-même
   const asx = ASSIST && ASSIST.svc === o.service ? ASSIST : null; if (asx) { o.asst = asx.by; ASSIST = null; }
@@ -2567,15 +2567,17 @@ async function runCheck() {
   } catch (e) { console.warn(e); }
   chkRunning = false; if (view() === 'pro') renderPro();
 }
-$('#ptog').addEventListener('click', async () => { if (proSt !== 'approved' || WEBPRO) return; if (!me.name || !me.skills.length) { $('#v-pro .tabs [data-t="p-me"]').click(); return; } if (me.chkDue) { runCheck(); return; } me.online = true; gps(true); Promise.resolve(saveMe()).then(ok => { if (ok) pushEv('free', UID); }); renderPro(); });
+$('#ptog').addEventListener('click', async () => { if (proSt !== 'approved' || WEBPRO) return; if (!me.name || !me.skills.length) { $('#v-pro .tabs [data-t="p-me"]').click(); return; } if (me.chkDue) { runCheck(); return; } me.online = true; gps(true); saveMe(); renderPro(); });
 function fillCfg() { if ($('#wfree') && document.activeElement !== $('#wfree')) $('#wfree').value = WFREE(); { const n = cfg.night || {}; if (document.activeElement !== $('#snp')) $('#snp').value = n.pct || ''; if (document.activeElement !== $('#snf')) $('#snf').value = n.from ?? 22; if (document.activeElement !== $('#snt')) $('#snt').value = n.to ?? 6; if (document.activeElement !== $('#szn')) $('#szn').value = Object.entries(cfg.zones || {}).map(([k, v]) => nm(k) + ': ' + v).join('\n'); } if (document.activeElement !== $('#bonTi')) $('#bonTi').value = bonTiers().map(x => x.n + ': ' + +(x.a * R()).toFixed(2)).join('\n'); $('#bonP').value = cfg.bonP === 'day' ? 'day' : 'week'; if (document.activeElement !== $('#stackp')) $('#stackp').value = stackPct(); if (document.activeElement !== $('#blk')) $('#blk').value = blkList().join('\n'); $$('[data-c]').forEach(i => { if (document.activeElement !== i) i.value = dispV(cfg[i.dataset.c]); }); $('#cur').value = cfg.cur; if (document.activeElement !== $('#rate')) $('#rate').value = Math.round((+cfg.rate || 0) * OLD); $('#rate').closest('label').hidden = cfg.cur !== 'SYP'; }
 $('#wfree').addEventListener('input', () => { const v = Math.round(+$('#wfree').value); if (v >= 0 && v <= 30) { cfg.wf = v; put('config', 'tarifs', { ...cfg, comm }); } });
 $$('[data-c]').forEach(i => i.addEventListener('input', () => { const v = +i.value; if (v >= 0) { cfg[i.dataset.c] = v / R(); put('config', 'tarifs', { ...cfg, comm }); render(); } }));
 let CPNS = [];
-function renderCpns() { const el = $('#aclist'); if (!el) return; el.innerHTML = CPNS.length ? CPNS.sort((a, b) => (b.at || 0) - (a.at || 0)).map(c => `<div class="drow"><span><b>${esc(c.id)}</b> · ${c.pct ? esc(c.pct + ' %') + ' / ' : ''}max ${esc(eur(c.max))}${c.min ? ' · min ' + esc(eur(c.min)) : ''} · ${esc(c.svc)} · ${esc(new Date(c.until).toLocaleDateString())}${c.used ? ' · ' + c.used + '×' : ''}</span><button data-a="cpnTog" data-id="${esc(c.id)}">${c.on ? '⏸' : '▶'}</button></div>`).join('') : ''; }
+function renderCpns() { const el = $('#aclist'); if (!el) return; { const b = $('#acb'), v = b.value; b.innerHTML = `<option value="">${esc(t('acBySp'))}</option>` + (ADMIN.can && ADMIN.can('finance') ? restos.filter(r => r.status === 'approved').map(r => `<option value="${esc(r.id)}">${esc(r.name || r.id)}</option>`).join('') : ''); b.value = v; if (b.selectedIndex < 0) b.value = ''; } el.innerHTML = CPNS.length ? CPNS.sort((a, b) => (b.at || 0) - (a.at || 0)).map(c => `<div class="drow"><span><b>${esc(c.id)}</b> · ${c.pct ? esc(c.pct + ' %') + ' / ' : ''}max ${esc(eur(c.max))}${c.min ? ' · min ' + esc(eur(c.min)) : ''} · ${esc(c.svc)} · ${esc(new Date(c.until).toLocaleDateString())}${c.used ? ' · ' + c.used + '×' : ''} · ${esc(t('acBy'))} <b>${esc(c.rid ? c.rname || c.rid : t('acBySp'))}</b></span><button data-a="cpnTog" data-id="${esc(c.id)}">${c.on ? '⏸' : '▶'}</button></div>`).join('') : ''; }
 $('#acgo').addEventListener('click', async () => { const code = $('#acc').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, ''), max = (+$('#acm').value || 0) / R(), m = $('#acmsg');
   if (code.length < 3 || !(max > 0)) { m.textContent = t('acBad'); return; }
-  const ok = await put('coupons', code, { on: true, pct: Math.min(100, Math.max(0, Math.round(+$('#acp').value || 0))), max: +max.toFixed(4), min: Math.max(0, (+$('#acn').value || 0) / R()), svc: $('#acs').value, until: Date.now() + Math.max(1, +$('#acd').value || 30) * 864e5, at: Date.now() });
+  const rid = $('#acb').value, rn = rid ? (restos.find(r => r.id === rid) || {}).name || '' : ''; if (rid && !confirm(t('acByQ', rn))) return;
+  let was = null; try { was = await store.get('coupons', code); } catch (e) {} if (was && (was.rid || '') !== rid) { m.textContent = t('acDup'); return; } // un code existant garde toujours le même payeur
+  const ok = await put('coupons', code, { on: true, ...(rid ? { rid, rname: rn, rby: UID } : {}), pct: Math.min(100, Math.max(0, Math.round(+$('#acp').value || 0))), max: +max.toFixed(4), min: Math.max(0, (+$('#acn').value || 0) / R()), svc: rid ? 'food' : $('#acs').value, until: Date.now() + Math.max(1, +$('#acd').value || 30) * 864e5, at: Date.now() });
   m.textContent = ok ? '✓ ' + code : t('rdFail'); });
 $('#ango').addEventListener('click', async () => { const v = $('#antxt').value.trim().slice(0, 200); if (!v) return; const ok = await put('announce', 'now', { txt: v, at: Date.now(), on: true }); $('#anmsg').textContent = ok ? '✓' : t('rdFail'); });
 $('#anoff').addEventListener('click', async () => { await put('announce', 'now', { on: false, at: Date.now() }, true); $('#anmsg').textContent = '✓'; });
@@ -2684,6 +2686,10 @@ route_();
       rme = { name: '', phone: '', at: 'soueida-centre', open: false, menu: [] }; me = { name: '', phone: '', skills: [], at: 'soueida-centre', rad: 10, veh: 0, online: false }; STF = null; FST = null; proSt = null; restoSt = null; $('#cname').value = ''; $('#cphone').value = ''; }
     if (!store.anon) ls.set('osgo-owner', UID); }
   try { __bm('store-' + store.mode); } catch (e) {}
+  // employé : droits suivis en direct ; écran masqué si le serveur ne peut plus les confirmer (js/rights.js)
+  { const a = store.isAdmin ? store.admin || {} : null, K = p => JSON.stringify([p && p.role, p && p.active !== false, Object.keys((p && p.perms) || {}).filter(k => p.perms[k] === true).sort()]);
+    if (a && a.role !== 'owner') { const k0 = K(a); guardRights(store, 'admins', UID, { lang: () => lang, onDoc: async d => { if (K(d) === k0) return; await store.wipe(); location.reload(); } }); }
+    else if (!a && FST) guardRights(store, 'fstaff', UID, { lang: () => lang }); else if (!a && STF && (STF.perms || []).includes('stats')) guardRights(store, 'staff', UID, { lang: () => lang }); }
   // compte de l'équipe : l'administration est chargée avant de lancer les écoutes qui dépendent de ses droits
   if (store.isAdmin) { try { await loadAdmin(); } catch (e) { console.warn('admin', e); } }
   // compte créé avec un e-mail et pas encore confirmé : écran de confirmation avant tout (les comptes existants ne sont pas concernés)
@@ -2915,8 +2921,8 @@ function dispatchTick() {
   if (!store || !UID) return;
   const now = Date.now();
   stackTick(now);
-  // Attribution automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements et n'envoient eux-mêmes
-  // qu'en secours (service arrêté, injoignable, ou aucune offre depuis une minute). Jamais deux envois en parallèle.
+  // Envoi automatique par le serveur (workers/dispatch/auto.js) : les téléphones signalent les événements (dont une offre restée sans réponse) et n'envoient
+  // eux-mêmes qu'en secours : service arrêté, injoignable, ou aucune offre depuis plus d'une minute. Jamais deux envois en parallèle.
   const auto = (store.mode === 'firebase' || ls.get('osgo-demo-srv') === '1') && !(DISPC && DISPC.auto === false) && !srvNo;
   if (auto) orders.forEach(o => { const d = o.disp; if (o.status !== 0 || !d || !d.pid || (d.until || 0) > now || now - d.until > 10 * 60e3 || (d.pid !== UID && o.cid !== UID)) return; const k = o.id + d.until; if (expSent.has(k)) return; expSent.add(k); pushEv('order', o.id); });
   const amPro = me.online && proSt === 'approved' && !me.chkDue && !cashState().over && !orders.some(o => o.pid === UID && (o.status === 1 || o.status === 2));
@@ -2924,7 +2930,7 @@ function dispatchTick() {
   if (amPro) { orders.forEach(o => { if (o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until <= now && !noAns.has(o.id)) { noAns.add(o.id); noAnsAt = now; } });
     if (!auto && noAnsAt && now - noAnsAt < 20000 && !orders.some(o => o.status === 0 && o.disp && o.disp.pid === UID && o.disp.until > now)) {
       const here = proPos(), alt = here && orders.filter(o => o.status === 0 && !(srvFood && o.service === 'food') && SV[o.service]?.k === 'now' && !oldReq(o) && o.cid !== UID && !noAns.has(o.id) && !myRefused(o.id) && !(o.disp && o.disp.until > now)
-        && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus)) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
+        && foodDue(o, now, leadMin()) && SV[o.service].s.some(k => (me.skills || []).includes(k)) && wk(o.service) && pt(o, 'from') && haversine(pt(o, 'from'), here) <= (+me.rad || 5))
         .sort((a, b) => haversine(pt(a, 'from'), here) - haversine(pt(b, 'from'), here))[0];
       if (alt && !(lastW[alt.id] && now - lastW[alt.id] < 4000)) { noAnsAt = 0; lastW[alt.id] = now; alt.disp = { pid: UID, until: now + OFFER_MS }; put('orders', alt.id, { disp: { pid: UID, until: now + OFFER_MS }, tried: alt.tried || [] }, true); }
     } }
@@ -2934,11 +2940,11 @@ function dispatchTick() {
     if (o.status !== 0 || SV[o.service]?.k !== 'now' || (srvFood && o.service === 'food') || oldReq(o)) continue;
     // qui envoie l'offre : l'appli du client (taxi…), l'appli du restaurant (repas) ; un chauffeur seulement en secours (commande sans offre depuis 45 s)
     if (o.sched && o.sched - now > 15 * 60e3) continue; // programmée : pas encore
-    if (!foodDue(o, now, leadMin())) continue; // repas : 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
+    if (!foodDue(o, now, leadMin())) continue; // repas : environ 10 min avant que ce soit prêt (avant : dès l'acceptation, le livreur attendait au restaurant)
     const amC = o.cid === UID || (view() === 'resto' && o.service === 'food' && !!o.rid && o.rid === rid0());
     const d = o.disp, idle = now - Math.max(+o.createdAt || 0, d ? +d.until || 0 : 0, o.sched ? o.sched - 15 * 60e3 : 0, o.service === 'food' ? Math.max(+o.prepAt || 0, o.rstatus !== 'ready' && o.prepAt && o.prep ? o.prepAt + (o.prep - leadMin()) * 60e3 : 0, (o.ts && +o.ts.rdy) || 0) : 0);
     if (auto && idle < (srvAt ? 75e3 : 12e3)) continue; // le serveur s'en occupe
-    if (!amC && !(amPro && idle > (auto ? 80e3 : 45e3))) continue;
+    const wait0 = auto ? 80e3 : 45e3; if (!amC && !(amPro && idle > wait0)) continue;
     // l'appli du client relance en premier ; le restaurant (commande d'un client) et le chauffeur attendent 6 s,
     // sinon deux téléphones écrivent en même temps et les règles refusent le second (offre déjà en cours)
     if (d && d.until + (o.cid === UID ? 0 : 6000) > now) continue;
@@ -2951,7 +2957,7 @@ function dispatchTick() {
     const rank = near.filter(p => !(p.id === UID && myRefused(o.id))).map(p => ({ p, k: haversine(prosPos(p), A) + (p.refAt && now - p.refAt < REF_MS && !busyNow() ? 1e4 : 0) })).sort((x, y) => x.k - y.k); let c = rank.find(x => !tried.includes(x.p.id));
     // secours : le plus proche d'abord ; s'il ne réagit pas (téléphone en veille, réseau coupé), le suivant peut se proposer 15 s plus tard, etc.
     // (avant, tout s'arrêtait si le téléphone du chauffeur le plus proche dormait : la commande attendait l'équipe)
-    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < (auto ? 80e3 : 45e3) + k * 15e3) continue; c = mine; } }
+    if (!amC) { if (!c) continue; if (c.p.id !== UID) { const L = rank.filter(x => !tried.includes(x.p.id)), mine = L.find(x => x.p.id === UID), k = L.indexOf(mine); if (k < 0 || idle < wait0 + k * 15e3) continue; c = mine; } }
     if (!c && !d) continue;
     const sibs = !amC && c && c.p.id === UID && !orders.some(x => x.pid === UID && (x.status === 1 || x.status === 2)) ? batchSibs(o, now) : [];
     lastW[o.id] = now;

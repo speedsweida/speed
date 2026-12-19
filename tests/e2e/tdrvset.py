@@ -2,7 +2,7 @@
 # Speed Driver (montant dû, date, compte Sham Cash, relevé PDF), Speed Admin (droits séparés, approbation, virement, double appui, deux écrans,
 # n° déjà utilisé, versement d'espèces entre-temps, coupure, compensation, ancienne demande de retrait), Speed Fleet. Aucun virement réel.
 exec(open('/tmp/tbon.py').read().split('with sync_playwright')[0])
-import os, subprocess
+import os, json, subprocess
 SH = os.environ.get('SHOTS')
 seed = subprocess.run(['node', 'tests/sim/drvseed.mjs'], capture_output=True, text=True, check=True, cwd=os.environ.get('REPO') or os.getcwd()).stdout
 errs = []
@@ -83,7 +83,35 @@ with sync_playwright() as p:
     G.evaluate("()=>{const b=[...document.querySelectorAll('[data-fl=\"tab\"],[data-ftab],[data-flt]')];return b.length}")
     bt = G.query_selector('[data-ft="5"]') or G.query_selector('[data-fl="tab"][data-v="5"]') or G.query_selector('[data-v="5"]'); assert bt, G.inner_html('#v-fleet')[:1500]; bt.click(); G.wait_for_timeout(1200)
     T = G.inner_text('#dsfl'); assert 'كمال نصر' in T and 'مدفوع' in T and 'b8e177c04d2a' not in G.inner_text('body') and 'رامي' not in T, T; shot(G, 'f_fleet', True)
+    # ================= bénéficiaire : la flotte demande, le chauffeur accepte, puis arrête =================
+    G.on('dialog', lambda d: d.accept()); G.click('#dsfl [data-ds="pye"][data-u="drv1"]'); G.wait_for_timeout(700); assert db(G)['dpayee']['drv1']['st'] == 'ask' and 'بانتظار موافقة السائق' in G.inner_text('#dsfl'); shot(G, 'f_payee', True)
+    D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); D.click('#pwal [data-ds="pye"][data-k="ok"]'); D.wait_for_timeout(700); assert db(D)['dpayee']['drv1']['st'] == 'ok' and 'تُحوَّل إلى الأسطول' in D.inner_text('#pwal'); shot(D, 'd_payee', True)
+    D.click('#pwal [data-ds="pye"][data-k="no"]'); D.wait_for_timeout(600); X = db(D); assert X['dpayee']['drv1']['st'] == 'no' and len(X['dpayeelog']) == 3, 'arrêt possible à tout moment, historique gardé'
+    # ================= paiement confirmé par erreur : deux personnes, original intact, nouveau relevé =================
+    wk = str(db(A)['dset'][ids['drv1']]['wk']); orig = json.dumps(db(A)['dset'][ids['drv1']], sort_keys=True)
+    def hist(g):
+        g.bring_to_front(); g.select_option(F + 'select[data-dsf="wk"]', wk); g.wait_for_timeout(600)
+        if not g.query_selector(sel('pdf', 'drv1')): tap(g, 'open', 'drv1')
+    hist(PY); tap(PY, 'revf', 'drv1', 300); PY.fill(F + '[data-dsf="rvWhy"]', 'x'); tap(PY, 'rev', 'drv1'); assert not db(A).get('dsrev'), 'motif obligatoire'
+    W0 = db(A)['wallets']['drv1']['bal']; PY.fill(F + '[data-dsf="rvWhy"]', 'لم تُرسل الحوالة فعلياً'); tap(PY, 'rev', 'drv1'); Q = list(db(A)['dsrev'].values()); assert len(Q) == 1 and Q[0]['st'] == 'ask' and db(A)['wallets']['drv1']['bal'] == W0, Q; shot(PY, 'a_rev_ask', True)
+    assert not PY.query_selector(F + '[data-ds="revok"]') and 'شخص آخر' in PY.inner_text(F), 'le demandeur ne peut pas accepter'
+    OK.bring_to_front(); OK.wait_for_timeout(500); shot(OK, 'a_rev_ok', True); OK.click(F + '[data-ds="revok"]'); OK.wait_for_timeout(1000); X = db(A); R = X['dset'][ids['drv1'] + '_r1']; z = X['dset'][ids['drv1']]
+    assert json.dumps(z, sort_keys=True) == orig, 'le paiement d’origine ne change jamais'; assert R['status'] == 'pending' and R['payC'] == z['paidC'] and R['no'] == z['no'] + '-R1' and X['wallets']['drv1']['bal'] == W0 + z['shareC'], R
+    assert X['dsrev'][ids['drv1'] + '_1']['okBy'] == 'okk' and (not z['offC'] or X['cashset']['rv_dst_' + ids['drv1']]['amt'] == -z['offC'] / 100)
+    ids['drv1'] += '_r1'; OK.select_option(F + 'select[data-dsf="wk"]', ''); OK.wait_for_timeout(500); tap(OK, 'open', 'drv1'); shot(OK, 'a_rev_new', True); tap(OK, 'validated', 'drv1'); assert st('drv1')['status'] == 'validated'
+    PY.bring_to_front(); PY.select_option(F + 'select[data-dsf="wk"]', ''); PY.wait_for_timeout(500); tap(PY, 'open', 'drv1'); tap(PY, 'payf', 'drv1', 300); PY.fill('#dsref', 'SC-556677'); tap(PY, 'paid', 'drv1', 1200); z = st('drv1'); assert z['status'] == 'paid' and z['payRef'] == 'SC-556677' and db(A)['wallets']['drv1']['bal'] == W0, 'payé une seule fois, même n° réutilisable après correction'
+    D.bring_to_front(); D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); T = D.inner_text('#pwal'); assert '-R1' in T, T; shot(D, 'd_rev', True)
+    # ================= trop versé : la différence devient une dette, après l'accord d'une 2e personne =================
+    tap_ = ids['drv5']; hist(OK); OK.click(F + f'[data-ds="open"][data-id="{tap_}"]'); OK.wait_for_timeout(500); z = st('drv5'); tap(OK, 'revf', 'drv5', 300); OK.fill(F + '[data-dsf="rvWhy"]', 'حوّلنا مبلغاً أكبر'); OK.fill(F + '[data-dsf="rvAmt"]', '%.2f' % (z['paidC'] / 100)); tap(OK, 'rev', 'drv5'); assert len(db(A)['dsrev']) == 1, 'même montant refusé'
+    OK.fill(F + '[data-dsf="rvAmt"]', '%.2f' % (z['paidC'] / 100 + 3)); tap(OK, 'rev', 'drv5'); assert len(db(A)['dsrev']) == 2; W0 = db(A)['wallets']['drv5']['bal']; PY.bring_to_front(); PY.wait_for_timeout(500); shot(PY, 'a_over_ok', True); PY.click(F + '[data-ds="revok"]'); PY.wait_for_timeout(900); X = db(A)
+    assert X['cashset']['dsx_' + tap_]['amt'] == -3 and X['wallets']['drv5']['bal'] == W0 and len(X['dset']) == 6 and st('drv5') == z, X['cashset']
+    # ================= relevé financier de la direction : écran, PDF, tableur =================
+    A.bring_to_front(); A.click(F + '[data-ds="rep"]'); A.wait_for_timeout(700); T = A.inner_text(F); shot(A, 'a_rep', True); assert 'الكشف المالي الأسبوعي' in T and 'المجاميع غير متطابقة' not in T and 'ديون متبقية على السائقين' in T and 'ليث غانم' in T and 'زيادة مدفوعة صارت ديناً' in T, T
+    with A.expect_download(timeout=40000) as dl: A.click(F + '[data-ds="reppdf"]')
+    dl.value.save_as('/tmp/rep.pdf'); assert os.path.getsize('/tmp/rep.pdf') > 20000 and A.evaluate("window.__lastDsPdf.real") == 2
+    with A.expect_download() as dl: A.click(F + '[data-ds="repcsv"]')
+    dl.value.save_as('/tmp/rep.csv'); V = open('/tmp/rep.csv', encoding='utf-8-sig').read(); assert 'ليث غانم' in V and '"USD"' in V, V
     # ================= éteint par le propriétaire : l'ancien affichage revient, rien n'est perdu =================
-    A.click(F + '[data-ds="sw"]'); A.wait_for_timeout(500); assert db(A)['config']['dset']['on'] is False and len(db(A)['dset']) == 5; D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); assert D.query_selector('#pwal .wcard') and not D.query_selector('#pwal .dsdue')
+    A.click(F + '[data-ds="sw"]'); A.wait_for_timeout(500); assert db(A)['config']['dset']['on'] is False and len(db(A)['dset']) == 6; D.reload(); D.wait_for_timeout(2600); page(D, 'p-earn'); assert D.query_selector('#pwal .wcard') and not D.query_selector('#pwal .dsdue')
     print('erreurs', errs); assert not errs; print('TOUT OK tdrvset')
     b.close()

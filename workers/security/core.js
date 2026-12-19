@@ -8,6 +8,7 @@
 //  - la demande « mot de passe oublié » répond toujours la même chose : on ne révèle jamais si une adresse a un compte ;
 //  - mot de passe SMTP (SMTP_PASS) et compte de service Firebase (GCP_SA) : secrets Cloudflare, jamais dans GitHub ;
 //  - les données de sécurité (seccode, secacct, seclog, secip) ne sont écrites que par ce service ; les applis ne peuvent pas les modifier.
+import { revert } from '../invoices/revert.js';
 import { fleetOps } from '../fleet/ops.js';
 import { sendMail } from '../topup/smtp.js';
 import { mime } from '../topup/mail.js';
@@ -201,7 +202,7 @@ export function rateOk(ip, now = Date.now()) {
   return e.n <= RATE.max;
 }
 export async function handle(req, env, deps = {}) {
-  deps = { fetch: deps.fetch || fetch, connect: deps.connect, sent: deps.sent };
+  deps = { fetch: deps.fetch || fetch, connect: deps.connect, sent: deps.sent, auto: deps.auto };
   const o = req.headers.get('Origin') || '', okO = ORIGINS.test(o) || (env.EXTRA_ORIGIN && o === env.EXTRA_ORIGIN);
   const H = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': okO ? o : 'https://speedsweida.com', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', Vary: 'Origin', 'Cache-Control': 'no-store' };
   const out = (s, x) => new Response(JSON.stringify(s === 200 ? { ok: true, ...x } : { ok: false, ...(typeof x === 'string' ? { err: x } : x) }), { status: s, headers: H });
@@ -218,7 +219,7 @@ export async function handle(req, env, deps = {}) {
     const p = url.pathname;
     const [s, x] = p === '/v/send' ? await vSend(env, deps, tok, ip) : p === '/v/check' ? await vCheck(env, deps, tok, b.code, ip)
       : p === '/r/start' ? await rStart(env, deps, b.email, ip) : p === '/r/finish' ? await rFinish(env, deps, b.email, b.code, b.pw, ip)
-      : p === '/d/set' ? await setDispatch(env, deps, tok, b) : p === '/f/ops' ? await fleetOps(env, deps, tok, b) : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b)
+      : p === '/d/set' ? await setDispatch(env, deps, tok, b) : p === '/f/ops' ? await fleetOps(env, deps, tok, b) : p === '/s/rev' ? await revert(env, deps, tok, b) : p === '/push/ev' ? await pushEvent(env, deps, tok, b) : p.startsWith('/c/') ? await connectEvent(env, deps, tok, p, b)
       : p.startsWith('/k/') ? await contractsEvent(env, deps, tok, p.slice(3), b, { ip, ua: req.headers.get('User-Agent') || '' }) : [404, 'inconnu'];
     return out(s, x);
   } catch (e) { return out(e.status || 500, e.status ? e.message : 'erreur du service'); }

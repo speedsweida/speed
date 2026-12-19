@@ -1,0 +1,1148 @@
+rules_version = '2';
+// VERSION DES RÈGLES : v29-sauvegarde-2026-12-19 — règles v29 en ligne + droit de lecture « backup » pour la sauvegarde complète, rien d'autre ; base : v29-2026-12-15 — 29e version (contrats électroniques : activation par le serveur seulement, après signature ; documents et signatures protégés) ; précédente : v28 (fiche véhicule vérifiée : plaque, modèle, couleur, photo validés par Speed Admin, visibles par le seul client de la course) ; avant : v27 (numéros de commande par restaurant et pour les taxis) ; avant : v26 publiée le 13/12/2026 (autorisation des corrections liée à une PR et à un commit ; séparation Taxi / Repas) (les versions 2026-12-10 à 2026-12-23 étaient des numéros, pas des dates ; la même valeur doit apparaître sur speedsweida.com/rules.html)
+// Règles de sécurité Speed.
+// - Chaque téléphone est connecté de façon anonyme (un identifiant unique).
+// - L'équipe d'administration se connecte par e-mail + mot de passe et doit avoir un document admins/{uid} :
+//     { role: 'owner' }                                  -> propriétaire : tous les droits, gère l'équipe
+//     { role: 'staff', perms: { orders, drivers, restos, clients, finance, settings }, active: true }
+//   Un ancien document sans « role » (créé à la main) compte comme propriétaire.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function authed() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function adminDoc() { return get(/databases/$(db)/documents/admins/$(me())).data; }
+    function isAdmin() { return authed() && exists(/databases/$(db)/documents/admins/$(me())) && adminDoc().get('active', true) != false; }
+    // seul un compte explicitement « owner » est propriétaire ; un compte sans rôle ou au rôle inconnu n'a AUCUN droit
+    // LE propriétaire est identifié par son identifiant Firebase unique (UID) ET le rôle « owner » sur sa fiche :
+    // aucun autre compte ne peut obtenir tous les droits, même avec « owner » écrit sur sa fiche
+    function ownerUid() { return 'fR2BDxSjx6hP5JDmZs4l9LXd7Ws1'; }
+    function isOwner() { return isAdmin() && me() == ownerUid() && adminDoc().get('role', '') == 'owner'; }
+    function can(p) { return isAdmin() && (isOwner() || (adminDoc().get('role', '') == 'staff' && adminDoc().get('perms', {}).get(p, false) == true)); }
+    // compte de sauvegarde (Robot) : droit « backup », donné et retiré par le propriétaire ; LECTURE seulement, et seulement des collections listées ci-dessous
+    function bk() { return isAdmin() && adminDoc().get('role', '') == 'staff' && adminDoc().get('perms', {}).get('backup', false) == true; }
+    // employé d'un restaurant : droit p (« orders », « menu », « stats ») donné par le propriétaire
+    function stf(rid, p) { return authed() && rid != '' && exists(/databases/$(db)/documents/staff/$(me()))
+      && get(/databases/$(db)/documents/staff/$(me())).data.rid == rid && p in get(/databases/$(db)/documents/staff/$(me())).data.get('perms', []); }
+    // employé d'une flotte : droit p (« drivers », « map », « vehicles », « accounts ») donné par le propriétaire de la flotte
+    function fstf(fl, p) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me()))
+      && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl && p in get(/databases/$(db)/documents/fstaff/$(me())).data.get('perms', []); }
+    function fsm(fl) { return authed() && fl != '' && exists(/databases/$(db)/documents/fstaff/$(me())) && get(/databases/$(db)/documents/fstaff/$(me())).data.fleet == fl; }
+    // lecture seule pour l'auditeur (aucune écriture)
+    function canR(p) { return can(p) || can('audit'); }
+    function changes(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    // ---------- Contrats électroniques ----------
+    // Interrupteur config/contracts.on (propriétaire seulement). Éteint ou absent : tout fonctionne comme avant.
+    function ctrOn() { return exists(/databases/$(db)/documents/config/contracts) && get(/databases/$(db)/documents/config/contracts).data.get('on', false) == true; }
+    // Allumé : un compte en attente ne peut plus être activé depuis une appli, même par l'équipe ; seul le serveur l'active, dans la même
+    // opération que la signature du contrat. Comptes déjà validés : suspendre puis réactiver reste possible, comme avant.
+    // ex = compte non concerné (Speed Pro sans taxi ni repas).
+    function ctrGate(ex) { let a = resource.data.get('status', 'pending'); let b = request.resource.data.get('status', 'pending');
+      return a == b || b == 'rejected' || ex || !ctrOn() || b == 'pending' || (a == 'approved' && b == 'suspended') || (a == 'suspended' && b == 'approved' && !ctrEnded()); }
+    // contrat terminé : réactivation seulement par la signature d'un nouveau contrat
+    function ctrEnded() { return exists(/databases/$(db)/documents/onb/$(resource.id)) && get(/databases/$(db)/documents/onb/$(resource.id)).data.get('re', false) == true; }
+    // documents verrouillés dès qu'ils sont envoyés à l'équipe, sauf si elle demande un complément
+    function docsOpen(uid) { return !exists(/databases/$(db)/documents/onb/$(uid)) || get(/databases/$(db)/documents/onb/$(uid)).data.st == 'more'; }
+    // compte actif : seulement les documents que l'équipe a demandé de renouveler
+    function docRedo(uid, k) { return exists(/databases/$(db)/documents/onb/$(uid)) && get(/databases/$(db)/documents/onb/$(uid)).data.st == 'active' && get(/databases/$(db)/documents/onb/$(uid)).data.get('rst', '') == 'open' && k in get(/databases/$(db)/documents/onb/$(uid)).data.get('redo', []); }
+    // chauffeur / prestataire validé par l'équipe Speed
+    function proOk() { return authed() && exists(/databases/$(db)/documents/pros/$(me())) && get(/databases/$(db)/documents/pros/$(me())).data.get('status', '') == 'approved'; }
+    // Taxi / Repas (js/svcperm.js) : un chauffeur ne reçoit ni n'accepte un service que si les 3 niveaux l'autorisent :
+    // qualifications validées (pros.skills), Speed Admin → flotte (fleetperm), flotte → chauffeur (fdsvc), et sa propre préférence (pros.pref).
+    // Niveau absent (ancien compte, ancienne version) : pas de restriction supplémentaire, jamais d'autorisation en plus. Autres services : inchangés.
+    function wsList(l) { return l is list && l.size() <= 2 && l.hasOnly(['taxi', 'food']); }
+    function wsFl(s, f) { return f == '' || ((!exists(/databases/$(db)/documents/fleetperm/$(f)) || s in get(/databases/$(db)/documents/fleetperm/$(f)).data.get('svc', ['taxi', 'food']))
+        && (!exists(/databases/$(db)/documents/fdsvc/$(me())) || get(/databases/$(db)/documents/fdsvc/$(me())).data.get('fleet', '') != f
+            || s in get(/databases/$(db)/documents/fdsvc/$(me())).data.get('svc', ['taxi', 'food']))); }
+    function wsOk(s) { let p = get(/databases/$(db)/documents/pros/$(me())).data;
+      return !(s in ['taxi', 'food']) || ((!('skills' in p) || s in p.skills) && (!('pref' in p) || s in p.pref) && wsFl(s, p.get('fleet', ''))); }
+
+    match /orders/{id} {
+      // prix minimum vérifié côté serveur (tarifs de l'admin) : un client ne peut pas envoyer un prix trop bas
+      function tf(k, d) { return exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data.get(k, d) : d; }
+      // code promo : réduction limitée par le coupon (montant maximum), une seule fois par personne (cpnuse écrit dans le même lot)
+      function cdOk(o) { return !('cpn' in o) || (o.cpn is string && exists(/databases/$(db)/documents/coupons/$(o.cpn))
+          && get(/databases/$(db)/documents/coupons/$(o.cpn)).data.on == true && get(/databases/$(db)/documents/coupons/$(o.cpn)).data.until > request.time.toMillis()
+          && o.cdisc is number && o.cdisc > 0 && o.cdisc <= get(/databases/$(db)/documents/coupons/$(o.cpn)).data.max + 0.01
+          && existsAfter(/databases/$(db)/documents/cpnuse/$(o.cpn + '_' + me())) && !exists(/databases/$(db)/documents/cpnuse/$(o.cpn + '_' + me()))); }
+      function waitOk() { return request.resource.data.get('wmin', 0) is int && request.resource.data.get('wmin', 0) >= 0 && request.resource.data.get('wmin', 0) <= 60
+          && (request.resource.data.get('wl', []) is list && request.resource.data.get('wl', []).size() <= 4)
+          && (request.resource.data.get('wa', null) == null || (request.resource.data.wa is int && request.resource.data.wa <= request.time.toMillis() + 120000)); }
+      // tarifs propres à une ville (config/cities) : sinon tarifs généraux ; ville désactivée : pas de nouvelle commande au départ
+      function cty(o) { return exists(/databases/$(db)/documents/config/cities) ? get(/databases/$(db)/documents/config/cities).data.get(o.get('from', '-'), {}) : {}; }
+      function ctf(o, k, d) { return cty(o).get(k, null) is number ? cty(o).get(k, 0) : tf(k, d); }
+      function cityOn(o) { return cty(o).get('on', true) != false; }
+      // (sécurité financière) aucun montant négatif ; réduction « cdisc » seulement avec un vrai code promo ;
+      // code promo réservé aux comptes inscrits (un compte anonyme créé à la chaîne ne peut pas le réutiliser)
+      function amtOk(o) { return o.get('sub', 0) is number && o.get('sub', 0) >= 0 && o.get('fee', 0) is number && o.get('fee', 0) >= 0
+          && o.get('km', 0) is number && o.get('km', 0) >= 0 && o.get('cdisc', 0) is number && o.get('cdisc', 0) >= 0
+          && (('cpn' in o) || o.get('cdisc', 0) == 0) && (!('cpn' in o) || request.auth.token.get('firebase', {}).get('sign_in_provider', '') != 'anonymous'); }
+      function priceOk(o) { let km = o.get('km', 0); let tip = o.get('tip', 0); let tot = o.total + o.get('cdisc', 0) - tip;
+        return amtOk(o) && cdOk(o) && cityOn(o) && tip is number && tip >= 0 && tip <= o.total * 0.2 && (o.get('service', '') != 'taxi' || tot >= (ctf(o, 'tb', 1) + ctf(o, 'tk', 0.35) * km) * 0.9 - 0.05)
+            && (o.get('service', '') != 'food' || (o.fee is number && o.sub is number && o.fee >= (ctf(o, 'fb', 0.5) + ctf(o, 'fk', 0.15) * km) * 0.9 - 0.05
+                                         && tot >= o.sub + o.fee - 0.05 && tot <= o.sub + o.fee + 0.05)); }
+      function myFleet() { return get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', ''); }
+      // numéro séquentiel (facultatif : les anciennes versions de l'appli envoient seulement le numéro global) : celui du compteur, écrit avec cette commande
+      function seqOk(o) { return !('rno' in o && 'tno' in o)
+          && (!('rno' in o) || (o.get('service', '') == 'food' && o.get('rid', '') is string && o.rno is int
+              && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.n == o.rno && getAfter(/databases/$(db)/documents/counters/$('r_' + o.rid)).data.oid == id))
+          && (!('tno' in o) || (o.get('service', '') == 'taxi' && o.tno is int
+              && getAfter(/databases/$(db)/documents/counters/taxi).data.n == o.tno && getAfter(/databases/$(db)/documents/counters/taxi).data.oid == id)); }
+      // Lisible : missions libres (chauffeurs), ses commandes, ses missions, son restaurant, ou l'équipe autorisée
+      allow read: if authed() && ((resource.data.status == 0 && proOk()) || resource.data.cid == me() || resource.data.pid == me() || resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')
+                  || resource.data.get('fleet', '') == me() || canR('orders') || canR('finance') || fsm(resource.data.get('fleet', '')));
+      // commander : seulement avec un compte Speed Go (client), jamais avec un compte chauffeur, restaurant ou admin
+      allow create: if authed() && request.resource.data.cid == me() && request.resource.data.status == 0
+                    && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
+                    && (!('rid' in request.resource.data) || request.resource.data.get('rstatus', '') == 'new' || request.resource.data.rid.matches('sample.*'))
+                    && request.resource.data.total is number && request.resource.data.total >= 0
+                    && priceOk(request.resource.data) && seqOk(request.resource.data)
+                    // anti-abus : la commande inscrit son heure dans le compte du client (une commande toutes les 20 s au plus)
+                    && request.resource.data.createdAt is int && getAfter(/databases/$(db)/documents/private/$(me())).data.get('lastOrd', -1) == request.resource.data.createdAt
+                    && (!('stops' in request.resource.data) || (request.resource.data.stops is list && request.resource.data.stops.size() <= 3 && request.resource.data.get('service', '') == 'taxi'))
+                    && !('wfee' in request.resource.data) && !('dchg' in request.resource.data) && !('si' in request.resource.data)
+                    && exists(/databases/$(db)/documents/private/$(me())) && get(/databases/$(db)/documents/private/$(me())).data.get('role', 'client') == 'client'
+                    && !exists(/databases/$(db)/documents/deleted/$(me()));
+      // le restaurant validé demande un livreur pour une commande reçue par téléphone / WhatsApp (il est « client » de la livraison)
+      allow create: if authed() && request.resource.data.cid == me() && request.resource.data.get('src', '') == 'store'
+                    && (request.resource.data.get('rid', '') == me() || stf(request.resource.data.get('rid', ''), 'orders')) && request.resource.data.status == 0 && request.resource.data.get('service', '') == 'food'
+                    && request.resource.data.get('rstatus', '') in ['accepted', 'ready']
+                    && !('pid' in request.resource.data) && !('paid' in request.resource.data) && !('fleet' in request.resource.data) && !('disp' in request.resource.data) && !('rating' in request.resource.data)
+                    && request.resource.data.total is number && request.resource.data.total >= 0 && priceOk(request.resource.data) && seqOk(request.resource.data)
+                    && exists(/databases/$(db)/documents/restos/$(request.resource.data.rid)) && get(/databases/$(db)/documents/restos/$(request.resource.data.rid)).data.get('status', '') == 'approved';
+      allow update: if can('orders')
+        // le client : annuler, choisir une offre, noter, relancer la recherche
+        // (le prix ne change plus une fois la commande acceptée ; « payé par solde » seulement avec le paiement enregistré)
+        // Speed Pro : le prestataire choisi déplace le rendez-vous (avant de commencer)
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status == 1 && changes(['appt', 'apptBy']) && request.resource.data.appt is int && request.resource.data.apptBy == 'p')
+        // le client note le restaurant (1 à 5) et laisse un mot, une fois la commande terminée
+        || (authed() && resource.data.cid == me() && resource.data.status == 3 && resource.data.get('rid', '') != '' && changes(['rrate', 'rrev'])
+            && (!('rrate' in request.resource.data) || (request.resource.data.rrate is int && request.resource.data.rrate >= 1 && request.resource.data.rrate <= 5))
+            && (!('rrev' in request.resource.data) || (request.resource.data.rrev is string && request.resource.data.rrev.size() <= 200)))
+        || (authed() && resource.data.cid == me() && changes(['status','pid','pname','pveh','pav','total','rating','disp','tried','paid','offer','rev','appt'])
+            // rendez-vous Speed Pro : seulement la date proposée dans le devis choisi
+            && (request.resource.data.get('appt', 0) == resource.data.get('appt', 0) || (resource.data.status == 0 && request.resource.data.status == 1 && request.resource.data.appt == get(/databases/$(db)/documents/offers/$(request.resource.data.offer)).data.get('when', -1)))
+            && (request.resource.data.get('total', 0) == resource.data.get('total', 0)
+                || (resource.data.status == 0 && (request.resource.data.status == 1 || (request.resource.data.total is number && request.resource.data.total >= resource.data.total))))
+            // le client annule, ou choisit une vraie offre (même prestataire, même prix) ; il ne peut ni terminer ni attribuer lui-même
+            && (request.resource.data.status == resource.data.status || (request.resource.data.status == -1 && resource.data.status == 0)
+                || (resource.data.status == 0 && request.resource.data.status == 1
+                    && get(/databases/$(db)/documents/offers/$(request.resource.data.offer)).data.oid == id
+                    && get(/databases/$(db)/documents/offers/$(request.resource.data.offer)).data.pid == request.resource.data.pid
+                    && get(/databases/$(db)/documents/offers/$(request.resource.data.offer)).data.price == request.resource.data.total))
+            && ((request.resource.data.get('pid', '') == resource.data.get('pid', '') && request.resource.data.get('pname', '') == resource.data.get('pname', '')
+                 && request.resource.data.get('pveh', 0) == resource.data.get('pveh', 0) && request.resource.data.get('pav', '') == resource.data.get('pav', ''))
+                || (resource.data.status == 0 && request.resource.data.status == 1))
+            && (request.resource.data.get('rating', 0) == resource.data.get('rating', 0) || (resource.data.status == 3 && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5))
+            && (request.resource.data.get('paid', '') == resource.data.get('paid', '')
+                || (request.resource.data.paid == 'wallet' && existsAfter(/databases/$(db)/documents/tx/$(id)))))
+        // envoi automatique (taxi, repas) : un chauffeur ne peut se proposer la course qu'à lui-même, ou la refuser
+        || (authed() && resource.data.status == 0 && changes(['disp','tried'])
+            && ((request.resource.data.disp == null && resource.data.get('disp', null) != null && resource.data.disp.pid == me())
+                || (request.resource.data.disp != null && request.resource.data.disp.pid == me() && proOk() && wsOk(resource.data.get('service', ''))
+                    && (resource.data.get('disp', null) == null || resource.data.disp.get('until', 0) < request.time.toMillis())
+                    && request.resource.data.disp.until is int && request.resource.data.disp.until <= request.time.toMillis() + 180000
+                    && !('adm' in request.resource.data.disp)
+                    && resource.data.get('rstatus', 'ready') in ['accepted', 'ready'])))
+        // le chauffeur à qui la course est proposée l'accepte
+        || (authed() && resource.data.status == 0 && resource.data.get('disp', null) != null && resource.data.disp.pid == me()
+            && request.resource.data.pid == me() && request.resource.data.status == 1 && changes(['status','pid','pname','pveh','pav','fleet','stack','stackPct','ts']) && proOk() && wsOk(resource.data.get('service', ''))
+            && request.resource.data.get('stack', false) == (resource.data.disp.get('stack', 0) == 1)
+            && (!request.resource.data.get('stack', false) || (request.resource.data.stackPct is number && request.resource.data.stackPct >= 10 && request.resource.data.stackPct <= 100))
+            && request.resource.data.get('fleet', '') in ['', myFleet()])
+        // le chauffeur note le client (1 à 5) et peut signaler un problème, une fois la course terminée
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status == 3 && changes(['crate', 'crep'])
+            && (!('crate' in request.resource.data) || (request.resource.data.crate is int && request.resource.data.crate >= 1 && request.resource.data.crate <= 5))
+            && (!('crep' in request.resource.data) || (request.resource.data.crep is string && request.resource.data.crep.size() <= 300)))
+        // le chauffeur d'une flotte marque sa course pour que le propriétaire de la flotte la voie
+        || (authed() && resource.data.get('pid', '') == me() && changes(['fleet']) && request.resource.data.fleet == myFleet())
+        // le restaurant accepte, refuse ou signale « prêt »
+        || (authed() && (resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')) && changes(['rstatus','prep','prepAt','status','rreason','rrtxt','ts'])
+            && (!('rrtxt' in request.resource.data) || (request.resource.data.rrtxt is string && request.resource.data.rrtxt.size() <= 120)) && (request.resource.data.status == resource.data.status || (request.resource.data.status == -1 && resource.data.status in [0, 1]))
+            // commande annulée : son état côté restaurant ne change plus (pas de « remise au livreur » après une annulation)
+            && (resource.data.status != -1 || request.resource.data.get('rstatus', '') == resource.data.get('rstatus', ''))
+            && request.resource.data.get('prep', 0) <= 45)
+        // le restaurant (ou son employé « orders ») envoie la commande acceptée au livreur le plus proche (comme l'appli du client)
+        || (authed() && (resource.data.get('rid', '') == me() || stf(resource.data.get('rid', ''), 'orders')) && resource.data.status == 0
+            && resource.data.get('rstatus', '') in ['accepted', 'ready'] && changes(['disp', 'tried'])
+            && (request.resource.data.disp == null
+                || (request.resource.data.disp.pid is string && request.resource.data.disp.pid != me() && request.resource.data.disp.until is int
+                    && request.resource.data.disp.until <= request.time.toMillis() + 180000 && !('adm' in request.resource.data.disp)
+                    && (resource.data.get('disp', null) == null || resource.data.disp.get('until', 0) < request.time.toMillis()))))
+        // le livreur scanne le QR du restaurant : la commande passe « remise au livreur »
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status == 1 && changes(['rstatus','hc','ts'])
+            && resource.data.get('rstatus', '') in ['accepted', 'ready'] && request.resource.data.rstatus == 'picked'
+            && exists(/databases/$(db)/documents/hcodes/$(id)) && request.resource.data.hc == get(/databases/$(db)/documents/hcodes/$(id)).data.c)
+        // heures réelles : le chauffeur enregistre son arrivée au restaurant / chez le client (une fois, rien d'autre ne change)
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status in [1, 2] && changes(['ts'])
+            && request.resource.data.ts.diff(resource.data.get('ts', {})).affectedKeys().hasOnly(['arr', 'arc'])
+            && request.resource.data.ts.get('arr', 0) is int && request.resource.data.ts.get('arc', 0) is int)
+        // taxi à plusieurs arrêts : le chauffeur signale son arrivée (attente) et repart vers l'arrêt suivant
+        || (authed() && resource.data.get('pid', '') == me() && resource.data.status in [1, 2] && resource.data.get('service', '') == 'taxi'
+            && changes(['si','wa','wl','wmin']) && waitOk()
+            && request.resource.data.get('si', 0) >= resource.data.get('si', 0) && request.resource.data.get('si', 0) <= resource.data.get('si', 0) + 1
+            && request.resource.data.get('si', 0) <= resource.data.get('stops', []).size())
+        // le client change la destination de son taxi en acceptant le nouveau prix (5 fois au plus, pas après un paiement par le solde)
+        || (authed() && resource.data.cid == me() && resource.data.status in [1, 2] && resource.data.get('service', '') == 'taxi' && resource.data.get('paid', '') != 'wallet'
+            && changes(['to','toPos','km','total','dchg','dchgAt']) && request.resource.data.dchg == resource.data.get('dchg', 0) + 1 && request.resource.data.dchg <= 5
+            && request.resource.data.km is number && request.resource.data.km >= 0 && request.resource.data.total is number
+            && ((resource.data.get('fromPos', null) != null && request.resource.data.get('toPos', null) != null
+                 && request.resource.data.km >= math.sqrt(math.pow((request.resource.data.toPos.lat - resource.data.fromPos.lat) * 111.2, 2)
+                                                       + math.pow((request.resource.data.toPos.lon - resource.data.fromPos.lon) * 93.6, 2)) * 0.95 - 0.2)
+                // départ choisi par village (sans GPS) : distance non vérifiable ici → baisse limitée à 30 % par changement (5 au plus, le chauffeur voit le nouveau prix)
+                || request.resource.data.total >= resource.data.total * 0.7)
+            && request.resource.data.total - request.resource.data.get('tip', 0) - request.resource.data.get('wfee', 0) + request.resource.data.get('cdisc', 0)
+               >= (tf('tb', 1) + tf('tk', 0.35) * request.resource.data.km) * 0.9 - 0.05)
+        // le chauffeur choisi fait avancer sa mission
+        || (authed() && resource.data.get('pid', '') == me() && changes(['status','doneAt','dc','wa','wl','wmin','wfee','total','ts']) && request.resource.data.status in [2, 3]
+            && request.resource.data.status == resource.data.status + 1 && waitOk()
+            // tous les arrêts faits avant de terminer ; l'attente payante est ajoutée une fois, au tarif fixé par l'admin
+            && (request.resource.data.status != 3 || resource.data.get('si', 0) >= resource.data.get('stops', []).size())
+            && request.resource.data.get('total', 0) == resource.data.get('total', 0) + request.resource.data.get('wfee', 0) - resource.data.get('wfee', 0)
+            && (request.resource.data.get('wfee', 0) == resource.data.get('wfee', 0)
+                || (!('wfee' in resource.data) && request.resource.data.status == 3 && resource.data.get('paid', '') != 'wallet' && request.resource.data.wfee is number
+                    && request.resource.data.wfee > 0 && request.resource.data.wfee <= tf('wm', 0) * request.resource.data.get('wmin', 0) + 0.0001))
+            // livraison validée seulement avec le code à 4 chiffres du client (le chauffeur ne peut pas lire ce code)
+            && (request.resource.data.status != 3 || resource.data.get('service', '') == 'taxi' || !exists(/databases/$(db)/documents/dcodes/$(id))
+                || request.resource.data.get('dc', '') == get(/databases/$(db)/documents/dcodes/$(id)).data.c)
+            && (request.resource.data.status != 2 || resource.data.get('rid', '') == '' || resource.data.rid.matches('sample.*') || resource.data.get('rstatus', '') == 'picked'));
+      allow delete: if can('orders');
+    }
+    // Numéro du CLIENT et code de retrait d'une commande (contacts/{oid}) :
+    // - le client lui-même ; le restaurant / magasin de la commande (propriétaire ou employé « commandes ») ; l'équipe Speed autorisée ;
+    // - JAMAIS le chauffeur (il joint le client par Speed Connect, appels et messages dans l'appli).
+    // Le numéro du chauffeur n'est jamais écrit ici (voir dphone) ; une ancienne fiche qui le contient n'est plus lisible par le client.
+    match /contacts/{oid} {
+      function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      allow read: if canR('orders') || can('support') || can('clients')
+                  || (authed() && resource.data.cid == me() && !('pphone' in resource.data))
+                  || (authed() && resource.data.get('rid', '') != '' && (resource.data.rid == me() || stf(resource.data.rid, 'orders')));
+      allow create: if authed() && request.resource.data.cid == me() && ord().cid == me() && !('pphone' in request.resource.data)
+                    && request.resource.data.get('rid', '') == ord().get('rid', '');
+      allow update: if authed() && resource.data.cid == me() && request.resource.data.cid == me() && !('pphone' in request.resource.data)
+                    && request.resource.data.get('rid', '') == resource.data.get('rid', '');
+      allow delete: if can('orders');
+    }
+    // Numéro du CHAUFFEUR pour le restaurant / magasin d'une commande (dphone/{oid}) : écrit par le chauffeur attribué ;
+    // lu par lui, par le restaurant de la commande (appel direct possible) et par l'équipe Speed ; JAMAIS par le client.
+    match /dphone/{oid} {
+      function ordp() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      allow read: if canR('orders') || can('support') || can('drivers')
+                  || (authed() && (resource.data.pid == me() || resource.data.rid == me() || stf(resource.data.rid, 'orders')));
+      allow create, update: if authed() && request.resource.data.pid == me() && ordp().get('pid', '') == me() && ordp().status in [1, 2]
+                    && ordp().get('rid', '') != '' && request.resource.data.rid == ordp().rid
+                    && request.resource.data.keys().hasOnly(['pid', 'rid', 'ph', 'at'])
+                    && request.resource.data.ph is string && request.resource.data.ph.size() <= 30;
+      allow delete: if can('orders');
+    }
+    // Appel de l'admin à un chauffeur hors ligne : seulement une date (aucune donnée personnelle) ; lu sans connexion par l'appli fermée
+    match /calls/{pid} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if can('orders') && request.resource.data.keys().hasOnly(['at']) && request.resource.data.at is int;
+      allow delete: if can('orders') || (authed() && pid == me());
+    }
+    // Compte supprimé par l'équipe : marque définitive (la personne la lit pour savoir que son compte n'existe plus)
+    match /deleted/{uid} {
+      allow read: if authed() && (uid == me() || isOwner());
+      allow create, update: if isOwner();
+      allow delete: if isOwner();
+    }
+    // Partage du trajet en direct (lien secret, 6 h) : créé par le client de la course ; lisible par le lien seulement
+    match /shares/{id} {
+      allow get: if authed() && resource.data.exp > request.time.toMillis();
+      allow list: if authed() && resource.data.pid == me();
+      allow create: if authed() && request.resource.data.cid == me() && get(/databases/$(db)/documents/orders/$(request.resource.data.oid)).data.cid == me()
+                    && request.resource.data.exp <= request.time.toMillis() + 6 * 3600 * 1000 + 60000
+                    && request.resource.data.keys().hasOnly(['cid', 'oid', 'pid', 'pname', 'veh', 'to', 'exp']);
+      // le chauffeur de la course y met sa position tant que le partage est valide
+      allow update: if authed() && resource.data.pid == me() && resource.data.exp > request.time.toMillis() && changes(['lat', 'lon', 'hd', 'at'])
+                    && request.resource.data.lat is number && request.resource.data.lon is number;
+      allow delete: if authed() && resource.data.cid == me();
+    }
+    // Réclamations : la personne crée et suit sa demande (ajout de messages), l'équipe répond et clôture
+    match /tickets/{id} {
+      allow read: if authed() && (resource.data.uid == me() || canR('orders') || canR('clients') || canR('support') || can('audit'));
+      allow create: if (authed() && request.resource.data.uid == me() && request.resource.data.st == 'open' && request.resource.data.msgs.size() == 1
+                    && request.resource.data.keys().hasOnly(['uid', 'role', 'name', 'cat', 'oid', 'st', 'at', 'upd', 'msgs']))
+                    // Speed Support peut ouvrir une conversation avec un client (premier message de l'équipe)
+                    || ((can('support') || can('orders')) && request.resource.data.by == me() && request.resource.data.asg == me() && request.resource.data.msgs.size() == 1
+                        && request.resource.data.msgs[0].by == 'a' && request.resource.data.keys().hasOnly(['uid', 'role', 'name', 'cat', 'oid', 'st', 'at', 'upd', 'msgs', 'asg', 'by']));
+      allow update: if can('orders') || can('clients') || can('support')
+                    || (authed() && resource.data.uid == me() && changes(['msgs', 'upd', 'st']) && request.resource.data.st == 'open'
+                        && request.resource.data.msgs.size() > resource.data.msgs.size() && request.resource.data.msgs.size() <= 40
+                        && request.resource.data.msgs[0:resource.data.msgs.size()] == resource.data.msgs
+                        && request.resource.data.msgs[request.resource.data.msgs.size() - 1].by == 'u');
+      allow delete: if false;
+    }
+    // Codes promo : créés par l'équipe ; lus un par un par les clients (pas de liste) ; utilisation unique par personne
+    match /coupons/{code} {
+      allow get: if authed();
+      allow list: if canR('finance') || canR('orders') || canR('marketing') || can('audit');
+      allow write: if can('finance') || can('orders') || can('marketing');
+    }
+    match /cpnuse/{id} {
+      allow read: if authed() && (resource.data.uid == me() || canR('finance'));
+      allow create: if authed() && request.resource.data.uid == me() && id == request.resource.data.c + '_' + me();
+      allow update, delete: if false;
+    }
+    // ---------- Speed Smart Dispatch : résultats de la simulation (écrits seulement par le service serveur) ----------
+    match /dsim/{id} { allow read: if canR('orders') || canR('settings') || can('support'); allow write: if false; }
+    match /dstat/{id} { allow read: if canR('orders') || canR('settings') || canR('finance'); allow write: if false; }
+    // ---------- Notifications push : jetons de l'appareil (le propriétaire seulement ; envois décidés par le serveur) ----------
+    match /push/{uid} {
+      allow read: if authed() && uid == me();
+      allow write: if authed() && uid == me() && request.resource.data.keys().hasOnly(['t']) && request.resource.data.t.size() <= 10;
+    }
+    match /pushlog/{id} { allow read, write: if false; }
+    // ---------- Speed Support : messagerie instantanée interne (Live Chat) ----------
+    // sup/{id} : une conversation (utilisateur ↔ assistant automatique ↔ employés) ; m : messages ; f : pièces jointes ; notes : notes internes
+    function staff() { return can('support') || can('orders') || can('clients'); }
+    function staffR() { return staff() || can('audit'); }
+    // nom d'agent lisible par l'utilisateur : jamais une adresse e-mail
+    function noMail(d) { return !(d.get('aname', '') is string) || !d.get('aname', '').matches('.*@.*'); }
+    match /sup/{id} {
+      allow read: if authed() && (resource.data.uid == me() || staffR());
+      // créée par l'utilisateur à son PREMIER message seulement (jamais vide : last = ce message), jamais attribuée par lui
+      allow create: if (authed() && request.resource.data.uid == me() && request.resource.data.st in ['bot', 'wait']
+                    && request.resource.data.keys().hasOnly(['uid', 'role', 'name', 'oid', 'ono', 'st', 'at', 'upd', 'last', 'cU', 'cA', 'rU', 'rA', 'tU', 'pri', 'app'])
+                    && request.resource.data.get('cA', 0) == 0 && request.resource.data.get('rA', 0) == 0)
+                    // un employé ouvre une conversation avec un utilisateur (il se l'attribue)
+                    || (staff() && request.resource.data.uid is string && request.resource.data.asg == me() && request.resource.data.st == 'open' && noMail(request.resource.data)
+                        && request.resource.data.keys().hasOnly(['uid', 'role', 'name', 'oid', 'ono', 'st', 'at', 'upd', 'last', 'cU', 'cA', 'rU', 'rA', 'tU', 'tA', 'pri', 'app', 'asg', 'aname', 'by']));
+      // l'utilisateur : demander un employé, écrire, lire, « en train d'écrire », terminer ; jamais l'attribution, la priorité ni les compteurs de l'équipe
+      allow update: if (authed() && resource.data.uid == me() && changes(['st', 'upd', 'last', 'cU', 'rU', 'rUt', 'tU'])
+                        && (request.resource.data.st == resource.data.st || request.resource.data.st == 'closed'
+                            || (request.resource.data.st == 'wait' && resource.data.st in ['bot', 'closed', 'res'])))
+                    || (staff() && request.resource.data.uid == resource.data.uid && noMail(request.resource.data));
+      allow delete: if false;
+      function cv() { return get(/databases/$(db)/documents/sup/$(id)).data; }
+      match /m/{mid} {
+        allow read: if authed() && (cv().uid == me() || staffR());
+        allow create: if request.resource.data.txt is string && request.resource.data.txt.size() <= 2000 && request.resource.data.at is int
+                      && ((authed() && cv().uid == me() && request.resource.data.by in ['u', 'bot', 'sys']) || (staff() && request.resource.data.by in ['a', 'sys'] && noMail(request.resource.data)))
+                      && request.resource.data.keys().hasOnly(['by', 'txt', 'at', 'att', 'aname', 'aid', 'q'])
+                      && (!('att' in request.resource.data) || request.resource.data.att.kind in ['img', 'doc']);
+        // seule correction possible : remplacer un ancien nom d'agent (adresse e-mail) par son nom public
+        allow update: if staff() && changes(['aname']) && request.resource.data.aname is string && noMail(request.resource.data);
+        allow delete: if false;
+      }
+      // photos et documents (compressés, 900 Ko au plus) ; plus de nouveaux messages vocaux (les anciens restent lisibles)
+      match /f/{fid} {
+        allow read: if authed() && (cv().uid == me() || staffR());
+        allow create: if ((authed() && cv().uid == me()) || staff()) && request.resource.data.data is string && request.resource.data.data.size() <= 900000
+                      && request.resource.data.keys().hasOnly(['data', 'mime', 'name', 'size', 'by', 'at'])
+                      && !request.resource.data.get('mime', '').matches('audio/.*');
+        allow update, delete: if false;
+      }
+      // notes internes : seulement l'équipe (jamais visibles par l'utilisateur)
+      match /notes/{nid} {
+        allow read: if staffR();
+        allow create: if staff() && request.resource.data.by == me() && request.resource.data.txt is string && request.resource.data.txt.size() <= 1000;
+        allow update, delete: if false;
+      }
+    }
+    // ---------- Speed Support ----------
+    // disponibilité des employés de l'assistance : chacun la sienne ; l'équipe voit qui est disponible
+    match /agents/{uid} {
+      allow read: if can('support') || can('orders') || can('clients') || can('audit');
+      allow write: if authed() && uid == me() && (can('support') || can('orders') || can('clients'))
+                   && request.resource.data.keys().hasOnly(['name', 'on', 'seen']) && request.resource.data.on is bool && request.resource.data.seen is int;
+    }
+    // commande accompagnée : l'employé la prépare, SEUL le client la confirme (il crée lui-même la commande dans Speed Go)
+    match /assist/{id} {
+      allow read: if authed() && (resource.data.uid == me() || can('support') || can('orders') || can('audit'));
+      allow create: if (can('support') || can('orders')) && request.resource.data.by == me() && request.resource.data.st == 'sent'
+                    && request.resource.data.svc in ['food', 'taxi', 'parcel'] && request.resource.data.get('items', []).size() <= 30
+                    && request.resource.data.keys().hasOnly(['uid', 'by', 'byName', 'cname', 'svc', 'from', 'to', 'rid', 'rname', 'items', 'note', 'at', 'st']);
+      allow update: if (authed() && resource.data.uid == me() && resource.data.st in ['sent', 'opened'] && request.resource.data.st in ['opened', 'accepted', 'declined']
+                        && changes(['st', 'oid', 'upd']) && (request.resource.data.st != 'accepted' || exists(/databases/$(db)/documents/orders/$(request.resource.data.oid)) || existsAfter(/databases/$(db)/documents/orders/$(request.resource.data.oid))))
+                    || ((can('support') || can('orders')) && resource.data.st in ['sent', 'opened'] && request.resource.data.st == 'cancelled' && changes(['st', 'upd']));
+      allow delete: if false;
+    }
+    // ---------- Sécurité des comptes (service « speed-security » uniquement) ----------
+    // codes (empreintes seulement) et compteurs anti-abus : jamais lisibles ni modifiables par les applis
+    match /seccode/{id} { allow read, write: if false; }
+    match /secip/{id} { allow read, write: if false; }
+    // état de vérification : la personne voit le sien ; l'équipe clients / assistance voit tout (lecture seule)
+    match /secacct/{uid} {
+      allow read: if authed() && (uid == me() || canR('clients') || can('support'));
+      allow write: if false;
+    }
+    // historique (envois, échecs, réinitialisations, tentatives suspectes) : lecture seule pour l'équipe, jamais de code ni de mot de passe
+    match /seclog/{id} {
+      allow read: if canR('clients') || can('support');
+      allow write: if false;
+    }
+    // Bannières publicitaires de Speed Go : lues par tous, écrites par l'équipe marketing
+    match /banners/{id} {
+      allow read: if true;
+      allow write: if can('marketing') && request.resource.data.title is string && request.resource.data.title.size() <= 50
+                    && request.resource.data.get('txt', '') is string && request.resource.data.get('txt', '').size() <= 120;
+      allow delete: if can('marketing');
+    }
+    // Annonce de l'équipe affichée dans les applis (bandeau)
+    match /announce/{id} {
+      allow read: if true;
+      allow write: if can('orders') || can('drivers') || can('marketing');
+    }
+    // Alerte SOS (client ou chauffeur) : créée par la personne, lue et traitée par l'équipe
+    match /sos/{id} {
+      allow create: if authed() && request.resource.data.uid == me() && request.resource.data.done == false
+                    && request.resource.data.keys().hasOnly(['uid', 'role', 'oid', 'no', 'lat', 'lon', 'at', 'done']);
+      allow read: if authed() && (resource.data.uid == me() || canR('orders'));
+      allow update: if can('orders') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'by']);
+      allow delete: if false;
+    }
+    // Rapports de démarrage lent (anonymes : étapes et type d'appareil) — lus par l'équipe
+    match /perf/{id} {
+      allow create: if authed() && request.resource.data.keys().hasOnly(['app', 'ua', 's', 'tot', 'html', 'net', 'at'])
+                    && request.resource.data.ua is string && request.resource.data.ua.size() <= 200 && request.resource.data.s is string && request.resource.data.s.size() <= 400;
+      allow read: if canR('orders');
+      allow delete: if can('orders');
+      allow update: if false;
+    }
+    // Journal d'audit de l'administration : ajout seulement, par l'admin lui-même ; lu par le propriétaire ; jamais modifié
+    match /adminlog/{id} {
+      allow read: if isOwner();
+      allow create: if isAdmin() && request.resource.data.by == me()
+                    && request.resource.data.keys().hasOnly(['by', 'em', 'act', 'c', 'id', 'v', 'at'])
+                    && request.resource.data.at is int && request.resource.data.v is string && request.resource.data.v.size() <= 600;
+      allow update, delete: if false;
+    }
+    // QR de retrait : seulement le restaurant (et l'équipe) le lit ; jamais modifiable
+    match /hcodes/{oid} {
+      allow read: if authed() && (resource.data.rid == me() || stf(resource.data.rid, 'orders') || canR('orders'));
+      allow create: if authed() && (request.resource.data.rid == me() || stf(request.resource.data.rid, 'orders')) && get(/databases/$(db)/documents/orders/$(oid)).data.get('rid', '') == request.resource.data.rid
+                    && request.resource.data.keys().hasOnly(['rid', 'c']) && request.resource.data.c is string && request.resource.data.c.matches('[0-9]{6}');
+      allow update: if false;
+      allow delete: if can('orders');
+    }
+    // Code de livraison : seulement le client (et l'équipe) le lit ; jamais modifiable
+    match /dcodes/{oid} {
+      allow read: if authed() && (resource.data.cid == me() || canR('orders'));
+      allow create: if authed() && request.resource.data.cid == me() && get(/databases/$(db)/documents/orders/$(oid)).data.cid == me()
+                    && request.resource.data.keys().hasOnly(['cid', 'c']) && request.resource.data.c is string && request.resource.data.c.matches('[0-9]{4}');
+      allow delete: if can('orders');
+    }
+    // Messagerie interne : seulement le client et le prestataire de la discussion (et l'équipe « orders »)
+    match /chats/{cid} {
+      function ord(o) { return get(/databases/$(db)/documents/orders/$(o)).data; }
+      allow read: if authed() && (resource.data.cid == me() || resource.data.pid == me() || canR('orders'));
+      // client ↔ prestataire
+      allow create: if authed() && ((cid == request.resource.data.oid + '_' + request.resource.data.pid
+                    && ord(request.resource.data.oid).cid == request.resource.data.cid
+                    && (request.resource.data.cid == me()
+                        || (request.resource.data.pid == me() && ((ord(request.resource.data.oid).status == 0 && proOk()) || ord(request.resource.data.oid).get('pid', '') == me()))))
+                    // restaurant / magasin ↔ livreur, une fois la commande attribuée
+                    || (cid == request.resource.data.oid + '_' + request.resource.data.pid + '_r'
+                    && ord(request.resource.data.oid).get('rid', '') == request.resource.data.cid
+                    && ord(request.resource.data.oid).get('pid', '') == request.resource.data.pid
+                    && (request.resource.data.cid == me() || request.resource.data.pid == me()))
+                    // Speed Connect : client ↔ restaurant / magasin, pendant la commande
+                    || (cid == request.resource.data.oid + '_' + request.resource.data.pid + '_c'
+                    && ord(request.resource.data.oid).cid == request.resource.data.cid
+                    && ord(request.resource.data.oid).get('rid', '') == request.resource.data.pid
+                    && ord(request.resource.data.oid).status in [0, 1, 2]
+                    && (request.resource.data.cid == me() || request.resource.data.pid == me())));
+      allow update: if authed() && (resource.data.cid == me() || resource.data.pid == me()) && changes(['at','last','by','rc','rp','tc','tp']);
+      match /msgs/{mid} {
+        function ch() { return get(/databases/$(db)/documents/chats/$(cid)).data; }
+        allow read: if authed() && (ch().cid == me() || ch().pid == me() || canR('orders'));
+        // messages seulement pendant la commande (fermés quand elle est terminée ou annulée ; l'historique reste lisible)
+        allow create: if authed() && (ch().cid == me() || ch().pid == me()) && request.resource.data.from == me()
+                      && request.resource.data.txt is string && request.resource.data.txt.size() <= 500
+                      && get(/databases/$(db)/documents/orders/$(ch().oid)).data.status in [0, 1, 2]
+                      && request.resource.data.keys().hasOnly(['from', 'txt', 'at', 'att', 'loc'])
+                      && (!('att' in request.resource.data) || request.resource.data.att.kind == 'img')
+                      && (!('loc' in request.resource.data) || (request.resource.data.loc.lat is number && request.resource.data.loc.lon is number));
+      }
+      // photos seulement (compressées, 900 Ko au plus) ; plus de nouveaux messages vocaux (les anciens restent lisibles)
+      match /f/{fid} {
+        function ch2() { return get(/databases/$(db)/documents/chats/$(cid)).data; }
+        allow read: if authed() && (ch2().cid == me() || ch2().pid == me() || canR('orders'));
+        allow create: if authed() && (ch2().cid == me() || ch2().pid == me()) && request.resource.data.data is string && request.resource.data.data.size() <= 900000
+                      && get(/databases/$(db)/documents/orders/$(ch2().oid)).data.status in [0, 1, 2]
+                      && request.resource.data.keys().hasOnly(['data', 'mime', 'by', 'at']) && request.resource.data.by == me()
+                      && request.resource.data.mime is string && request.resource.data.mime.matches('image/.*');
+        allow update, delete: if false;
+      }
+    }
+    // Compteur des numéros de commande : 000 → 999 puis 000 (chacun ne peut qu'avancer d'un cran)
+    // 100 compteurs répartis (o00 … o99) : chacun ne peut qu'avancer d'un cran (0 → 99 puis 0)
+    match /counters/{cid} {
+      allow read: if authed() && cid.matches('o[0-9][0-9]');
+      allow create: if authed() && cid.matches('o[0-9][0-9]') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 0;
+      allow update: if authed() && cid.matches('o[0-9][0-9]') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == (resource.data.n + 1) % 100;
+      // Compteurs séquentiels : « r_<restaurant> » (repas, un par restaurant) et « taxi » (courses de taxi).
+      // +1 à chaque commande, jamais en arrière, et seulement avec la commande créée dans la même transaction (oid),
+      // qui porte exactement ce numéro : aucun doublon, aucun numéro réutilisé (une commande annulée garde le sien).
+      function sq() { return request.resource.data; }
+      function sqOrd() { return getAfter(/databases/$(db)/documents/orders/$(sq().oid)).data; }
+      function sqOk() { return authed() && (cid == 'taxi' || cid.matches('r_.+')) && sq().keys().hasOnly(['n', 'oid']) && sq().n is int && sq().oid is string
+          && !exists(/databases/$(db)/documents/orders/$(sq().oid)) && existsAfter(/databases/$(db)/documents/orders/$(sq().oid))
+          && (cid == 'taxi' ? (sqOrd().get('tno', -1) == sq().n && sqOrd().get('service', '') == 'taxi')
+                            : (sqOrd().get('rno', -1) == sq().n && 'r_' + sqOrd().get('rid', '') == cid)); }
+      allow read: if authed() && (cid == 'taxi' || cid.matches('r_.+'));
+      allow create: if sqOk() && sq().n == 1;
+      allow update: if sqOk() && sq().n == resource.data.n + 1;
+    }
+    match /counters/orders {
+      allow read: if authed();
+      allow create: if authed() && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 0;
+      allow update: if authed() && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == (resource.data.n + 1) % 1000;
+    }
+    match /offers/{id} {
+      allow read: if authed() && (resource.data.pid == me() || resource.data.cid == me() || canR('orders'));
+      allow create: if authed() && request.resource.data.pid == me() && proOk()
+                    && get(/databases/$(db)/documents/orders/$(request.resource.data.oid)).data.status == 0
+                    && get(/databases/$(db)/documents/orders/$(request.resource.data.oid)).data.cid == request.resource.data.cid;
+      allow delete: if authed() && (resource.data.pid == me() || can('orders'));
+      // Négociation : le client propose un autre prix ; le prestataire accepte (nouveau prix) ou refuse
+      allow update: if authed() && ((resource.data.cid == me() && changes(['counter', 'cAt']))
+                    || (resource.data.pid == me() && changes(['price', 'counter', 'cAt', 'msg', 'nAt'])));
+    }
+    // Profil public du chauffeur. Il ne peut pas se valider lui-même : seul l'admin (droit « drivers ») change « status ».
+    // Position précise du chauffeur : lui-même, le client de sa course en cours (liste « vis »), le propriétaire de sa flotte, l'équipe
+    match /pos/{uid} {
+      allow read: if authed() && (uid == me() || me() in resource.data.get('vis', []) || resource.data.get('fleet', '') == me() || canR('drivers') || canR('orders') || fstf(resource.data.get('fleet', ''), 'map'));
+      // (aucune lecture supplémentaire dans la règle : une écriture de position ne coûte qu'une écriture)
+      allow write: if authed() && uid == me()
+                    && request.resource.data.keys().hasOnly(['lat', 'lon', 'hd', 'at', 'on', 'veh', 'fleet', 'vis', 'svc'])
+                    && (!('svc' in request.resource.data) || wsList(request.resource.data.svc))
+                    && request.resource.data.get('vis', []) is list && request.resource.data.get('vis', []).size() <= 6;
+    }
+    match /pros/{uid} {
+      allow read: if authed();
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'pro') == 'pro';
+      // le chauffeur ne peut changer ni son statut ni son nom (verrouillé ; l'admin le modifie sur demande)
+      // flotte : le chauffeur rejoint une flotte avec un code valide (ou la quitte) ; le propriétaire de la flotte peut le retirer ou lui attribuer un véhicule
+      function fleetOk(d) { return d.get('fleet', '') == resource.data.get('fleet', '') || d.get('fleet', '') == ''
+                                   || get(/databases/$(db)/documents/fleetcodes/$(d.get('fleetCode', '-'))).data.fleet == d.fleet; }
+      function spx() { return resource.data.get('kind', '') == 'spro' && !resource.data.get('skills', []).hasAny(['taxi', 'food']) && !request.resource.data.get('skills', []).hasAny(['taxi', 'food']); }
+      allow update: if (can('drivers') && ctrGate(spx())) || (authed() && uid == me() && request.resource.data.status == resource.data.status
+                        // un chauffeur ne peut pas se faire passer pour un compte Speed Pro (dispensé de contrat)
+                        && request.resource.data.get('kind', '') == resource.data.get('kind', '')
+                        && request.resource.data.get('name', '') == resource.data.get('name', '') && fleetOk(request.resource.data)
+                        && request.resource.data.get('cashMax', null) == resource.data.get('cashMax', null)
+                        // Taxi / Repas : une fois validé, le chauffeur ne peut plus s'ajouter ces qualifications (seule l'équipe Speed le fait) ; préférences limitées à ces 2 services
+                        && (resource.data.get('status', '') != 'approved' || ((!('taxi' in request.resource.data.get('skills', [])) || 'taxi' in resource.data.get('skills', []))
+                                                                              && (!('food' in request.resource.data.get('skills', [])) || 'food' in resource.data.get('skills', []))))
+                        && (!('pref' in request.resource.data) || wsList(request.resource.data.pref))
+                        && (!('wsvc' in request.resource.data) || wsList(request.resource.data.wsvc)))
+                    || (authed() && resource.data.get('fleet', '') == me() && changes(['fleet', 'fleetName', 'fleetCode', 'fleetVeh'])
+                        && request.resource.data.get('fleet', '') in ['', me()])
+                    // employé de la flotte (droit « drivers ») : seulement le véhicule attribué
+                    || (fstf(resource.data.get('fleet', ''), 'drivers') && changes(['fleetVeh']));
+      allow delete: if can('drivers');
+    }
+    // Taxi / Repas, niveau 1 : services autorisés pour une flotte, décidés par Speed Admin (le propriétaire de la flotte ne peut jamais les changer)
+    match /fleetperm/{fid} {
+      allow read: if authed() && (fid == me() || canR('drivers') || fsm(fid) || get(/databases/$(db)/documents/pros/$(me())).data.get('fleet', '') == fid);
+      allow write: if can('drivers') && request.resource.data.keys().hasOnly(['svc', 'at', 'by']) && wsList(request.resource.data.svc);
+    }
+    // Taxi / Repas, niveau 2 : services autorisés par la flotte pour un de ses chauffeurs (jamais par le chauffeur lui-même)
+    match /fdsvc/{uid} {
+      function fdOwn(f) { return authed() && f != '' && (f == me() || fstf(f, 'drivers')) && get(/databases/$(db)/documents/pros/$(uid)).data.get('fleet', '') == f; }
+      allow read: if authed() && (uid == me() || resource.data.get('fleet', '') == me() || canR('drivers') || fsm(resource.data.get('fleet', '')));
+      allow create, update: if (can('drivers') || (fdOwn(request.resource.data.get('fleet', '')) && uid != me()))
+                    && request.resource.data.keys().hasOnly(['fleet', 'svc', 'at', 'by']) && wsList(request.resource.data.svc);
+      allow delete: if can('drivers') || (fdOwn(resource.data.get('fleet', '')) && uid != me());
+    }
+    // Speed Fleet : le propriétaire crée sa flotte (en attente) ; seule l'équipe « drivers » la valide
+    match /fleets/{uid} {
+      allow read: if authed() && (uid == me() || canR('drivers') || fsm(uid));
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending'
+                    && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'fleet';
+      allow update: if (can('drivers') && ctrGate(false)) || (authed() && uid == me() && request.resource.data.status == resource.data.status)
+                    // employés : véhicules (droit « vehicles ») ; dépenses, parts et contrats (droit « accounts ») ; jamais le nom, le statut ni le code
+                    || (fstf(uid, 'vehicles') && changes(['vehicles']))
+                    || (fstf(uid, 'accounts') && changes(['exp', 'share', 'shares', 'hmax', 'contracts']));
+      allow delete: if can('drivers');
+    }
+    // invitations d'employés de flotte : créées par la flotte validée, à usage unique, 8 jours maximum
+    match /fsinv/{code} {
+      allow get: if authed();
+      allow list: if authed() && resource.data.fleet == me();
+      allow create: if authed() && request.resource.data.fleet == me() && request.resource.data.used == false
+                    && get(/databases/$(db)/documents/fleets/$(me())).data.get('status', '') == 'approved'
+                    && request.resource.data.perms is list && request.resource.data.perms.size() >= 1 && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts'])
+                    && request.resource.data.until is int && request.resource.data.until <= request.time.toMillis() + 8 * 86400000;
+      allow update: if authed() && resource.data.used == false && resource.data.until > request.time.toMillis()
+                    && changes(['used', 'usedBy', 'usedAt']) && request.resource.data.used == true && request.resource.data.usedBy == me()
+                    && existsAfter(/databases/$(db)/documents/fstaff/$(me())) && getAfter(/databases/$(db)/documents/fstaff/$(me())).data.code == code;
+      allow delete: if authed() && (resource.data.fleet == me() || can('drivers'));
+    }
+    // employés de flotte : l'employé lit son accès ; seul le propriétaire change les droits (pas d'auto-promotion) ou le retire
+    match /fstaff/{uid} {
+      allow read: if authed() && (uid == me() || resource.data.fleet == me() || canR('drivers'));
+      allow create: if authed() && uid == me() && !exists(/databases/$(db)/documents/fleets/$(me()))
+                    && exists(/databases/$(db)/documents/fsinv/$(request.resource.data.code))
+                    && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.used == false
+                    && get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.until > request.time.toMillis()
+                    && request.resource.data.fleet == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.fleet
+                    && request.resource.data.perms == get(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.perms
+                    && getAfter(/databases/$(db)/documents/fsinv/$(request.resource.data.code)).data.usedBy == me();
+      allow update: if authed() && resource.data.fleet == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts']);
+      allow delete: if authed() && (resource.data.fleet == me() || uid == me() || can('drivers'));
+    }
+    // journal d'activité de la flotte : ajout seulement (propriétaire ou employé), jamais modifié ni effacé
+    match /fleetlog/{id} {
+      allow read: if authed() && (resource.data.fleet == me() || canR('drivers'));
+      allow create: if authed() && request.resource.data.by == me() && (request.resource.data.fleet == me() || fsm(request.resource.data.fleet))
+                    && request.resource.data.keys().hasOnly(['fleet', 'by', 'bn', 'a', 'd', 'at'])
+                    && request.resource.data.a is string && request.resource.data.a.size() <= 20
+                    && request.resource.data.get('d', '') is string && request.resource.data.get('d', '').size() <= 200
+                    && request.resource.data.at is int && request.resource.data.at > request.time.toMillis() - 120000 && request.resource.data.at < request.time.toMillis() + 120000;
+      allow update, delete: if false;
+    }
+    // Codes d'invitation d'une flotte validée : lus par qui connaît le code
+    match /fleetcodes/{code} {
+      allow get: if authed();
+      allow list: if canR('drivers');
+      allow create: if authed() && request.resource.data.fleet == me()
+                    && get(/databases/$(db)/documents/fleets/$(me())).data.status == 'approved';
+      allow delete: if authed() && (resource.data.fleet == me() || can('drivers'));
+    }
+    // Coordonnées privées (nom, e-mail, téléphone, village) : la personne et l'équipe autorisée
+    // invitations d'employés : créées par le restaurant validé, lues seulement par celui qui connaît le code
+    match /sinv/{code} {
+      allow get: if authed();
+      allow list: if authed() && resource.data.rid == me();
+      allow create: if authed() && request.resource.data.rid == me() && request.resource.data.used == false
+                    && get(/databases/$(db)/documents/restos/$(me())).data.get('status', '') == 'approved'
+                    && request.resource.data.perms is list && request.resource.data.perms.size() >= 1 && request.resource.data.perms.hasOnly(['orders', 'menu', 'stats'])
+                    && request.resource.data.until is int && request.resource.data.until <= request.time.toMillis() + 8 * 86400000;
+      // l'employé utilise le code une seule fois, en créant son accès dans la même écriture
+      allow update: if authed() && resource.data.used == false && resource.data.until > request.time.toMillis()
+                    && changes(['used', 'usedBy', 'usedAt']) && request.resource.data.used == true && request.resource.data.usedBy == me()
+                    && existsAfter(/databases/$(db)/documents/staff/$(me())) && getAfter(/databases/$(db)/documents/staff/$(me())).data.code == code;
+      allow delete: if authed() && (resource.data.rid == me() || can('restos'));
+    }
+    // employés : l'employé lit son accès ; le propriétaire voit, change les droits et retire ; l'équipe « restos » aussi
+    match /staff/{uid} {
+      allow read: if authed() && (uid == me() || resource.data.rid == me() || canR('restos'));
+      allow create: if authed() && uid == me() && !exists(/databases/$(db)/documents/restos/$(me()))
+                    && exists(/databases/$(db)/documents/sinv/$(request.resource.data.code))
+                    && get(/databases/$(db)/documents/sinv/$(request.resource.data.code)).data.used == false
+                    && get(/databases/$(db)/documents/sinv/$(request.resource.data.code)).data.until > request.time.toMillis()
+                    && request.resource.data.rid == get(/databases/$(db)/documents/sinv/$(request.resource.data.code)).data.rid
+                    && request.resource.data.perms == get(/databases/$(db)/documents/sinv/$(request.resource.data.code)).data.perms
+                    && getAfter(/databases/$(db)/documents/sinv/$(request.resource.data.code)).data.usedBy == me();
+      allow update: if authed() && resource.data.rid == me() && changes(['perms']) && request.resource.data.perms is list && request.resource.data.perms.hasOnly(['orders', 'menu', 'stats']);
+      allow delete: if authed() && (resource.data.rid == me() || uid == me() || can('restos'));
+    }
+    // Versements d'espèces (chauffeurs, restaurants) : ajout seulement, par l'équipe « finance » ; la personne voit les siens
+    match /cashset/{id} {
+      allow read: if authed() && (resource.data.who == me() || canR('finance'));
+      allow create: if can('finance') && request.resource.data.by == me() && request.resource.data.who is string && request.resource.data.kind in ['d', 'r'] && request.resource.data.amt is number && ((
+                      request.resource.data.amt > 0 && request.resource.data.amt < 100000 && !('orig' in request.resource.data))
+                    // contre-écriture d'un versement : l'exact opposé, une seule fois, avec un motif
+                    || (id == 'rv_' + request.resource.data.orig && exists(/databases/$(db)/documents/cashset/$(request.resource.data.orig))
+                      && get(/databases/$(db)/documents/cashset/$(request.resource.data.orig)).data.amt > 0
+                      && request.resource.data.amt == -get(/databases/$(db)/documents/cashset/$(request.resource.data.orig)).data.amt
+                      && request.resource.data.who == get(/databases/$(db)/documents/cashset/$(request.resource.data.orig)).data.who
+                      && request.resource.data.why is string && request.resource.data.why.size() >= 3));
+      allow update, delete: if false;
+    }
+    // Journal financier (remboursements…) : identifiant unique, date, statut ; jamais modifié ni effacé
+    match /ledger/{id} {
+      function L() { return request.resource.data; }
+      function O() { return get(/databases/$(db)/documents/orders/$(L().oid)).data; }
+      function orig() { return get(/databases/$(db)/documents/ledger/$(L().orig)).data; }
+      allow read: if canR('finance');
+      // remboursement : une fois par commande payée avec le solde, au plus le prix payé, au client de la commande
+      allow create: if can('finance') && L().by == me() && L().amtc is int && ((
+                      L().kind == 'refund' && id == 'rf_' + L().oid && O().get('paid', '') == 'wallet' && L().uid == O().cid
+                      && L().amtc > 0 && L().amtc <= O().total * 100 + 1)
+                    // contre-écriture : l'exact opposé d'une écriture existante, une seule fois ; l'original n'est jamais effacé
+                    || (L().kind == 'rev' && id == 'rv_' + L().orig && exists(/databases/$(db)/documents/ledger/$(L().orig)) && orig().kind != 'rev'
+                      && L().amtc == -orig().amtc && L().uid == orig().uid && L().why is string && L().why.size() >= 3));
+      allow update, delete: if false;
+    }
+    match /private/{uid} {
+      allow read: if authed() && (uid == me() || canR('clients') || canR('drivers') || canR('restos'));
+      // Un compte = un seul rôle : « role » (client, pro ou resto) ne peut plus changer une fois fixé
+      // Un e-mail = une seule plateforme : seul le profil du rôle choisi peut exister ; le compte admin ne s'inscrit nulle part
+      function oneRole(d, old) { let r = d.get('role', 'client');
+        return (!('staff' in d) || r == 'staff' || 'staff' in old) && (!('fstaff' in d) || r == 'fstaff' || 'fstaff' in old) && (!('fleet' in d) || r == 'fleet' || 'fleet' in old) && (!('client' in d) || r == 'client' || 'client' in old) && (!('pro' in d) || r == 'pro' || 'pro' in old) && (!('resto' in d) || r == 'resto' || 'resto' in old); }
+      allow create: if authed() && uid == me() && !exists(/databases/$(db)/documents/admins/$(me())) && !exists(/databases/$(db)/documents/deleted/$(me()))
+                    && request.resource.data.get('role', 'client') in ['client', 'pro', 'resto', 'fleet', 'staff', 'fstaff'] && oneRole(request.resource.data, {});
+      // Infos chauffeur / restaurant verrouillées après l'inscription : seuls les admins « drivers » / « restos » les changent
+      allow update: if (authed() && uid == me() && !exists(/databases/$(db)/documents/admins/$(me())) && oneRole(request.resource.data, resource.data)
+                        && (request.resource.data.get('lastOrd', 0) == resource.data.get('lastOrd', 0)
+                            || (request.resource.data.lastOrd is int && request.resource.data.lastOrd >= resource.data.get('lastOrd', 0) + 20000 && request.resource.data.lastOrd <= request.time.toMillis() + 60000))
+                        && (resource.data.get('role', '') == '' || request.resource.data.get('role', '') == resource.data.role
+                            // compte créé dans Speed Store puis rattaché comme employé (jamais un restaurant déjà inscrit)
+                            || (resource.data.role == 'resto' && request.resource.data.role == 'staff' && !('resto' in resource.data) && !exists(/databases/$(db)/documents/restos/$(me())))
+                            // compte créé dans Speed Fleet puis rattaché comme employé de flotte (jamais une flotte déjà inscrite)
+                            || (resource.data.role == 'fleet' && request.resource.data.role == 'fstaff' && !('fleet' in resource.data) && !exists(/databases/$(db)/documents/fleets/$(me()))))
+                        && (!('pro' in resource.data) || request.resource.data.get('pro', null) == resource.data.pro)
+                        && (!('resto' in resource.data) || request.resource.data.get('resto', null) == resource.data.resto))
+                    || ((can('drivers') || can('restos')) && request.resource.data.get('role', '') == resource.data.get('role', ''));
+      allow delete: if isOwner();
+    }
+    // Photos d'inscription (identité, selfie, véhicule, carte grise, permis) : la personne (envoi) et l'admin « drivers »
+    match /ids/{uid}/photos/{kind} {
+      allow read: if authed() && (uid == me() || canR('drivers'));
+      allow create, update: if authed() && uid == me() && (kind == 'check' || (!proOk() && docsOpen(uid)) || docRedo(uid, kind)) && kind in ['id', 'selfie', 'car_out', 'car_in', 'reg', 'lic', 'check', 'cert', 'tools']
+                            && request.resource.data.img is string && request.resource.data.img.size() < 900000;
+      allow delete: if can('drivers');
+    }
+    // Documents des restaurants, commerces et flottes : la personne les envoie, seule l'équipe concernée les lit
+    match /pdocs/{uid}/f/{kind} {
+      function role() { let d = get(/databases/$(db)/documents/private/$(uid)).data; return d.get('role', 'resto' in d ? 'resto' : ''); }
+      allow read: if authed() && (uid == me() || (role() == 'resto' && canR('restos')) || (role() == 'fleet' && canR('drivers')));
+      allow create, update: if authed() && uid == me()
+                    && ((role() == 'resto' && kind in ['id', 'shop', 'lic', 'creg', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/restos/$(uid)).data.get('status', '') == 'pending')))
+                        || (role() == 'fleet' && kind in ['id', 'creg', 'vehs', 'other'] && (docRedo(uid, kind) || (docsOpen(uid) && get(/databases/$(db)/documents/fleets/$(uid)).data.get('status', '') == 'pending'))))
+                    && request.resource.data.keys().hasOnly(['img', 'at']) && request.resource.data.at is int
+                    && request.resource.data.img is string && request.resource.data.img.size() < 900000 && request.resource.data.img.matches('data:image/(jpeg|png|webp);base64,.*');
+      allow delete: if isOwner();
+    }
+    // Dossier d'activation, modèles, contrats, signatures, journal : écrits SEULEMENT par le serveur (personne d'autre, propriétaire compris).
+    // Un contrat signé ne peut donc être ni modifié ni effacé depuis une appli ; le partenaire lit les siens, l'équipe « contrats » les lit tous.
+    match /onb/{uid} { allow read: if authed() && (uid == me() || canR('drivers') || canR('restos') || can('contracts')); allow write: if false; }
+    match /contracts/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctrsig/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctpl/{id} { allow read: if canR('contracts'); allow write: if false; }
+    match /ctrlog/{id} { allow read: if canR('contracts'); allow write: if false; }
+    match /ctrend/{id} { allow read: if authed() && (resource.data.uid == me() || canR('contracts')); allow write: if false; }
+    match /ctrcnt/{id} { allow read, write: if false; }
+    // Restaurant : visible par tous, mais n'apparaît aux clients qu'après validation (« status » changé par l'admin seulement)
+    match /restos/{uid} {
+      allow read: if true;
+      allow create: if authed() && uid == me() && request.resource.data.status == 'pending' && request.resource.data.open == false && !('comm' in request.resource.data) && get(/databases/$(db)/documents/private/$(uid)).data.get('role', 'resto') == 'resto';
+      allow update: if (can('restos') && ctrGate(false)) || (authed() && (uid == me() || stf(uid, 'menu')) && request.resource.data.status == resource.data.status
+                        && request.resource.data.get('branches', []) is list && request.resource.data.get('branches', []).size() <= 5
+                        && request.resource.data.get('name', '') == resource.data.get('name', '')
+                        && request.resource.data.get('phone', '') == resource.data.get('phone', '')
+                        && request.resource.data.get('owner', '') == resource.data.get('owner', '')
+                        && request.resource.data.get('comm', null) == resource.data.get('comm', null)
+                        && (request.resource.data.open == false || resource.data.status == 'approved')
+                        && request.resource.data.get('menu', []).size() <= 60);
+      allow delete: if can('restos');
+    }
+    // Photos des plats, hors de la fiche restaurant (économie de lectures et de transfert) :
+    // l'identifiant EST l'empreinte SHA-256 du contenu → une photo ne peut ni être modifiée ni remplacée par une autre.
+    // Lecture publique une par une (pas de liste) ; seul le restaurant (ou son employé « menu », ou l'équipe) en ajoute.
+    match /mimg/{h} {
+      allow get: if true;
+      allow create: if authed() && h.matches('[0-9a-f]{64}')
+                    && request.resource.data.keys().hasOnly(['d', 'rid', 'at'])
+                    && request.resource.data.d is string && request.resource.data.d.size() <= 200000
+                    && request.resource.data.d.matches('data:image/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+')
+                    && hashing.sha256(request.resource.data.d).toHexString().lower() == h
+                    && request.resource.data.rid is string && request.resource.data.at is int
+                    && ((request.resource.data.rid == me() && exists(/databases/$(db)/documents/restos/$(me())))
+                        || stf(request.resource.data.rid, 'menu') || can('restos'));
+      allow delete: if can('restos');
+    }
+    // Alertes zones fermées : la personne crée une alerte à son nom, seule l'équipe la lit et la marque vue
+    match /alerts/{id} {
+      allow create: if authed() && request.resource.data.uid == me() && request.resource.data.seen == false
+                    && request.resource.data.kind in ['order', 'reg'] && request.resource.data.vil is string && request.resource.data.vil.size() <= 80
+                    && request.resource.data.keys().hasOnly(['kind', 'uid', 'vil', 'vname', 'seen', 'at', 'service', 'from', 'to', 'name', 'ph', 'role']);
+      allow read, update, delete: if isAdmin();
+    }
+    // Demandes de modification des infos verrouillées : la personne écrit la sienne, l'équipe autorisée la lit et la traite
+    match /chreq/{uid} {
+      allow read: if authed() && (uid == me() || canR('drivers') || canR('restos'));
+      allow create, update: if (authed() && uid == me() && request.resource.data.msg is string && request.resource.data.msg.size() <= 400
+                                && request.resource.data.done == false && request.resource.data.role in ['pro', 'resto'])
+                            || can('drivers') || can('restos');
+      allow delete: if can('drivers') || can('restos');
+    }
+    // ---------- Portefeuille Speed (montants en centimes de dollar, entiers) ----------
+    // Cartes : créées par l'équipe « finance » ; un client ne peut lire une carte qu'en connaissant son code (identifiant = empreinte du code)
+    match /vouchers/{h} {
+      allow get: if authed();
+      allow list: if canR('finance');
+      // carte créée à la main par l'équipe finance, ou par le service de recharge pour UNE demande validée (liée au client, même montant)
+      function vq() { return /databases/$(db)/documents/buyreq/$(request.resource.data.req); }
+      allow create: if can('finance') && request.resource.data.used == false && request.resource.data.amt is int
+                    && request.resource.data.amt >= 50 && request.resource.data.amt <= 1000000
+                    && request.resource.data.keys().hasOnly(['code', 'amt', 'at', 'by', 'used', 'uid', 'req'])
+                    && (!('req' in request.resource.data) || (request.resource.data.req is string && !('code' in request.resource.data)
+                        && exists(vq()) && get(vq()).data.status == 'pending' && getAfter(vq()).data.status == 'coded' && getAfter(vq()).data.vh == h
+                        && request.resource.data.amt == get(vq()).data.amt && request.resource.data.uid == get(vq()).data.uid));
+      // utilisation : une seule fois, par le client à qui la carte est destinée (si elle est nominative)
+      allow update: if (authed() && resource.data.used == false && request.resource.data.used == true && request.resource.data.usedBy == me()
+                        && (!('uid' in resource.data) || resource.data.uid == me())
+                        && changes(['used', 'usedBy', 'usedAt'])
+                        && getAfter(/databases/$(db)/documents/wallets/$(me())).data.ref == h
+                        && getAfter(/databases/$(db)/documents/wallets/$(me())).data.op == 'redeem');
+      allow delete: if can('finance') && resource.data.used == false;
+    }
+    // Solde : chaque changement doit correspondre à une opération réelle (carte, paiement, part reçue, retrait)
+    match /wallets/{uid} {
+      function ob() { return resource == null ? 0 : resource.data.bal; }
+      function nd() { return request.resource.data; }
+      function vch() { return /databases/$(db)/documents/vouchers/$(nd().ref); }
+      function txp() { return /databases/$(db)/documents/tx/$(nd().ref); }
+      function wdp() { return /databases/$(db)/documents/wd/$(nd().ref); }
+      function redeemOk() { return nd().op == 'redeem' && get(vch()).data.used == false && getAfter(vch()).data.usedBy == me()
+                             && nd().bal == ob() + get(vch()).data.amt; }
+      function payOk() { return nd().op == 'pay' && !exists(txp()) && getAfter(txp()).data.cid == me() && nd().bal == ob() - getAfter(txp()).data.amt; }
+      function claimOk() { return nd().op == 'claim' && get(txp()).data.cl.get(me(), false) == false && getAfter(txp()).data.cl.get(me(), false) == true
+                            && nd().bal == ob() + get(txp()).data.sh[me()]; }
+      function wdOk() { return nd().op == 'wd' && !exists(wdp()) && getAfter(wdp()).data.uid == me() && nd().bal == ob() - getAfter(wdp()).data.amt; }
+      // l'équipe « finance » ne change un solde que par une opération prouvée : achat de crédit validé, retrait refusé, remboursement ou contre-écriture du journal
+      function bq() { return /databases/$(db)/documents/buyreq/$(nd().ref); }
+      function wq() { return /databases/$(db)/documents/wd/$(nd().ref); }
+      function lq() { return /databases/$(db)/documents/ledger/$(nd().ref); }
+      function admBuy() { return nd().op == 'adm' && exists(bq()) && get(bq()).data.status == 'pending' && getAfter(bq()).data.status == 'done' && get(bq()).data.uid == uid && nd().bal == ob() + get(bq()).data.amt; }
+      function admWd() { return nd().op == 'adm' && exists(wq()) && get(wq()).data.status == 'pending' && getAfter(wq()).data.status == 'rejected' && get(wq()).data.uid == uid && nd().bal == ob() + get(wq()).data.amt; }
+      // règlement d'une facture hebdomadaire : la part électronique de la semaine sort du solde, une seule fois, quand la facture passe « payée »
+      function iq() { return /databases/$(db)/documents/inv/$(nd().ref); }
+      function admInv() { return nd().op == 'inv' && exists(iq()) && get(iq()).data.status == 'due' && getAfter(iq()).data.status == 'paid'
+                             && get(iq()).data.rid == uid && nd().bal == ob() - get(iq()).data.walC - get(iq()).data.get('prevC', 0) - get(iq()).data.get('wdbackC', 0); }
+      function admLedger() { return nd().op in ['refund', 'rev'] && !exists(lq()) && existsAfter(lq()) && getAfter(lq()).data.uid == uid && nd().bal == ob() + getAfter(lq()).data.amtc; }
+      allow read: if authed() && (uid == me() || canR('finance'));
+      allow create, update: if (authed() && uid == me() && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0
+                                && (redeemOk() || payOk() || claimOk() || wdOk()))
+                            || (can('finance') && nd().keys().hasOnly(['bal', 'op', 'ref', 'at']) && nd().bal is int && nd().bal >= 0 && (admBuy() || admWd() || admLedger() || admInv()));
+      allow delete: if false;
+    }
+    // Paiement d'une commande avec le solde : montant = prix de la commande ; parts vérifiées (restaurant = plats, commission respectée)
+    match /tx/{oid} {
+      function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      function cmm() { return exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data.get('comm', 15) : 15; }
+      function rcg() { return exists(/databases/$(db)/documents/config/tarifs) ? get(/databases/$(db)/documents/config/tarifs).data.get('rcomm', cmm()) : cmm(); }
+      // commission propre au restaurant (fixée par l'équipe), sinon la commission générale des restaurants
+      function rcm() { return ord().get('rid', '') != '' && exists(/databases/$(db)/documents/restos/$(ord().rid)) && get(/databases/$(db)/documents/restos/$(ord().rid)).data.get('comm', null) is number
+                          ? get(/databases/$(db)/documents/restos/$(ord().rid)).data.comm : rcg(); }
+      function wal() { return getAfter(/databases/$(db)/documents/wallets/$(me())).data; }
+      function okCreate(o, d) {
+        return d.cid == me() && d.oid == oid && o.cid == me() && o.status in [1, 2, 3] && o.get('pid', '') != ''
+          && d.amt is int && d.amt > 0 && d.amt >= o.total * 100 - 1 && d.amt <= o.total * 100 + 1
+          && d.sh.keys().hasAll([o.pid]) && d.sh.keys().hasOnly([o.pid, o.get('rid', '-')]) && d.to.toSet() == d.sh.keys().toSet()
+          && d.cl.size() == 0 && d.fee is int && d.fee >= 0
+          && d.sh[o.pid] is int && d.sh[o.pid] >= 0 && d.sh[o.pid] + d.sh.get(o.get('rid', '-'), 0) + d.fee == d.amt
+          && (o.get('rid', '') == '' || o.rid.matches('sample.*') || o.rid in d.sh)
+          && (!(o.get('rid', '-') in d.sh) || (d.sh[o.rid] is int && d.sh[o.rid] >= 0 && d.sh[o.rid] >= o.get('sub', 0) * (100 - rcm()) - 1 && d.sh[o.rid] <= o.get('sub', 0) * (100 - rcm()) + 1))
+          // pourboire : 100 % au chauffeur, sans commission
+          && d.fee >= (d.amt - (o.get('rid', '-') in d.sh ? o.get('sub', 0) * 100 : 0) - o.get('tip', 0) * 100) * cmm() / 100 + (o.get('rid', '-') in d.sh ? o.get('sub', 0) * rcm() : 0) - 2
+          && wal().ref == oid && wal().op == 'pay';
+      }
+      allow read: if authed() && (resource.data.cid == me() || me() in resource.data.to || canR('finance'));
+      allow create: if authed() && okCreate(ord(), request.resource.data);
+      // part du chauffeur / restaurant : créditée une seule fois, quand la commande est terminée
+      allow update: if (authed() && me() in resource.data.to && changes(['cl']) && resource.data.cl.get(me(), false) == false
+                        && request.resource.data.cl.diff(resource.data.cl).affectedKeys().hasOnly([me()]) && request.resource.data.cl[me()] == true
+                        && ord().status == 3 && wal().ref == oid && wal().op == 'claim');
+      // une trace de paiement ne se modifie ni ne s'efface (même par l'équipe) : correction par contre-écriture dans le journal
+      allow delete: if false;
+    }
+    // Achat de solde : le client déclare son paiement Sham Cash (montant + référence) ; l'équipe « finance » vérifie puis crédite
+    match /buyreq/{id} {
+      allow read: if authed() && (resource.data.uid == me() || canR('finance'));
+      allow create: if authed() && request.resource.data.uid == me() && request.resource.data.status == 'pending'
+                    && request.resource.data.amt is int && request.resource.data.amt >= 50 && request.resource.data.amt <= 1000000
+                    && request.resource.data.ref is string && request.resource.data.ref.size() > 0 && request.resource.data.ref.size() <= 60
+                    && request.resource.data.keys().hasOnly(['uid', 'amt', 'ref', 'name', 'phone', 'status', 'at', 'em'])
+                    // l'adresse e-mail est forcément celle du compte connecté (le code ne peut pas partir chez quelqu'un d'autre)
+                    && (!('em' in request.resource.data) || request.resource.data.em == request.auth.token.email);
+      // une demande ne se traite qu'une fois : en attente → créditée directement, refusée, ou « codée » (code envoyé par e-mail).
+      // Une demande codée ne peut plus être créditée directement (pas de double recharge) ; seuls les envois d'e-mail sont suivis.
+      function nb() { return request.resource.data; }
+      function ob() { return resource.data; }
+      function cv() { return /databases/$(db)/documents/vouchers/$(nb().vh); }
+      allow update: if can('finance') && (
+          (ob().status == 'pending' && nb().status in ['done', 'rejected'] && changes(['status', 'doneAt', 'by']))
+       || (ob().status == 'pending' && nb().status == 'coded' && changes(['status', 'vh', 'ce', 'codedAt', 'by', 'mail', 'mailN', 'mailAt'])
+           && ob().get('em', '') != '' && nb().by == me() && nb().mail == 'sending' && nb().mailN == 1 && nb().ce is string && nb().ce.size() <= 200
+           && !exists(cv()) && existsAfter(cv()) && getAfter(cv()).data.amt == ob().amt && getAfter(cv()).data.uid == ob().uid
+           && getAfter(cv()).data.req == id && getAfter(cv()).data.used == false)
+       || (ob().status == 'coded' && nb().status == 'coded' && changes(['mail', 'mailN', 'mailAt']) && nb().mail == 'sending'
+           && nb().mailN == ob().get('mailN', 0) + 1 && nb().mailN <= 5 && nb().mailAt is int
+           && nb().mailAt >= ob().get('mailAt', 0) + 60000 && nb().mailAt <= request.time.toMillis() + 60000)
+       || (ob().status == 'coded' && nb().status == 'coded' && changes(['mail', 'mailErr']) && nb().mail in ['sent', 'failed']
+           && nb().get('mailErr', '') is string && nb().get('mailErr', '').size() <= 300));
+      allow delete: if false;
+    }
+    // historique des recharges (code créé, e-mail envoyé ou échoué, renvoi, alerte de nouvelle demande) : ajout seulement
+    match /topuplog/{id} {
+      allow read: if canR('finance');
+      allow create: if (can('finance') && request.resource.data.by == me() && request.resource.data.op in ['code', 'mail', 'resend', 'test']
+                        && request.resource.data.keys().hasOnly(['op', 'req', 'uid', 'amt', 'by', 'at', 'ok', 'err', 'to']))
+                    || (authed() && id == 'n_' + request.resource.data.req && request.resource.data.op == 'notify' && request.resource.data.uid == me()
+                        && request.resource.data.keys().hasOnly(['op', 'req', 'uid', 'amt', 'at'])
+                        && get(/databases/$(db)/documents/buyreq/$(request.resource.data.req)).data.uid == me()
+                        && get(/databases/$(db)/documents/buyreq/$(request.resource.data.req)).data.status == 'pending');
+      allow update, delete: if false;
+    }
+    // Retraits vers Sham Cash : demandés par le titulaire (le solde baisse aussitôt), versés ou refusés par l'équipe « finance »
+    match /wd/{id} {
+      allow read: if authed() && (resource.data.uid == me() || canR('finance'));
+      // les restaurants ne demandent plus de retrait : leur solde est réglé par la facture hebdomadaire validée par Speed ;
+      // les soldes restent séparés : un compte = un rôle = un solde (wallets/{uid})
+      allow create: if authed() && request.resource.data.uid == me() && request.resource.data.status == 'pending'
+                    && request.resource.data.amt is int && request.resource.data.amt > 0
+                    // seul un compte chauffeur / prestataire retire ses revenus ; un compte restaurant (ou son employé) jamais
+                    && exists(/databases/$(db)/documents/private/$(me())) && get(/databases/$(db)/documents/private/$(me())).data.get('role', '') == 'pro'
+                    && !exists(/databases/$(db)/documents/restos/$(me()))
+                    && getAfter(/databases/$(db)/documents/wallets/$(me())).data.ref == id
+                    && getAfter(/databases/$(db)/documents/wallets/$(me())).data.op == 'wd';
+      // traitement par l'équipe « finance » : une seule fois (versé ou refusé) ; un retrait refusé d'un restaurant est ensuite
+      // imputé une seule fois sur sa facture hebdomadaire (champ « inv » : vide → numéro de facture)
+      allow update: if can('finance') && ((resource.data.status == 'pending' && request.resource.data.status in ['done', 'rejected']
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'inv', 'by']) && request.resource.data.get('inv', '') == '')
+                    || (resource.data.status == 'rejected' && resource.data.get('inv', null) == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inv'])
+                        && request.resource.data.inv is string && request.resource.data.inv.size() > 0));
+      allow delete: if false;
+    }
+    // Factures hebdomadaires des restaurants (créées par le service planifié, ou par l'équipe « finance » en secours).
+    // Une facture par restaurant et par semaine (identifiant imposé) ; chaque changement est inscrit dans « invlog » (numéro de
+    // révision unique : deux validations ou deux règlements simultanés ne peuvent pas réussir tous les deux) ; montants figés
+    // dès la validation ; une facture payée ne change plus ; aucun paiement n'est déclenché automatiquement.
+    match /inv/{id} {
+      function nv() { return request.resource.data; }
+      function ov() { return resource.data; }
+      function lgp() { return /databases/$(db)/documents/invlog/$(id + '_' + string(nv().rev)); }
+      function pvp() { return /databases/$(db)/documents/invprev/$(nv().rid); }
+      function walp() { return /databases/$(db)/documents/wallets/$(ov().rid); }
+      function sumOk() { return nv().netC is int && nv().walC is int && nv().cashCommC is int && nv().adjC is int
+                           && nv().get('prevC', 0) is int && nv().get('prevC', 0) >= 0 && nv().get('prevDueC', 0) is int && nv().get('prevDueC', 0) >= 0
+                           && nv().get('wdbackC', 0) is int && nv().get('wdbackC', 0) >= 0
+                           && nv().netC == nv().walC + nv().get('prevC', 0) + nv().get('wdbackC', 0) - nv().cashCommC - nv().get('prevDueC', 0) + nv().adjC; }
+      function same() { return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['n', 'salesC', 'commC', 'directC', 'nDirect', 'cashC', 'elecC', 'walC', 'cashCommC', 'prevC', 'prevDueC', 'wdbackC', 'adj', 'adjC', 'netC', 'lines', 'rate', 'rates', 'rid', 'wk', 'no', 'seller', 'buyer', 'logo']); }
+      function logOk() { return !exists(lgp()) && existsAfter(lgp()) && getAfter(lgp()).data.by == me() && getAfter(lgp()).data.inv == id
+                           && getAfter(lgp()).data.rev == nv().rev && getAfter(lgp()).data.to == nv().status; }
+      // solde antérieur : une seule fois par restaurant (repère « invprev » créé dans la même opération) ; il peut inclure des parts
+      // anciennes pas encore reçues : le règlement reste bloqué tant que le solde réel ne les contient pas
+      function prevOk() { return (nv().get('prevC', 0) == 0 && nv().get('prevDueC', 0) == 0) || (!exists(pvp()) && existsAfter(pvp()) && getAfter(pvp()).data.inv == id
+                            && getAfter(pvp()).data.prevC == nv().get('prevC', 0) && getAfter(pvp()).data.get('prevDueC', 0) == nv().get('prevDueC', 0)
+                            && nv().get('prevC', 0) <= 100000000 && nv().get('prevDueC', 0) <= 100000000); }
+      function shareC() { return ov().walC + ov().get('prevC', 0) + ov().get('wdbackC', 0); }
+      allow read: if authed() && ((resource.data.rid == me() && resource.data.get('pub', false) == true) || canR('finance'));
+      allow create: if can('finance') && id == 'i_' + string(nv().wk) + '_' + nv().rid && nv().status == 'pending' && nv().pub == false && nv().rev == 1
+                    && sumOk() && logOk() && getAfter(lgp()).data.act == 'gen' && prevOk();
+      allow update: if can('finance') && ov().status != 'paid' && nv().rev == ov().rev + 1 && logOk() && getAfter(lgp()).data.from == ov().status
+                    && sumOk() && nv().rid == ov().rid && nv().wk == ov().wk && nv().no == ov().no && nv().get('prevC', 0) == ov().get('prevC', 0)
+                    && nv().get('prevDueC', 0) == ov().get('prevDueC', 0) && nv().get('wdbackC', 0) == ov().get('wdbackC', 0)
+                    && nv().get('pub', false) == (ov().get('pub', false) || nv().status in ['validated', 'due'])
+                    && ((ov().status == 'pending' && nv().status == 'pending')
+                      || (same() && ((ov().status == 'pending' && nv().status in ['validated', 'dispute'])
+                        || (ov().status == 'validated' && nv().status in ['due', 'pending', 'dispute'])
+                        || (ov().status == 'due' && nv().status == 'dispute')
+                        || (ov().status == 'dispute' && nv().status == 'pending')
+                        || (ov().status == 'due' && nv().status == 'paid' && nv().paidC == ov().netC && nv().payAt is int && nv().payMode in ['cash', 'sham', 'bank', 'other']
+                            && nv().fp is string && nv().fp.size() == 64
+                            && (shareC() <= 0 || (getAfter(walp()).data.op == 'inv' && getAfter(walp()).data.ref == id))
+                            && (ov().cashCommC + ov().get('prevDueC', 0) <= 0 || (!exists(/databases/$(db)/documents/cashset/$('inv_' + id)) && existsAfter(/databases/$(db)/documents/cashset/$('inv_' + id))))))));
+      allow delete: if false;
+    }
+    // historique des factures : ajout seulement, jamais modifié ni effacé
+    match /invlog/{id} {
+      allow read: if canR('finance');
+      allow create: if can('finance') && request.resource.data.by == me() && request.resource.data.inv is string && id == request.resource.data.inv + '_' + string(request.resource.data.rev);
+      allow update, delete: if false;
+    }
+    // repère « solde antérieur déjà facturé » : un par restaurant, jamais modifié ni effacé (pas de double prise en compte)
+    match /invprev/{rid} {
+      allow read: if canR('finance');
+      allow create: if can('finance') && request.resource.data.inv is string && request.resource.data.prevC is int && request.resource.data.prevC >= 0
+                    && request.resource.data.get('prevDueC', 0) is int && request.resource.data.get('prevDueC', 0) >= 0
+                    && existsAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)) && getAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rid == rid;
+      allow update, delete: if false;
+    }
+    // Remboursements : qui les prend en charge (Speed, le restaurant ou le chauffeur), un enregistrement par commande.
+    // Restaurant : imputé une seule fois sur une de ses factures en attente ; chauffeur : ajouté à la commission qu'il doit à Speed.
+    match /refresp/{id} {
+      function R() { return request.resource.data; }
+      function O() { return get(/databases/$(db)/documents/orders/$(R().oid)).data; }
+      allow read: if authed() && (resource.data.who == me() || canR('finance'));
+      allow create: if can('finance') && id == 'rp_' + R().oid && R().by == me() && R().amtC is int && R().amtC > 0 && R().amtC <= O().get('total', 0) * 100 + 1
+                    && R().why is string && R().why.size() >= 3 && R().why.size() <= 200 && R().inv == ''
+                    && ((R().bearer == 'speed' && R().who == '') || (R().bearer == 'resto' && R().who == O().get('rid', '-')) || (R().bearer == 'driver' && R().who == O().get('pid', '-')));
+      // imputation sur une facture du restaurant encore en attente de validation, dans la même opération que l'ajustement
+      allow update: if can('finance') && resource.data.bearer == 'resto' && resource.data.inv == '' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inv', 'invAt'])
+                    && exists(/databases/$(db)/documents/inv/$(request.resource.data.inv)) && get(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.status == 'pending'
+                    && getAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rid == resource.data.who
+                    && getAfter(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rev == get(/databases/$(db)/documents/inv/$(request.resource.data.inv)).data.rev + 1;
+      allow delete: if false;
+    }
+    // historique des commissions (un changement en cours de semaine ne s'applique qu'aux commandes suivantes) : ajout seulement
+    match /commlog/{id} {
+      allow read: if canR('finance') || canR('restos') || canR('settings');
+      allow create: if request.resource.data.by == me() && request.resource.data.at is int && request.resource.data.k in ['comm', 'rcomm', 'resto']
+                    && ((request.resource.data.k == 'resto' && can('restos')) || (request.resource.data.k != 'resto' && can('settings')));
+      allow update, delete: if false;
+    }
+    // logos de Speed (factures) : identifiant = empreinte de l'image, jamais remplacé (les anciennes factures gardent leur logo)
+    match /brand/{h} {
+      allow read: if true;
+      allow create: if (can('finance') || can('settings')) && request.resource.data.d is string && request.resource.data.d.size() < 300000
+                    && request.resource.data.d.matches('data:image/(png|jpeg|webp);base64,.*');
+      allow update, delete: if false;
+    }
+    // Relevés hebdomadaires figés : lus par la personne concernée, écrits par l'équipe « finance »
+    match /stmts/{id} {
+      allow read: if authed() && (resource.data.uid == me() || canR('finance'));
+      allow write: if can('finance');
+    }
+    // Avis du client sur le chauffeur : commentaire lu seulement par l'équipe et le propriétaire de flotte du chauffeur (pas par le chauffeur)
+    match /reviews/{oid} {
+      function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      allow read: if authed() && (resource.data.cid == me() || resource.data.get('fleet', '') == me() || canR('drivers') || canR('orders') || fsm(resource.data.get('fleet', '')));
+      allow create: if authed() && request.resource.data.cid == me() && ord().cid == me() && ord().status == 3 && request.resource.data.pid == ord().pid
+                    && request.resource.data.fleet == ord().get('fleet', '') && request.resource.data.oid == oid
+                    && request.resource.data.stars is int && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+                    && request.resource.data.txt is string && request.resource.data.txt.size() <= 300;
+      allow delete: if can('drivers') || can('orders');
+    }
+    // Heure de pointe : signal public lu par les applis chauffeur ; écrit par un client qui attend ou par l'équipe
+    match /rush/{id} {
+      allow read: if true;
+      allow write: if authed() && id == 'now' && request.resource.data.keys().hasOnly(['at', 'vil'])
+                   && request.resource.data.at is int && request.resource.data.vil is string && request.resource.data.vil.size() <= 60
+                   && request.resource.data.at > request.time.toMillis() - 120000 && request.resource.data.at < request.time.toMillis() + 120000
+                   && (resource == null || resource.data.get('at', 0) < request.time.toMillis() - 600000); // au plus une alerte toutes les 10 min
+    }
+    // Demande habituelle par heure : un document par heure (h0…h23), chaque commande ajoute 1, rien d'autre
+    match /demand/{id} {
+      allow read: if true;
+      allow create: if authed() && id.matches('h([0-9]|1[0-9]|2[0-3])') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1;
+      allow update: if authed() && id.matches('h([0-9]|1[0-9]|2[0-3])') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == resource.data.get('n', 0) + 1;
+    }
+    // erreurs réelles des téléphones (ajout seulement, petites, sans données personnelles) ; lues par le propriétaire et le robot (« tech »)
+    match /errlog/{id} {
+      allow create: if authed() && request.resource.data.keys().hasOnly(['app', 'v', 'm', 'src', 'dev', 'os', 'role', 'sig', 'at'])
+                    && request.resource.data.m is string && request.resource.data.m.size() <= 300 && request.resource.data.get('src', '') is string && request.resource.data.get('src', '').size() <= 200
+                    && request.resource.data.sig is string && request.resource.data.sig.size() <= 16 && request.resource.data.get('dev', '') is string && request.resource.data.get('dev', '').size() <= 90
+                    && request.resource.data.at is int && request.resource.data.at > request.time.toMillis() - 600000 && request.resource.data.at < request.time.toMillis() + 600000;
+      allow read: if canR('tech');
+      allow update, delete: if false;
+    }
+    // bugs analysés (robot : compte d'équipe avec le droit « tech ») ; le propriétaire approuve la publication d'une correction
+    match /bugs/{sig} {
+      allow read: if canR('tech');
+      // seul le propriétaire approuve une correction (le robot ne peut jamais s'approuver lui-même)
+      // l'autorisation (approve) et ce qu'elle vise (pull request appPr, commit appSha, date, auteur) : écrits par le propriétaire seul
+      function bugAppKeys() { return ['approve', 'appAt', 'appBy', 'appPr', 'appSha']; }
+      allow create: if can('tech') && (isOwner() || (request.resource.data.get('approve', false) == false && !request.resource.data.keys().hasAny(['appAt', 'appBy', 'appPr', 'appSha'])));
+      allow update: if can('tech') && (isOwner() || (request.resource.data.get('approve', false) == resource.data.get('approve', false)
+                                                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(bugAppKeys())));
+      allow delete: if isOwner();
+    }
+    // Trésorerie du propriétaire (Speed Admin › Trésorerie et dépenses) : apports en capital, avances remboursables,
+    // dépenses, remboursements. Collection séparée des soldes des chauffeurs, restaurants et clients (wallets).
+    // Création seulement : aucune modification, aucune suppression. Une erreur se corrige par une annulation motivée
+    // (document « void_<id> », une seule fois, mêmes montants). Le Robot (droit « tech ») ne peut jamais écrire.
+    function notRobot() { return isOwner() || adminDoc().get('perms', {}).get('tech', false) != true; }
+    function trBase(d) { return d.keys().hasOnly(['kind', 'date', 'amt', 'cur', 'rate', 'usd', 'cat', 'desc', 'pay', 'proof', 'by', 'byName', 'at', 'ref', 'why'])
+      && d.by == me() && d.at is int && d.at > request.time.toMillis() - 600000 && d.at < request.time.toMillis() + 600000
+      && d.date is string && d.date.matches('20[0-9][0-9]-[01][0-9]-[0-3][0-9]')
+      && d.amt is number && d.amt > 0 && d.amt < 1000000000000 && d.cur in ['EUR', 'USD', 'SYP']
+      && d.rate is number && d.rate > 0 && d.usd is number && d.usd >= 0 && d.usd < 1000000000
+      && d.cat is string && d.cat.size() <= 40 && d.get('desc', '') is string && d.get('desc', '').size() <= 300
+      && d.pay in ['cash', 'bank', 'card', 'sham', 'mobile', 'other'] && d.proof is bool && d.get('byName', '') is string && d.get('byName', '').size() <= 60; }
+    match /treso/{id} {
+      allow read: if canR('finance');
+      allow create: if can('finance') && notRobot() && trBase(request.resource.data) && (
+          (request.resource.data.kind in ['cap', 'adv', 'rep'] && isOwner() && !('ref' in request.resource.data) && !('why' in request.resource.data))
+       || (request.resource.data.kind == 'exp' && !('ref' in request.resource.data) && !('why' in request.resource.data))
+       || (request.resource.data.kind == 'void' && request.resource.data.ref is string && id == 'void_' + request.resource.data.ref
+           && exists(/databases/$(db)/documents/treso/$(request.resource.data.ref))
+           && get(/databases/$(db)/documents/treso/$(request.resource.data.ref)).data.kind in ['cap', 'adv', 'exp', 'rep']
+           && (isOwner() || get(/databases/$(db)/documents/treso/$(request.resource.data.ref)).data.kind == 'exp')
+           && request.resource.data.amt == get(/databases/$(db)/documents/treso/$(request.resource.data.ref)).data.amt
+           && request.resource.data.cur == get(/databases/$(db)/documents/treso/$(request.resource.data.ref)).data.cur
+           && request.resource.data.usd == get(/databases/$(db)/documents/treso/$(request.resource.data.ref)).data.usd
+           && request.resource.data.why is string && request.resource.data.why.size() >= 3 && request.resource.data.why.size() <= 200));
+      allow update, delete: if false;
+    }
+    // justificatifs (photo compressée ou PDF) : créés avec l'opération, jamais modifiés ni supprimés
+    match /tresoproof/{id} {
+      allow read: if canR('finance');
+      allow create: if can('finance') && notRobot() && request.resource.data.keys().hasOnly(['d', 'n', 'ty', 'by', 'at'])
+                    && request.resource.data.d is string && request.resource.data.d.size() <= 900000 && request.resource.data.ty in ['img', 'pdf']
+                    && request.resource.data.n is string && request.resource.data.n.size() <= 80 && request.resource.data.by == me();
+      allow update, delete: if false;
+    }
+    // ---------- Fiche véhicule vérifiée (v28) ----------
+    // vcard/{chauffeur} : écrite UNIQUEMENT par l'équipe Speed (droit « drivers ») après vérification ; le chauffeur la lit, ne peut jamais la changer.
+    // c = { uid, name, plate, veh, fv (véhicule de flotte attribué au moment de la validation), model?, color?, av? (photo validée) }
+    function vcOk(c, uid) { return c is map && c.keys().hasOnly(['uid', 'name', 'plate', 'veh', 'fv', 'model', 'color', 'av']) && c.keys().hasAll(['uid', 'name', 'plate', 'veh', 'fv'])
+        && c.uid == uid && c.name is string && c.name.size() <= 60 && c.plate is string && c.plate.size() >= 2 && c.plate.size() <= 20
+        && c.veh is int && c.fv is string && c.fv.size() <= 40
+        && (!('model' in c) || (c.model is string && c.model.size() <= 40)) && (!('color' in c) || (c.color is string && c.color.size() <= 30))
+        && (!('av' in c) || (c.av is string && c.av.size() <= 300000 && c.av.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))); }
+    match /vcard/{uid} {
+      allow get: if authed() && (uid == me() || canR('drivers'));
+      allow list: if canR('drivers');
+      allow create, update: if can('drivers') && request.resource.data.keys().hasOnly(['c', 'by', 'byn', 'at']) && vcOk(request.resource.data.c, uid)
+                    && request.resource.data.by == me() && request.resource.data.get('byn', '') is string && request.resource.data.get('byn', '').size() <= 40 && request.resource.data.at is int;
+      allow delete: if can('drivers');
+    }
+    // ocard/{commande} : copie EXACTE de la fiche vérifiée du chauffeur qui a accepté la course, faite par ce chauffeur pendant la course.
+    // Lisible seulement par le client de la course, le chauffeur lui-même et l'équipe Speed (commandes ou chauffeurs) — jamais par une flotte, un restaurant ou un autre client.
+    // Véhicule de flotte changé depuis la validation (pros.fleetVeh ≠ fiche.fv) : copie refusée, donc rien d'affiché. Jamais le dossier privé (private/…).
+    match /ocard/{oid} {
+      function ord() { return get(/databases/$(db)/documents/orders/$(oid)).data; }
+      function vme() { return get(/databases/$(db)/documents/vcard/$(me())).data; }
+      allow get: if authed() && (ord().get('cid', '') == me() || resource.data.c.uid == me() || canR('orders') || canR('drivers'));
+      allow list: if false;
+      allow create, update: if proOk() && ord().get('pid', '') == me() && ord().get('status', -9) in [1, 2] && ord().get('service', '') == 'taxi'
+                    && exists(/databases/$(db)/documents/vcard/$(me())) && request.resource.data.keys().hasOnly(['c']) && request.resource.data.c == vme().c
+                    && vme().c.uid == me() && vme().c.fv == get(/databases/$(db)/documents/pros/$(me())).data.get('fleetVeh', '');
+      allow delete: if can('orders') || can('drivers');
+    }
+    // marqueur de version : l'admin vérifie que les règles publiées sont les dernières (lecture refusée = règles anciennes)
+    // v27 reste lisible (numéros de commande séquentiels : l'appli vérifie ce marqueur) ; v28 = fiche véhicule vérifiée
+    // Sauvegarde chiffrée : collections qu'aucun compte ne pouvait lister. Aucune écriture, aucune autre collection.
+    match /{c}/{id} {
+      allow read: if c in ['deleted', 'admins', 'adminlog', 'teamlog', 'fsinv', 'sinv', 'push', 'pushlog', 'seccode', 'secip', 'vcallsec', 'ocard', 'calls', 'shares', 'vcall', 'invgen', 'ctrcnt',
+                           'mimg', 'invdraft', 'dlock', 'counters'] && bk();
+    }
+    match /vcall/{id}/sig/{s} { allow read: if bk(); }
+    match /rulesv/{v} {
+      allow get: if v in ['v27-2026-12-14', 'v28-2026-12-14', 'v29-2026-12-15', 'v29-sauvegarde-2026-12-19'];
+    }
+    // ---------- Speed Connect : appels audio (le serveur crée et termine les appels ; jamais de son enregistré) ----------
+    match /vcall/{id} {
+      allow read: if authed() && (resource.data.from == me() || resource.data.to == me() || me() in resource.data.get('tos', []) || staffR());
+      allow write: if false;
+      // signalisation WebRTC (offre, réponse, candidats RELAIS uniquement) : entre les deux participants, pendant l'appel
+      match /sig/{sid} {
+        function vc() { return get(/databases/$(db)/documents/vcall/$(id)).data; }
+        allow read: if authed() && (vc().from == me() || vc().to == me());
+        allow create: if authed() && (vc().from == me() || vc().to == me()) && vc().st in ['ring', 'live'] && request.resource.data.by == me()
+                      && request.resource.data.t in ['offer', 'answer', 'cand', 'bye'] && request.resource.data.d is string && request.resource.data.d.size() <= 20000
+                      && request.resource.data.at is int && request.resource.data.keys().hasOnly(['by', 't', 'd', 'at']);
+        allow update, delete: if false;
+      }
+    }
+    match /vcallsec/{id} { allow read, write: if false; }
+    match /vcallstats/{d} { allow read: if canR('settings') || canR('orders') || can('support'); allow write: if false; }
+    match /connectusage/{m} { allow read: if canR('settings') || canR('orders') || can('support'); allow write: if false; }
+    match /config/{id} {
+      allow read: if true;
+      // maintenance : propriétaire seulement ; villes et tarifs : équipe « settings »
+      allow write: if (id in ['maint', 'contracts'] && isOwner()) || (!(id in ['maint', 'contracts']) && (can('settings') || (id == 'billing' && can('finance')) || (id == 'cash' && can('finance')) || (id == 'growth' && can('marketing')) || (id == 'help' && can('support'))));
+      // contenus d'aide (guide, conseils, messages, questions) : équipe « assistance » aussi
+    }
+    // Équipe : chacun lit son propre document ; seul le propriétaire gère l'équipe.
+    match /admins/{uid} {
+      function nd() { return request.resource.data; }
+      function tl() { return /databases/$(db)/documents/teamlog/$(uid + '_' + string(nd().get('updAt', 0))); }
+      allow read: if authed() && (uid == me() || isOwner());
+      // le propriétaire garde toujours son rôle (il ne peut ni se rétrograder ni se supprimer) ; il peut modifier son nom affiché
+      allow update: if isOwner() && uid == me() && nd().get('role', '') == 'owner' && nd().get('active', true) != false;
+      // membres : toujours « staff », droits et rôle connus ; chaque changement est inscrit dans « teamlog » (même opération)
+      allow create, update: if isOwner() && uid != me() && nd().get('role', '') == 'staff'
+                    && nd().get('perms', {}).keys().hasOnly(['orders', 'drivers', 'restos', 'clients', 'finance', 'settings', 'marketing', 'support', 'audit', 'tech', 'contracts', 'backup'])
+                    && nd().get('preset', '') in ['', 'region', 'finance', 'dispatch', 'sales', 'support', 'marketing', 'audit']
+                    && nd().updAt is int && (resource == null || nd().updAt > resource.data.get('updAt', 0))
+                    && !exists(tl()) && existsAfter(tl()) && getAfter(tl()).data.by == me() && getAfter(tl()).data.uid == uid;
+      allow delete: if isOwner() && uid != me();
+    }
+    // historique des rôles et permissions de l'équipe : ajout seulement, par le propriétaire
+    match /teamlog/{id} {
+      allow read: if isOwner();
+      allow create: if isOwner() && request.resource.data.by == me() && request.resource.data.uid is string && request.resource.data.at is int
+                    && id == request.resource.data.uid + '_' + string(request.resource.data.at);
+      allow update, delete: if false;
+    }
+  }
+}

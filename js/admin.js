@@ -21,6 +21,7 @@ import { TOPUP_URL, SEC_URL } from './config.js?v=__V__';
 import { estimate as costEst, activity as costAct, budget as costBud, alerts as costAlerts } from './costs.js?v=__V__';
 import { svcState, MODES, modeOf, pubOk, WS } from './svcperm.js?v=__V__';
 
+const spdDisc = o => o.cdby ? 0 : +o.cdisc || 0; // codes payés par un restaurant : pas une dépense de Speed (repris sur sa facture)
 export function initAdmin(ctx) {
   const { $, $$, esc, t, eur, nm, T, SV, SKS } = ctx;
   const S = { tplog: [], tpErr: {}, tpBusy: {}, tpOk: '', tpSeen: null, demoCode: null, edit: {}, sec: (() => { try { return new URLSearchParams(location.search).get('asec') || 'dash'; } catch (e) { return 'dash'; } })(), allPros: [], privs: [], admins: [], reqs: [], vch: [], wds: [], wals: [], buys: [], fleets: [], alerts: [], revs: [], card: null, open: null, confirm: null, f: { orders: 'all', drivers: 'pending', restos: 'pending', svc: 'all', per: '7', secu: 'all', secl: 'all' }, q: {}, msg: '' };
@@ -86,7 +87,7 @@ export function initAdmin(ctx) {
   // Trésorerie et dépenses : apports du propriétaire, dépenses, remboursements (collection séparée « treso »)
   const TR = initTreso({ $, esc, lang: () => lang(), store: () => store(), uid: () => ctx.uid(), isOwner: () => isOwner(), can: p => can(p), isTech: () => hasA('tech'),
     name: () => (adm() || {}).name || (adm() || {}).em || '', sypRate: () => (+(ctx.cfg() || {}).rate || 0) * 100, // ancienne livre
-    revenue: (from, to) => { const a = from ? new Date(from + 'T00:00').getTime() : 0, b = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity; return ctx.orders().filter(x => x.status === 3 && (x.doneAt || x.createdAt || 0) >= a && (x.doneAt || x.createdAt || 0) <= b).reduce((s, x) => s + commOf(x) - (+x.cdisc || 0), 0); },
+    revenue: (from, to) => { const a = from ? new Date(from + 'T00:00').getTime() : 0, b = to ? new Date(to + 'T23:59:59.999').getTime() : Infinity; return ctx.orders().filter(x => x.status === 3 && (x.doneAt || x.createdAt || 0) >= a && (x.doneAt || x.createdAt || 0) <= b).reduce((s, x) => s + commOf(x) - spdDisc(x), 0); },
     rerender: () => { if (S.sec === 'treso') render(); } });
   const day = o => new Date(o.doneAt || o.createdAt || 0);
   const today = () => new Date().toDateString();
@@ -240,7 +241,7 @@ export function initAdmin(ctx) {
   // ---------- comptabilité complète : produits, charges, créances, dettes (sur les données chargées) ----------
   function books() {
     const o = ctx.orders().filter(x => x.status === 3), now = new Date(), months = Array.from({ length: 12 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1); return { k: d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), a: d.getTime(), b: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() }; });
-    const M = months.map(m => { const L = o.filter(x => (x.doneAt || x.createdAt || 0) >= m.a && (x.doneAt || x.createdAt || 0) < m.b); const rev = L.reduce((a, x) => a + commOf(x), 0), pr = L.reduce((a, x) => a + (+x.cdisc || 0), 0); return { ...m, n: L.length, gmv: L.reduce((a, x) => a + (+x.total || 0), 0), rev, pr, res: rev - pr }; });
+    const M = months.map(m => { const L = o.filter(x => (x.doneAt || x.createdAt || 0) >= m.a && (x.doneAt || x.createdAt || 0) < m.b); const rev = L.reduce((a, x) => a + commOf(x), 0), pr = L.reduce((a, x) => a + spdDisc(x), 0); return { ...m, n: L.length, gmv: L.reduce((a, x) => a + (+x.total || 0), 0), rev, pr, res: rev - pr }; });
     const { L, RL } = cashData(), rec = L.reduce((a, x) => a + Math.max(0, x.bal), 0) + RL.reduce((a, x) => a + Math.max(0, x.bal), 0), pay = (S.wals || []).reduce((a, w) => a + Math.max(0, +w.bal || 0), 0) / 100;
     const ref = (S.ledger || []).filter(x => x.kind === 'refund').reduce((a, x) => a + (+x.amt || 0), 0), Y = M.reduce((a, m) => ({ rev: a.rev + m.rev, pr: a.pr + m.pr, res: a.res + m.res }), { rev: 0, pr: 0, res: 0 });
     S.booksRows = M;
@@ -348,7 +349,7 @@ export function initAdmin(ctx) {
       <div class="oc3"><span>${esc(o.cname || '')}${cph(o) ? ` <span class="note">${esc(cph(o))}</span>` : ''}</span><span class="note">${esc(t('provider'))} : ${esc(o.pname || '—')}</span></div>
       <div class="oc4"><b class="n">${o.total ? eur(o.total) : '—'}</b><span class="st ${oCls(o)}">${esc(ordSt(o))}</span></div>
       ${actions && o.status === 0 ? assignBox(o) : ''}
-      ${actions ? `<div class="oc5"><button data-aa="o-det" data-id="${esc(o.id)}">${esc(S.od === o.id ? t('a_hide') : t('o_det'))}</button>${o.status >= 0 && o.status < 3 ? `<button data-aa="o-edit" data-id="${esc(o.id)}">${esc(t('o_edit'))}</button><button data-aa="o-cancel" data-id="${esc(o.id)}">${esc(t('a_cancelOrder'))}</button>` : ''}${o.paid === 'wallet' && !o.refund && can('finance') ? `<button data-aa="o-ref" data-id="${esc(o.id)}">${esc(t('o_refund'))}</button>` : ''}${o.refund ? `<span class="note">${esc(t('o_refd', eur(o.refund.amt)))}</span>` : ''}${del2('o', o.id)}</div>` : ''}
+      ${actions ? `<div class="oc5"><button data-aa="o-det" data-id="${esc(o.id)}">${esc(S.od === o.id ? t('a_hide') : t('o_det'))}</button>${o.status >= 0 && o.status < 3 ? `<button data-aa="o-edit" data-id="${esc(o.id)}">${esc(t('o_edit'))}</button><button data-aa="o-cancel" data-id="${esc(o.id)}">${esc(t('a_cancelOrder'))}</button>` : ''}${o.paid === 'wallet' && !o.refund && can('finance') ? `<button data-aa="o-ref" data-id="${esc(o.id)}">${esc(t('o_refund'))}</button>` : ''}${o.refund ? `<span class="note">${esc(t('o_refd', eur(o.refund.amt)))}</span>` : ''}${isOwner() || (o.status !== 3 && o.paid !== 'wallet') ? del2('o', o.id) : ''}</div>` : ''}
       ${actions && S.od === o.id ? orderDetail(o) : ''}</div>`).join('')}</div>`;
   }
   // étapes de la commande avec leurs horaires + actions de l'équipe (motifs)
@@ -554,7 +555,7 @@ export function initAdmin(ctx) {
   const TDY2 = { ar: [l => 'قيم مختلفة بين المكانين القديم والخاص:\n' + l + '\n\nلم يُحذف شيء. هل تريد الاحتفاظ بالأحدث (المكان الخاص) وأرشفة القديمة؟', '✓ تم نقل كل البيانات الخاصة والتحقق منها.', 'لم يتغيّر شيء:', 'التراجع عن نقل بيانات الأساطيل', 'إعادة نسخ حسابات الأساطيل إلى المكان القديم (فقط عند الرجوع إلى نسخة قديمة من الموقع)؟ لا يُحذف شيء، وتبقى محجوبة عن الموظفين.', n => `تمت إعادة ${n} بطاقة.`, 'قائمة الأساطيل متاحة بعد أن ينقل المالك البيانات الخاصة القديمة.'],
     fr: [l => 'Valeurs différentes entre l’ancien et le nouvel emplacement :\n' + l + '\n\nRien n’a été effacé. Garder la plus récente (emplacement privé) et archiver l’ancienne ?', '✓ Toutes les données privées sont rangées et vérifiées.', 'Rien n’a changé :', 'Annuler le rangement des flottes', 'Recopier les comptes des flottes à l’ancien emplacement (seulement pour revenir à une ancienne version du site) ? Rien n’est effacé, et les employés ne les voient toujours pas.', n => `${n} fiche(s) recopiée(s).`, 'La liste des flottes s’ouvrira quand le propriétaire aura rangé les anciennes données privées.'],
     en: [l => 'Different values in the old and private places:\n' + l + '\n\nNothing was erased. Keep the newest (private place) and archive the old one?', '✓ All private data is moved and checked.', 'Nothing changed:', 'Undo the fleet data move', 'Copy fleet accounts back to the old place (only to return to an older version of the site)? Nothing is erased and employees still cannot see them.', n => `${n} record(s) copied back.`, 'The fleet list opens once the owner has moved the old private data.'] };
-  const oldRec = () => isOwner() && S.pxOk && store().txn ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length)] : [[], []];
+  const oldRec = () => isOwner() && S.pxOk && store().txn ? [(S.prosRaw || []).filter(p => left('pros', p).length), (S.fleets || []).filter(x => left('fleets', x).length || !x.px)] : [[], []];
   const tidyGo = async (b, keep) => { b.disabled = true; const x = TDY2[lang()] || TDY2.fr; try { const R = [await tidy(store(), 'fleets', { keep }), await tidy(store(), 'pros', { keep })], bad = R.flatMap(r => r.bad); if (bad.length) { if (!keep && confirm(x[0](bad.slice(0, 10).join('\n')))) return tidyGo(b, true); } else if (!R.some(r => r.rest)) alert(x[1]); } catch (e) { alert(x[2] + ' ' + (e.message || e)); } render(); };
   const untidyBox = () => isOwner() && S.pvs && S.pvs.done ? `<details class="apanel" id="auntidy"><summary>🔒 ${esc((TDY2[lang()] || TDY2.fr)[3])}</summary><p class="note">${esc((TDY2[lang()] || TDY2.fr)[4])}</p><button data-aa="untidy">${esc((TDY2[lang()] || TDY2.fr)[3])}</button></details>` : '';
   const tidyBox = () => { const [A, B] = oldRec(), n = A.length + B.length, x = TDY[lang()] || TDY.fr; return n ? `<section class="apanel" id="atidy"><h3>🔒 ${esc(x[0])}</h3><p class="note">${esc(x[1](n))}</p><button data-aa="tidy">${esc(x[2])}</button></section>` : ''; };
@@ -595,7 +596,7 @@ export function initAdmin(ctx) {
     const ok = o => (!F.city || o.from === F.city || o.to === F.city) && (!F.rid || o.rid === F.rid) && (!F.fleet || o.fleet === F.fleet);
     const per = all.filter(o => ok(o) && (o.createdAt || 0) >= now - F.per * 864e5), done = per.filter(o => o.status === 3);
     const late = per.filter(o => o.status === 0 && now - (o.createdAt || 0) > 10 * 60e3 || [1, 2].includes(o.status) && now - (o.createdAt || 0) > 75 * 60e3).length;
-    const gmv = done.reduce((a, o) => a + (+o.total || 0), 0), rev = done.reduce((a, o) => a + commOf(o), 0), promo = done.reduce((a, o) => a + (+o.cdisc || 0), 0), tips = done.reduce((a, o) => a + (+o.tip || 0), 0);
+    const gmv = done.reduce((a, o) => a + (+o.total || 0), 0), rev = done.reduce((a, o) => a + commOf(o), 0), promo = done.reduce((a, o) => a + spdDisc(o), 0), tips = done.reduce((a, o) => a + (+o.tip || 0), 0);
     const cities = [...new Set(all.map(o => o.from).filter(Boolean))].sort((a, b) => nm(a).localeCompare(nm(b))), fls = S.fleets || [];
     const sel = (k, opts) => `<select data-df="${k}"><option value="">${esc(t('d_all'))}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${F[k] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     const tl = (l, v, c) => `<div class="tile ${c || ''}"><span>${esc(t(l))}</span><strong>${esc(String(v))}</strong></div>`;
@@ -844,7 +845,7 @@ export function initAdmin(ctx) {
     if (a === 'sos-done') ctx.put('sos', id, { done: true, by: ctx.uid ? ctx.uid() : '' }, true);
     if (a === 'del-ask') { S.confirm = 'del' + id; ctx.rerender(); }
     if (a === 'del-go') { S.confirm = null; await delAccount(id).catch(e => alert(e.message || e)); ctx.rerender(); }
-    if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(() => {}); }
+    if (a === 'o-del') { S.confirm = null; await st.del('orders', id).catch(e => { console.warn(e); alert(t('refused')); }); }
     if (a === 'd-st' || a === 'r-st') ctx.put(a === 'd-st' ? 'pros' : 'restos', id, { status: b.dataset.s, ...(b.dataset.s !== 'approved' ? (a === 'd-st' ? { online: false } : { open: false }) : {}) }, true);
     if (a === 'ctr-go') { S.sec = 'contracts'; S.open = null; KA.openFor(id); render(); window.scrollTo(0, 0); return; }
     if (a === 'r-close') ctx.put('restos', id, { open: false }, true);
@@ -986,12 +987,12 @@ export function initAdmin(ctx) {
       posSync = sync; document.addEventListener('visibilitychange', sync); sync(); }
     if (can('clients') || can('drivers') || can('restos')) st.watch('private', [], d => { S.privs = d; ctx.rerender(); });
     if (can('finance')) { st.watch('vouchers', [], d => { S.vch = d; ctx.rerender(); }); st.watch('wd', [], d => { S.wds = d.sort((a, b) => b.at - a.at); ctx.rerender(); }); st.watch('wallets', [], d => { S.wals = d; ctx.rerender(); }); st.watch('buyreq', [], d => { S.buys = d.sort((a, b) => b.at - a.at); topupAlert(S.buys); ctx.rerender(); }); st.watch('topuplog', [], d => { S.tplog = d.sort((a, b) => b.at - a.at); ctx.rerender(); }, 300); try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) {} }
-    if (can('drivers')) st.watch('fleets', [], d => { S.fleets = d; S.fleetNo = false; ctx.rerender(); }, undefined, () => { S.fleets = []; S.fleetNo = true; ctx.rerender(); });
+    if (can('drivers')) st.watch('fleets', canR('finance') ? [] : [['px', '==', true]], d => { S.fleets = d; S.fleetNo = false; ctx.rerender(); }, undefined, () => { S.fleets = []; S.fleetNo = true; ctx.rerender(); });
     if (isOwner()) st.watchDoc('privstate', 'fleets', d => { S.pvs = d; ctx.rerender(); }, () => {});
     if (canR('drivers')) st.watch('fleetperm', [], d => { S.fperm = Object.fromEntries((d || []).map(x => [x.id, x])); ctx.rerender(); });
     st.watch('alerts', [], d => { S.alerts = d; ctx.rerender(); });
     // règles Firebase publiées à jour ? (lecture du marqueur refusée = anciennes règles : écritures refusées dans les applis)
-    if (isOwner() && st.get) st.get('rulesv', 'v31-2026-12-17').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
+    if (isOwner() && st.get) st.get('rulesv', 'v31-2026-12-19').then(() => { S.rulesOld = false; }).catch(e => { if (/permission/i.test(String((e && e.code) || e))) { S.rulesOld = true; ctx.rerender(); } });
     st.watch('config', [], d => { S.conf = Object.fromEntries((d || []).map(x => [x.id, x])); KA.start(); ctx.rerender(); });
     if (can('drivers') || can('orders')) st.watch('reviews', [], d => { S.revs = d.sort((a, b) => b.at - a.at); ctx.rerender(); });
     if (can('drivers') || can('restos')) st.watch('chreq', [], d => { S.reqs = d; ctx.rerender(); });

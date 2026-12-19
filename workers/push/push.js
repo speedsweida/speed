@@ -7,7 +7,6 @@ import { OWNER_UID } from '../../js/config.js';
 const OWNER = () => globalThis.__SPEED_OWNER || OWNER_UID;
 import { gtoken, idt, PROJECT } from '../security/core.js';
 import { svcState, isWS } from '../../js/svcperm.js';
-import { autoOne, autoTick, countDemand, release } from '../dispatch/auto.js';
 
 export const enc = v => v === null || v === undefined ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v } : Number.isInteger(v) ? { integerValue: String(v) }
   : typeof v === 'number' ? { doubleValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(enc) } } : typeof v === 'object' ? { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, enc(x)])) } } : { stringValue: String(v) };
@@ -16,6 +15,12 @@ export const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'intege
 
 // textes courts (arabe simple, anglais, français)
 export const MSG = {
+  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
+  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
+  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
+  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
+  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
+  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   order_new: { ar: ['طلب جديد 🔔', n => `وصل طلب جديد رقم ${n}`], en: ['New order 🔔', n => `New order #${n}`], fr: ['Nouvelle commande 🔔', n => `Nouvelle commande n° ${n}`] },
   offer: { ar: ['عرض توصيل 🛵', n => `طلب رقم ${n} بانتظارك، اقبله بسرعة`], en: ['Delivery offer 🛵', n => `Order #${n} is waiting for you`], fr: ['Proposition de course 🛵', n => `La commande n° ${n} vous attend`] },
   acc: { ar: ['تم قبول طلبك ✅', n => `السائق جايي لطلبك رقم ${n}`], en: ['Order accepted ✅', n => `A driver is coming for order #${n}`], fr: ['Commande acceptée ✅', n => `Un chauffeur arrive pour la commande n° ${n}`] },
@@ -23,12 +28,6 @@ export const MSG = {
   ready: { ar: ['طلبك جاهز 🥡', n => `طلب رقم ${n} جاهز بالمطعم`], en: ['Order ready 🥡', n => `Order #${n} is ready`], fr: ['Commande prête 🥡', n => `La commande n° ${n} est prête`] },
   way: { ar: ['السائق بالطريق 🛵', n => `طلبك رقم ${n} بالطريق لعندك`], en: ['On the way 🛵', n => `Order #${n} is on its way`], fr: ['En route 🛵', n => `La commande n° ${n} est en route`] },
   done: { ar: ['وصل طلبك 🎉', n => `طلب رقم ${n}. صحتين!`], en: ['Delivered 🎉', n => `Order #${n}. Enjoy!`], fr: ['Livrée 🎉', n => `Commande n° ${n}. Bon appétit !`] },
-  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
-  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
-  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
-  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
-  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
-  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   cancel: { ar: ['انلغى الطلب ❌', n => `الطلب رقم ${n} انلغى`], en: ['Order cancelled ❌', n => `Order #${n} was cancelled`], fr: ['Commande annulée ❌', n => `La commande n° ${n} a été annulée`] },
   rejected: { ar: ['المطعم ما قبل الطلب 😔', n => `الطلب رقم ${n}`], en: ['Refused by the restaurant 😔', n => `Order #${n}`], fr: ['Refusée par le restaurant 😔', n => `Commande n° ${n}`] },
   sup_a: { ar: ['رسالة من دعم Speed 💬', t => t], en: ['Message from Speed Support 💬', t => t], fr: ['Message de Speed Support 💬', t => t] },
@@ -40,6 +39,8 @@ export const MSG = {
   inv_validated: { ar: ['فاتورة أسبوعية جديدة 📄', n => `الفاتورة ${n} متاحة في Speed Store`], en: ['New weekly invoice 📄', n => `Invoice ${n} is available in Speed Store`], fr: ['Nouvelle facture hebdomadaire 📄', n => `La facture ${n} est disponible dans Speed Store`] },
   inv_due: { ar: ['فاتورة بانتظار الدفع 📄', n => `الفاتورة ${n}`], en: ['Invoice awaiting payment 📄', n => `Invoice ${n}`], fr: ['Facture en attente de paiement 📄', n => `Facture ${n}`] },
   dset_paid: { ar: ['تم دفع مستحقاتك ✅', n => `دُفع كشفك الأسبوعي ${n}. التفاصيل في المالية.`], en: ['You have been paid ✅', n => `Your weekly statement ${n} is paid. Details in Earnings.`], fr: ['Votre règlement est payé ✅', n => `Votre relevé ${n} est payé. Détails dans Finances.`] },
+  dset_tofl: { ar: ['تم دفع كشفك الأسبوعي ✅', n => `دُفع الكشف ${n} لصاحب أسطولك حسب اتفاقكما.`], en: ['Your weekly statement is paid ✅', n => `Statement ${n} was paid to your fleet owner, as you agreed.`], fr: ['Votre relevé est payé ✅', n => `Le relevé ${n} a été versé à votre flotte, selon votre accord.`] },
+  dset_fleet: { ar: ['وصلت دفعة سائق لأسطولك ✅', n => `${n}. التفاصيل في الحسابات.`], en: ['Driver payment sent to your fleet ✅', n => `${n}. Details in Accounts.`], fr: ['Règlement versé à votre flotte ✅', n => `${n}. Détails dans Comptes.`] },
   inv_paid: { ar: ['تمت تسوية الفاتورة ✅', n => `الفاتورة ${n} مدفوعة`], en: ['Invoice settled ✅', n => `Invoice ${n} is paid`], fr: ['Facture réglée ✅', n => `La facture ${n} est payée`] },
   // contrats électroniques (workers/contracts)
   ctr_docs: { ar: ['تمت الموافقة على وثائقك ✅', () => 'سنرسل لك العقد قريباً لتوقيعه داخل التطبيق.'], en: ['Documents approved ✅', () => 'Your contract will follow shortly, to sign in the app.'], fr: ['Documents acceptés ✅', () => 'Votre contrat arrive bientôt, à signer dans l’application.'] },
@@ -60,9 +61,10 @@ export function rest(env, f) {
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, '');
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   return {
-    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(), d = Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); return Object.defineProperty(d, '_ut', { value: j.updateTime, enumerable: false }); },
+    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(); return Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); },
     // « une seule fois » : création conditionnelle du journal (échoue si l'événement a déjà été envoyé)
     async once(key, data) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/pushlog/${key}`, fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)])) }, currentDocument: { exists: false } }] }) }); return r.ok; },
+    async inc(p, k) { await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ transform: { document: `${root}/${p}`, fieldTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] } }] }) }).catch(() => {}); },
     async dropTokens(uid, keys) { if (!keys.length) return; await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/push/${uid}`, fields: {} }, updateMask: { fieldPaths: keys.map(k => 't.`' + k + '`') } }] }) }).catch(() => {}); },
     async query(coll, field, op, value, limit = 50) { const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) }); if (!r.ok) return []; return (await r.json()).filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), ...Object.fromEntries(Object.entries(x.document.fields || {}).map(([k, v]) => [k, dec(v)])) })); }
   };
@@ -103,12 +105,8 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
   return { sent, dropped: bad.length };
 }
 
-// mots d'une course de taxi quand ils existent
-const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
-const onOff = a => a === null ? null : a === 'off' ? 'off' : 'on'; // même réponse que la version #76 : une appli pas encore mise à jour ne cherche pas en parallèle
-// proposition envoyée par l'attribution automatique du serveur : notification immédiate au chauffeur choisi (une fois par offre)
-// P : jetons du chauffeur, déjà lus par l'attribution (une offre ne s’écrit qu’une fois : une seule notification)
-export const offerNotify = (env, deps) => async (pid, o, until, P) => { if (!P) return; const db = rest(env, deps.fetch || fetch); await sendTo(env, deps, { get: async () => P, dropTokens: (...a) => db.dropTokens(...a) }, pid, wordOf('offer', o), o.no || '', { id: o.id, url: '/?app=driver' }); };
+/** règlement payé : le chauffeur est prévenu ; si l'argent va à sa flotte (accord des deux), le message le dit et la flotte est prévenue aussi */
+export async function dsetNote(env, deps, db, v) { const fl = v.payee && v.payee !== v.uid; return [await sendTo(env, deps, db, v.uid, fl ? 'dset_tofl' : 'dset_paid', v.no || '', { id: v.id, url: '/?app=driver' }), ...(fl ? [await sendTo(env, deps, db, v.payee, 'dset_fleet', `${v.name || ''} · ${v.no || ''}`, { id: v.id, url: '/?app=fleet' })] : [])]; }
 
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
@@ -118,38 +116,31 @@ export async function wsAllowed(db, pid, service) {
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
   return svcState(p, fp, fd)[service].on;
 }
+// mots d'une course de taxi quand ils existent
+export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
   const me = u.localId, db = rest(env, f), type = String(b.type || ''), id = String(b.id || ''); if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return [400, 'identifiant invalide'];
-  const now = Date.now(), out = [];
+  const now = Date.now(), out = []; let free = false;
   const staff = async () => { const a = await db.get('admins/' + me); return !!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && (a.perms.support || a.perms.orders || a.perms.clients || a.perms.finance)))); };
   if (type === 'order') {
     const o = await db.get('orders/' + id); if (!o) return [404, 'commande introuvable'];
-    // le chauffeur à qui la commande est ou a été proposée signale son refus ou l'expiration : le suivant est cherché tout de suite
-    const parties = [o.cid, o.pid, o.rid, o.disp && o.disp.pid, ...(o.tried || [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
-    // attribution automatique par le serveur (taxi et repas) : sans attendre le passage de chaque minute
-    let auto = null; if (o.status === 0 && isWS(o.service)) { try { auto = (await autoOne(env, { ...deps, notify: offerNotify(env, deps) }, id, { o: Object.assign({ _ut: o._ut }, o) })).act; if (auto === 'off') await countDemand(env, deps, { ...o, id }); } catch (e) { console.log('auto', e.message); } }
-    if (parties.indexOf(me) >= 0 && ![o.cid, o.pid, o.rid].includes(me)) return [200, { sent: 0, auto: onOff(auto), act: auto }];
+    // (un chauffeur qui vient de refuser l'offre est dans « tried » : il peut signaler le refus, le suivant est cherché tout de suite)
+    const parties = [o.cid, o.pid, o.rid, o.status === 0 && o.disp ? o.disp.pid : '', ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
+    free = o.status === 0 && !o.pid && ['taxi', 'food'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
-    // (offre du serveur, « srv » : déjà notifiée au moment où elle a été écrite)
-    if (o.status === 0 && o.disp && o.disp.pid && !o.disp.srv && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
+    if (o.status === 0 && o.disp && o.disp.pid && o.disp.srv !== 3 && (o.disp.until || 0) > now && await wsAllowed(db, o.disp.pid, o.service) && await db.once(`${id}_offer_${o.disp.pid}_${o.disp.until}`, { at: now })) out.push(await sendTo(env, deps, db, o.disp.pid, wordOf('offer', o), o.no || '', { id, url: '/?app=driver' }));
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
+      if (k === 'done' && isWS(o.service)) await db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n'); // prévisions de Speed Driver : seulement de vraies commandes terminées, une fois chacune, heure de Syrie
       if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, wordOf(k, o), o.no || '', { id, url: '/?app=go' }));
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
     }
-    // course finie ou annulée : le chauffeur est libre, la commande qui attend depuis le plus longtemps est cherchée tout de suite
-    if ((o.status === 3 || o.status === -1) && o.pid && me === o.pid && isWS(o.service)) { try { await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); } }
-    return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), auto: onOff(auto), act: auto }];
-  } else if (type === 'free') {
-    // un chauffeur passe en ligne, ou vient de refuser : s'il y a des commandes sans chauffeur, la plus ancienne qu'il peut prendre lui est proposée tout de suite (sinon 1 lecture)
-    if (id !== me) return [403, 'non autorisé']; let r = {}; try { await release(env, deps, me); r = await autoTick(env, { ...deps, notify: offerNotify(env, deps), max: 2, calls: 18, free: me }); } catch (e) { console.log('auto', e.message); }
-    return [200, { sent: 0, offers: r.offers || 0 }];
   } else if (type === 'inv') {
     // facture hebdomadaire validée / en attente de paiement / payée : le restaurant est prévenu une fois par étape (équipe finance seulement)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.finance)))) return [403, 'non autorisé'];
@@ -159,7 +150,7 @@ export async function pushEvent(env, deps, tok, b) {
     // règlement chauffeur payé : le chauffeur est prévenu une seule fois (si cet appel n'arrive pas, le service planifié s'en charge)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.setpay)))) return [403, 'non autorisé'];
     const v = await db.get('dset/' + id); if (!v) return [404, 'règlement introuvable'];
-    if (v.status === 'paid' && await db.once(`${id}_dset_paid`, { at: now })) out.push(await sendTo(env, deps, db, v.uid, 'dset_paid', v.no || '', { id, url: '/?app=driver' }));
+    if (v.status === 'paid' && await db.once(`${id}_dset_paid`, { at: now })) out.push(...(await dsetNote(env, deps, db, { ...v, id })));
   } else if (type === 'sup') {
     const c = await db.get('sup/' + id); if (!c) return [404, 'conversation introuvable'];
     const txt = String((c.last && c.last.txt) || '').slice(0, 120), at = (c.last && c.last.at) || 0;
@@ -180,5 +171,7 @@ export async function pushEvent(env, deps, tok, b) {
     const q = await db.get('buyreq/' + id); if (!q) return [404, 'demande introuvable'];
     const k = q.status === 'coded' ? 'pay' : q.status === 'done' ? 'paid' : ''; if (k && await db.once(`${id}_pay_${q.status}`, { at: now })) out.push(await sendTo(env, deps, db, q.uid, k, '', { id, url: '/?app=go' }));
   } else return [400, 'événement inconnu'];
-  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0) }];
+  // commande libre sans offre en cours : le serveur cherche un chauffeur (voir workers/dispatch/auto.js)
+  let auto; if (free && deps.auto) { try { auto = await deps.auto(env, deps, { id, fast: true }); if (auto.lost) auto = await deps.auto(env, deps, { id, fast: true }); } catch (e) { console.log('auto', e.message); } }
+  return [200, { sent: out.reduce((a, x) => a + (x.sent || 0), 0), ...(auto ? { auto: auto.skipped === 'off' ? 'off' : 'on', offers: auto.offers || 0 } : {}) }];
 }

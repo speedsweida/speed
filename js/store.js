@@ -8,6 +8,7 @@
 //   store.nextNo()              -> numéro de commande (4 chiffres, 100 compteurs répartis)
 //   store.seqBatch(key, field, ops, i) -> numéro SÉQUENTIEL (compteur counters/<key> : « r_<restaurant> » ou « taxi »), attribué
 //                                 dans la même transaction que l'écriture de la commande ops[i] (tout ou rien) ; renvoie le numéro
+import { noStore, markStaff } from './rights.js?v=__V__';
 import { FIREBASE, DEMO_ADMIN } from './config.js?v=__V__';
 import { DEL } from './priv.js?v=__V__';
 
@@ -29,15 +30,19 @@ async function firebaseStore() {
   const auth = A.getAuth(app);
   // cache local (IndexedDB) : l'appli s'ouvre tout de suite avec les dernières données, puis se met à jour ;
   // long-polling automatique pour les réseaux lents / proxys
-  let db; try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); }
-  catch (e) { db = F.getFirestore(app); }
+  // Employés (équipe Speed, employés de flotte…, js/rights.js) : mémoire vive seulement, rien n'est gardé sur le téléphone ; la copie laissée par une ancienne version est effacée.
+  const open = m => { try { return F.initializeFirestore(app, { localCache: m ? F.memoryLocalCache() : F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); } catch (e) { return F.getFirestore(app); } };
+  const clean = async d => { try { await F.clearIndexedDbPersistence(d); return true; } catch (e) { console.warn('cache', e && e.code); return false; } };
+  const mem = noStore(); let db = open(mem); if (mem) await clean(db);
   // Garde la session existante (compte admin par e-mail) ; sinon connexion anonyme
   const user = await new Promise((res, rej) => {
     const stop = A.onAuthStateChanged(auth, u => { stop(); if (u) res(u); else A.signInAnonymously(auth).then(c => res(c.user)).catch(rej); });
   });
   // Compte d'administration : document admins/{uid} (role 'owner' ou 'staff', perms, active)
-  let admin = null;
-  if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); } catch (e) {} }
+  let admin = null; if (user.isAnonymous) markStaff(false);
+  if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); if (markStaff(!!admin && admin.role !== 'owner', !mem)) { await F.terminate(db); await clean(db); db = open(true); } } catch (e) {} }
+  // déconnexion : les copies de ce compte ne restent pas sur le téléphone ; une action pas encore envoyée (réseau coupé) est d'abord envoyée, sinon gardée
+  const leave = async () => { const sent = await Promise.race([F.waitForPendingWrites(db).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 4000))]); await A.signOut(auth); markStaff(false); if (sent) try { await F.terminate(db); await clean(db); } catch (e) {} };
   return {
     mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
@@ -55,14 +60,14 @@ async function firebaseStore() {
       this.anon = false; this.email = email; this.uid = auth.currentUser.uid; return this.uid;
     },
     async userLogin(email, pw) { await A.signInWithEmailAndPassword(auth, email, pw); return auth.currentUser.uid; },
-    async userLogout() { await A.signOut(auth); },
+    async userLogout() { await leave(); },
     async signIn(email, pw) {
       const c = await A.signInWithEmailAndPassword(auth, email, pw);
       const d = await F.getDoc(F.doc(db, 'admins', c.user.uid)).catch(() => null);
       if (!d || !d.exists() || d.data().active === false) { await A.signOut(auth); throw new Error('not-admin'); }
       return true;
     },
-    async signOut() { await A.signOut(auth); },
+    async signOut() { await leave(); },
     // Crée le compte (e-mail + mot de passe) d'un membre de l'équipe sans déconnecter le propriétaire
     async createUser(email, pw) {
       const sec = initializeApp(FIREBASE, 'sec' + Date.now());
@@ -99,6 +104,9 @@ async function firebaseStore() {
     async query(c, filters, lim) { const s = await F.getDocs(F.query(F.collection(db, c), ...(filters || []).map(([f, op, v]) => F.where(f, op, v)), F.limit(lim || 50))); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
     // réponse du serveur seulement (jamais une copie locale) : droits d'accès
     watchLive(c, id, cb) { return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, s => { if (!s.metadata.fromCache && !s.metadata.hasPendingWrites) cb(s.exists() ? { id: s.id, ...s.data() } : null); }, e => console.warn(c, e.code)); },
+    // droits d'un employé : cb(fiche, vérifié sur le serveur à l'instant ?)
+    watchRights(c, id, cb) { return F.onSnapshot(F.doc(db, c, id), { includeMetadataChanges: true }, s => cb(s.exists() ? { id: s.id, ...s.data() } : null, !s.metadata.fromCache), e => cb(null, /permission/.test(e.code || ''))); },
+    async fresh(c, id) { const s = await F.getDocFromServer(F.doc(db, c, id)); return s.exists() ? { id: s.id, ...s.data() } : null; },
     watchDoc(c, id, cb, onErr) { return F.onSnapshot(F.doc(db, c, id), s => cb(s.exists() ? { id: s.id, ...s.data() } : null), e => { console.warn(c, e.code); if (onErr) onErr(e); }); },
     // Numéro séquentiel par restaurant (ou pour les taxis) : lu et augmenté de 1 dans une transaction atomique, écrite par le serveur
     // Firebase avec la commande elle-même ; les règles vérifient « ancien + 1 » et le lien compteur ↔ commande : jamais deux fois le même.
@@ -209,6 +217,7 @@ function demoStore() {
     async signOut() { try { sessionStorage.removeItem('osgo-demo-admin'); } catch (e) {} },
     watch(c, f, cb) { const s = { c, f, cb }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     watchLive(c, id, cb) { return this.watchDoc(c, id, cb); },
+    watchRights(c, id, cb) { return this.watchDoc(c, id, d => cb(d, navigator.onLine !== false)); }, async fresh(c, id) { if (navigator.onLine === false) throw new Error('hors connexion'); return this.get(c, id); },
     watchDoc(c, id, cb) { const s = { c, f: [], id, cb: d => cb(d.find(x => x.id === id) || null) }; subs.add(s); setTimeout(emit); return () => subs.delete(s); },
     async put(c, id, d, merge) { M.w++; M.wby[c] = (M.wby[c] || 0) + 1; fresh(); if (c === 'orders' && d && 'hc' in d && !(data.hcodes && data.hcodes[id] && data.hcodes[id].c === d.hc)) throw new Error('permission-denied'); data[c] = data[c] || {}; data[c][id] = merge ? { ...(data[c][id] || {}), ...d } : d; save(); },
     async del(c, id) { M.d++; fresh(); if (data[c]) delete data[c][id]; save(); },
