@@ -3,11 +3,10 @@
 Évolution du moteur V1 (`workers/dispatch/engine.js`, gardé tel quel). **Rien n'est actif après la fusion** : le moteur choisi reste V1 et le mode réel reste verrouillé.
 
 ## Attribution automatique et V2 : deux choses séparées
-- **Attribution automatique** (`workers/dispatch/auto.js`, réglage `auto`) : une commande, un chauffeur, taxi et repas. **Allumée, comme depuis #68, et elle le reste à chaque mise à jour** ; le propriétaire peut l'éteindre (`auto = false`), ce choix est gardé. Ne dépend pas de V2 : elle marche que V2 soit arrêté, en simulation ou verrouillé.
+- **Attribution automatique** (`workers/dispatch/auto.js`, version publiée avec #76, gardée telle quelle ; réglage `auto`) : une commande, un chauffeur, taxi et repas. **Allumée, comme depuis #68, et elle le reste à chaque mise à jour** ; le propriétaire peut l'éteindre (`auto = false`), ce choix est gardé. Ne dépend pas de V2 : elle marche que V2 soit arrêté, en simulation ou verrouillé.
 - **V2** (`run2.js`, `mode`) : regroupement des repas. Simulation seulement. Le mode réel demande la variable `DISPATCH_LIVE`, absente du service, et le réglage du propriétaire.
 - Les deux réglages sont dans `config/dispatch`, écrits par le serveur (`POST /d/set`) pour le compte propriétaire et scellés (`guard.js`). Le sceau est exigé pour le mode réel V2 ; l'attribution automatique n'en dépend pas, pour ne jamais s'arrêter après une mise à jour.
 - Si V2 devient réel un jour, il prend les repas et l'attribution automatique garde les taxis : jamais deux moteurs sur la même commande.
-- File `dq/{commande}`, verrou `dlock/{chauffeur}` : lus et écrits par le serveur seulement.
 
 | Fichier | Rôle |
 |---|---|

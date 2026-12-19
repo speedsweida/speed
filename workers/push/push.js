@@ -15,6 +15,12 @@ export const dec = v => !v ? null : 'stringValue' in v ? v.stringValue : 'intege
 
 // textes courts (arabe simple, anglais, français)
 export const MSG = {
+  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
+  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
+  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
+  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
+  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
+  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   order_new: { ar: ['طلب جديد 🔔', n => `وصل طلب جديد رقم ${n}`], en: ['New order 🔔', n => `New order #${n}`], fr: ['Nouvelle commande 🔔', n => `Nouvelle commande n° ${n}`] },
   offer: { ar: ['عرض توصيل 🛵', n => `طلب رقم ${n} بانتظارك، اقبله بسرعة`], en: ['Delivery offer 🛵', n => `Order #${n} is waiting for you`], fr: ['Proposition de course 🛵', n => `La commande n° ${n} vous attend`] },
   acc: { ar: ['تم قبول طلبك ✅', n => `السائق جايي لطلبك رقم ${n}`], en: ['Order accepted ✅', n => `A driver is coming for order #${n}`], fr: ['Commande acceptée ✅', n => `Un chauffeur arrive pour la commande n° ${n}`] },
@@ -22,12 +28,6 @@ export const MSG = {
   ready: { ar: ['طلبك جاهز 🥡', n => `طلب رقم ${n} جاهز بالمطعم`], en: ['Order ready 🥡', n => `Order #${n} is ready`], fr: ['Commande prête 🥡', n => `La commande n° ${n} est prête`] },
   way: { ar: ['السائق بالطريق 🛵', n => `طلبك رقم ${n} بالطريق لعندك`], en: ['On the way 🛵', n => `Order #${n} is on its way`], fr: ['En route 🛵', n => `La commande n° ${n} est en route`] },
   done: { ar: ['وصل طلبك 🎉', n => `طلب رقم ${n}. صحتين!`], en: ['Delivered 🎉', n => `Order #${n}. Enjoy!`], fr: ['Livrée 🎉', n => `Commande n° ${n}. Bon appétit !`] },
-  // taxi : mêmes étapes, avec les mots d'une course (jamais ceux d'une livraison de repas)
-  offer_t: { ar: ['رحلة جديدة 🚕', n => `الرحلة رقم ${n} بانتظارك، اقبلها بسرعة`], en: ['New ride 🚕', n => `Ride #${n} is waiting for you`], fr: ['Nouvelle course 🚕', n => `La course n° ${n} vous attend`] },
-  acc_t: { ar: ['تم قبول رحلتك ✅', n => `السائق جايي لعندك · الرحلة رقم ${n}`], en: ['Ride accepted ✅', n => `Your driver is coming · ride #${n}`], fr: ['Course acceptée ✅', n => `Votre chauffeur arrive · course n° ${n}`] },
-  way_t: { ar: ['بدأت رحلتك 🚕', n => `الرحلة رقم ${n}. طريق السلامة!`], en: ['Your ride has started 🚕', n => `Ride #${n}`], fr: ['Votre course a commencé 🚕', n => `Course n° ${n}`] },
-  done_t: { ar: ['وصلت بالسلامة 🎉', n => `انتهت الرحلة رقم ${n}. شكراً لاختيارك Speed`], en: ['You have arrived 🎉', n => `Ride #${n} completed. Thank you!`], fr: ['Vous êtes arrivé 🎉', n => `Course n° ${n} terminée. Merci !`] },
-  cancel_t: { ar: ['انلغت الرحلة ❌', n => `الرحلة رقم ${n} انلغت`], en: ['Ride cancelled ❌', n => `Ride #${n} was cancelled`], fr: ['Course annulée ❌', n => `La course n° ${n} a été annulée`] },
   cancel: { ar: ['انلغى الطلب ❌', n => `الطلب رقم ${n} انلغى`], en: ['Order cancelled ❌', n => `Order #${n} was cancelled`], fr: ['Commande annulée ❌', n => `La commande n° ${n} a été annulée`] },
   rejected: { ar: ['المطعم ما قبل الطلب 😔', n => `الطلب رقم ${n}`], en: ['Refused by the restaurant 😔', n => `Order #${n}`], fr: ['Refusée par le restaurant 😔', n => `Commande n° ${n}`] },
   sup_a: { ar: ['رسالة من دعم Speed 💬', t => t], en: ['Message from Speed Support 💬', t => t], fr: ['Message de Speed Support 💬', t => t] },
@@ -59,10 +59,10 @@ export function rest(env, f) {
   const root = base.replace(/^https?:\/\/[^/]+\/v1\//, '');
   const H = async () => ({ Authorization: 'Bearer ' + await gtoken(env, f), 'Content-Type': 'application/json' });
   return {
-    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(), d = Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); return Object.defineProperty(d, '_ut', { value: j.updateTime, enumerable: false }); },
+    async get(p) { const r = await f(`${base}/${p}`, { headers: await H() }); if (r.status === 404) return null; if (!r.ok) throw new Error('lecture ' + r.status); const j = await r.json(); return Object.fromEntries(Object.entries(j.fields || {}).map(([k, v]) => [k, dec(v)])); },
     // « une seule fois » : création conditionnelle du journal (échoue si l'événement a déjà été envoyé)
     async once(key, data) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/pushlog/${key}`, fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, enc(v)])) }, currentDocument: { exists: false } }] }) }); return r.ok; },
-    async inc(p, k) { const r = await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ transform: { document: `${root}/${p}`, fieldTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] } }] }) }); return r.ok; },
+    async inc(p, k) { await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ transform: { document: `${root}/${p}`, fieldTransforms: [{ fieldPath: k, increment: { integerValue: '1' } }] } }] }) }).catch(() => {}); },
     async dropTokens(uid, keys) { if (!keys.length) return; await f(base.replace(/\/documents$/, '/documents:commit'), { method: 'POST', headers: await H(), body: JSON.stringify({ writes: [{ update: { name: `${root}/push/${uid}`, fields: {} }, updateMask: { fieldPaths: keys.map(k => 't.`' + k + '`') } }] }) }).catch(() => {}); },
     async query(coll, field, op, value, limit = 50) { const r = await f(base + ':runQuery', { method: 'POST', headers: await H(), body: JSON.stringify({ structuredQuery: { from: [{ collectionId: coll }], where: { fieldFilter: { field: { fieldPath: field }, op, value: enc(value) } }, limit } }) }); if (!r.ok) return []; return (await r.json()).filter(x => x.document).map(x => ({ id: x.document.name.split('/').pop(), ...Object.fromEntries(Object.entries(x.document.fields || {}).map(([k, v]) => [k, dec(v)])) })); }
   };
@@ -103,9 +103,6 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
   return { sent, dropped: bad.length };
 }
 
-// mots d'une course de taxi quand ils existent
-export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
-
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
 export async function wsAllowed(db, pid, service) {
@@ -114,12 +111,9 @@ export async function wsAllowed(db, pid, service) {
   const fl = p.fleet || '', fp = fl ? await db.get('fleetperm/' + fl).catch(() => null) : null, fd = fl ? await db.get('fdsvc/' + pid).catch(() => null) : null;
   return svcState(p, fp, fd)[service].on;
 }
+// mots d'une course de taxi quand ils existent
+export const wordOf = (k, o) => o && o.service === 'taxi' && MSG[k + '_t'] ? k + '_t' : k;
 const stKind = o => o.status === -1 ? (o.rstatus === 'rejected' ? 'rejected' : 'cancel') : o.status === 3 ? 'done' : o.status === 2 ? 'way' : o.status === 1 ? (o.rstatus === 'ready' ? 'ready' : 'acc') : o.rstatus === 'ready' ? 'ready' : o.rstatus === 'accepted' ? 'prep' : '';
-/** commande comptée une seule fois (marque « pushlog ») dans l'heure syrienne de sa création */
-export async function countDemand(db, id, o, now) {
-  if (!['taxi', 'food'].includes(o.service) || !(await db.once(`${id}_dm`, { at: now }))) return false;
-  return db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n');
-}
 export async function pushEvent(env, deps, tok, b) {
   const f = deps.fetch || fetch, u = await idt(env, f).me(tok); if (!u) return [401, 'connexion requise'];
   const me = u.localId, db = rest(env, f), type = String(b.type || ''), id = String(b.id || ''); if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return [400, 'identifiant invalide'];
@@ -130,8 +124,6 @@ export async function pushEvent(env, deps, tok, b) {
     // (un chauffeur qui vient de refuser l'offre est dans « tried » : il peut signaler le refus, le suivant est cherché tout de suite)
     const parties = [o.cid, o.pid, o.rid, o.status === 0 && o.disp ? o.disp.pid : '', ...(o.status === 0 && Array.isArray(o.tried) ? o.tried : [])].filter(Boolean); if (!parties.includes(me) && !(await staff())) return [403, 'non autorisé'];
     free = o.status === 0 && !o.pid && ['taxi', 'food'].includes(o.service) && !(o.disp && (o.disp.until || 0) > now) && (o.service !== 'food' || !o.rstatus || ['accepted', 'ready'].includes(o.rstatus));
-    // demande réelle par heure (Speed Driver) : chaque commande comptée une seule fois, par le serveur
-    if (o.status === 0 && me === o.cid && now - (+o.createdAt || 0) < 10 * 60e3) await countDemand(db, id, o, now).catch(() => {});
     // 1) nouvelle commande pour le restaurant
     if (o.status === 0 && o.rid && o.rstatus === 'new' && !String(o.rid).startsWith('sample') && await db.once(`${id}_new`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'order_new', o.no || '', { id, url: '/?app=store' }));
     // 2) proposition de course au chauffeur choisi
@@ -139,6 +131,7 @@ export async function pushEvent(env, deps, tok, b) {
     // 3) changement d'état / annulation pour le client (et le restaurant quand la commande est annulée)
     const k = stKind(o);
     if (k && await db.once(`${id}_st_${o.status}_${o.rstatus || ''}`, { at: now })) {
+      if (k === 'done' && isWS(o.service)) await db.inc(`demand/${o.service === 'taxi' ? 't' : 'f'}${new Date((+o.createdAt || now) + 3 * 3600e3).getUTCHours()}`, 'n'); // prévisions de Speed Driver : seulement de vraies commandes terminées, une fois chacune, heure de Syrie
       if (o.cid && o.cid !== me) out.push(await sendTo(env, deps, db, o.cid, wordOf(k, o), o.no || '', { id, url: '/?app=go' }));
       if (k === 'cancel' && o.rid && o.rid !== me && await db.once(`${id}_cx_r`, { at: now })) out.push(await sendTo(env, deps, db, o.rid, 'cancel', o.no || '', { id, url: '/?app=store' }));
       if (k === 'cancel' && o.pid && o.pid !== me && await db.once(`${id}_cx_p`, { at: now })) out.push(await sendTo(env, deps, db, o.pid, wordOf('cancel', o), o.no || '', { id, url: '/?app=driver' }));
