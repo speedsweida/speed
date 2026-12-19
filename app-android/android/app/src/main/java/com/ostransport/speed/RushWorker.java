@@ -30,9 +30,8 @@ public class RushWorker extends Worker {
         checkCall(ctx, sp);
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(URL_RUSH).openConnection();
-            c.setConnectTimeout(15000); c.setReadTimeout(15000);
-            if (c.getResponseCode() != 200) return Result.success();
+            c = open("", URL_RUSH);
+            if (c == null) return Result.success();
             StringBuilder sb = new StringBuilder();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) { String l; while ((l = r.readLine()) != null) sb.append(l); }
             JSONObject f = new JSONObject(sb.toString()).optJSONObject("fields");
@@ -52,15 +51,27 @@ public class RushWorker extends Worker {
         return Result.success();
     }
 
+    /** Service Speed d'abord (gardé 30 s par Cloudflare, accepté même quand Firebase App Check est appliqué), Firebase directement en secours ; null : aucune réponse. */
+    private static HttpURLConnection open(String q, String direct) {
+        for (String u : new String[] { "https://api.speedsweida.com/pub/now" + q, direct }) {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                c.setConnectTimeout(12000); c.setReadTimeout(12000);
+                if (c.getResponseCode() == 200) return c;
+                c.disconnect();
+            } catch (Exception e) { /* essai suivant */ }
+        }
+        return null;
+    }
+
     /** L'admin a proposé une commande à ce chauffeur hors ligne (document calls/{uid}, seulement une date) : notification */
     static void checkCall(Context ctx, SharedPreferences sp) {
         String uid = sp.getString("uid", "");
         if (uid.isEmpty() || !uid.matches("[A-Za-z0-9_-]{6,64}")) return;
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL("https://firestore.googleapis.com/v1/projects/osgo-soueida/databases/(default)/documents/calls/" + uid).openConnection();
-            c.setConnectTimeout(15000); c.setReadTimeout(15000);
-            if (c.getResponseCode() != 200) return;
+            c = open("?u=" + uid, "https://firestore.googleapis.com/v1/projects/osgo-soueida/databases/(default)/documents/calls/" + uid);
+            if (c == null) return;
             StringBuilder sb = new StringBuilder();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) { String l; while ((l = r.readLine()) != null) sb.append(l); }
             JSONObject f = new JSONObject(sb.toString()).optJSONObject("fields");

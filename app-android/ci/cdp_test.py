@@ -68,6 +68,19 @@ sh('adb shell input keyevent KEYCODE_HOME'); time.sleep(2)
 sh('adb shell input keyevent KEYCODE_SLEEP'); time.sleep(3)
 t_lock = int(time.time() * 1000)
 res['screen_while_locked'] = sh("adb shell dumpsys power | grep -o 'mWakefulness=[A-Za-z]*'")
+# offre reçue écran verrouillé : même code que l'appli (Alerts.java), canal important avec la sonnerie Speed ; canaux des notifications push
+import re as _re
+d0 = sh('adb shell dumpsys notification --noredact')
+def chan(i):
+    m = _re.search(r"NotificationChannel\{mId='" + i + r"'[^}]*", d0); return m.group(0) if m else ''
+co, ci = chan('speed_orders'), chan('speed_info')
+res['channel_orders_high'] = 'mImportance=4' in co and 'mSound=' in co and 'mSound=null' not in co
+res['channel_info'] = bool(ci)
+log('canal des commandes (important, avec son) :', res['channel_orders_high'], '| canal infos :', res['channel_info'])
+res['notified_locked'] = ev("SpeedNative.alert({id:7003,title:'Speed',body:'Essai'}).then(()=>true,e=>String(e))")
+time.sleep(3); d1 = sh('adb shell dumpsys notification --noredact')
+res['locked_notification_posted'] = 'id=7003' in d1 or 'speed_rides' in d1
+log('notification d’offre, écran verrouillé :', res['notified_locked'], res['locked_notification_posted'])
 pts = [(36.5660 + i * 0.0012, 32.7090 + i * 0.0009) for i in range(1, 9)]
 for lon, lat in pts:
     sh(f'adb emu geo fix {lon:.5f} {lat:.5f}'); time.sleep(6)

@@ -187,7 +187,7 @@ jobs:
 
   release:
     needs: [build, test]
-    if: needs.build.outputs.signed == 'true'
+    if: needs.build.outputs.signed == 'true' && github.ref == 'refs/heads/main'   # une autre branche : construction et essai seulement, jamais de publication
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

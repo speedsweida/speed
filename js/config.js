@@ -60,6 +60,8 @@ export const DEMO_ADMIN = { email: 'admin@osgo.demo', passSha256: '020e769ef9405
 export const TOPUP_URL = 'https://topup.speedsweida.com';
 // service de sécurité des comptes (confirmation d'e-mail, mot de passe oublié) : noreply@speedsweida.com
 export const SEC_URL = 'https://api.speedsweida.com';
+// Firebase App Check par Cloudflare Turnstile (docs/INFRASTRUCTURE.md) : vide = éteint. Coller ici la « clé du site » (publique), jamais la clé secrète.
+export const APPCHECK = { sitekey: '' };
 // Identifiant Firebase unique (UID) du propriétaire de Speed : le même que dans firestore.rules (ownerUid).
 // Seul ce compte, avec le rôle « owner », a tous les droits dans Speed Admin.
 export const OWNER_UID = 'fR2BDxSjx6hP5JDmZs4l9LXd7Ws1';

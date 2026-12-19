@@ -7,7 +7,7 @@
 # Coût Firebase : une lecture par document sauvegardé (voir le rapport en fin d'exécution).
 import gzip, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from robot_sync import http, val, KEY, FS, EMAIL, PW
+from robot_sync import http, val, KEY, FS, EMAIL, PW, ac_header
 
 BK = os.environ.get('SPEED_BACKUP_KEY', '')
 ALL = os.environ.get('BACKUP_ALL') == '1'   # avant une publication : toute la base, tout l'historique ; la moindre lecture manquante est alors un échec
@@ -63,7 +63,7 @@ def all_docs(c):
         if not page: return L
 def status(p):   # code HTTP d'une lecture : 200, 404 (permis, absent), 403 (refusé par les règles en ligne), 0 (réseau)
     try:
-        with urllib.request.urlopen(urllib.request.Request(f'{FS}/{p}', headers={'Authorization': 'Bearer ' + tok}), timeout=30) as r: return r.status
+        with urllib.request.urlopen(urllib.request.Request(f'{FS}/{p}', headers={'Authorization': 'Bearer ' + tok, **ac_header()}), timeout=30) as r: return r.status
     except urllib.error.HTTPError as e: return e.code
     except Exception: return 0
 def since(c, field, days):
