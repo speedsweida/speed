@@ -166,14 +166,14 @@ function demoStore() {
     for (const id of new Set([...Object.keys(x), ...Object.keys(y)])) { const p = x[id], q = y[id]; if (q === undefined) { L.push({ c, id, gone: true }); continue; } const o = p || {}, set = {}, del = [];
       for (const k of Object.keys(q)) if (JSON.stringify(o[k]) !== JSON.stringify(q[k])) set[k] = q[k]; for (const k of Object.keys(o)) if (!(k in q)) del.push(k);
       if (!p || Object.keys(set).length || del.length) L.push({ c, id, set, del }); } } return L; };
-  const sign = (d, op) => { d.__ops = [...(d.__ops || []).filter(x => x.t > Date.now() - KEEP && x.i !== op.i), { i: op.i, t: op.t, k: op.ch.map(h => [h.c + '/' + h.id, h.gone ? null : [...Object.keys(h.set), ...h.del]]) }]; };
+  const sign = (d, op) => { d.__ops = [...(d.__ops || []).filter(x => x.t > Date.now() - KEEP && x.i !== op.i), { i: op.i, t: op.t, k: op.ch.map(h => [h.c + '/' + h.id, h.gone ? null : [...Object.keys(h.set), ...h.del].join('|')]) }]; };
   const write = () => { try { localStorage.setItem(K, JSON.stringify(data)); } catch (e) {} };
   const save = () => { let was = {}; try { was = JSON.parse(localStorage.getItem(K) || '{}'); } catch (e) {} const ch = diff(was, JSON.parse(JSON.stringify(data)));
     if (ch.length) { const op = { i: Math.random().toString(36).slice(2, 10), t: Date.now(), ch }; mine = [...mine.filter(x => x.t > op.t - KEEP), op]; sign(data, op); } write(); emit(); };
   const replay = () => { if (!data.__ops) { mine = []; return; } // base remise à zéro de l'extérieur : rien à remettre
     const seen = new Set(data.__ops.map(x => x.i)), lost = mine.filter(x => x.t > Date.now() - KEEP && !seen.has(x.i)); if (!lost.length) return;
     for (const op of lost) { for (const h of op.ch) { const key = h.c + '/' + h.id, later = data.__ops.filter(x => x.t > op.t).flatMap(x => x.k.filter(k => k[0] === key)); if (later.some(k => k[1] === null) || (h.gone && later.length)) continue;
-      const C = (data[h.c] = data[h.c] || {}); if (h.gone) { delete C[h.id]; continue; } const skip = new Set(later.flatMap(k => k[1])), d = (C[h.id] = C[h.id] || {}); // un champ modifié depuis par l'autre onglet garde sa valeur
+      const C = (data[h.c] = data[h.c] || {}); if (h.gone) { delete C[h.id]; continue; } const skip = new Set(later.flatMap(k => k[1].split('|'))), d = (C[h.id] = C[h.id] || {}); // un champ modifié depuis par l'autre onglet garde sa valeur
       for (const k of Object.keys(h.set)) if (!skip.has(k)) d[k] = h.set[k]; for (const k of h.del) if (!skip.has(k)) delete d[k]; } sign(data, op); }
     write(); };
   const gv = (d, f) => f.split('.').reduce((x, k) => x == null ? undefined : x[k], d);
