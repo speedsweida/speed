@@ -82,7 +82,7 @@ jobs:
           - "tfst tadm4 tspro tmkt tswitch tdg tapx tqr tcycle ttreso ttopup tsec ttrack tguide tsupport tdispatch tlivechat tprep tsup2 tsup3 tconnect tinv tteam toffer2 tdisp2adm ttptest tpilot tversa tshome tffile tws twsf tgohome tgocover tgotaxi tseq ttxui tvcard tcontracts"
           - "tsaisie tgps taudit"
           - "ttaxiauto tarabic tupdride taffich tentree tpanne tmessage tprix tdrvset"
-          - "tflotte tprive tlistfood tingr tclavier trights"
+          - "tflotte tprive tlistfood tingr tclavier trights tfbdown"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

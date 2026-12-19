@@ -36,3 +36,6 @@ Par mois, hors SMS. Prix relevés le 08/12/2026.
 - **25 à 300** : Blaze avec une alerte de budget, allègement 1.
 - **300 à 1 000** : allègements 2 et 3, Cloudflare payant (5 $ par mois) pour la marge de calcul.
 - **Au-delà de 1 000** : archiver les commandes de plus de 90 jours, service d'attribution séparé (prêt, non publié).
+
+## Comptes anonymes
+Speed Go crée un compte Firebase anonyme à la première ouverture. Firebase limite la création de comptes par adresse IP (environ 100 par heure), et un opérateur mobile peut partager une adresse entre beaucoup de clients. Une grosse campagne pourrait donc bloquer de nouveaux visiteurs pendant un moment. Désormais ils voient « forte affluence, nouvel essai automatique » et plus jamais de données fictives. La branche `perf/lancement-charge` supprime la cause (visiteur sans compte) et économise le GPS : à relire et à tester après #71, pas réunie ici.
