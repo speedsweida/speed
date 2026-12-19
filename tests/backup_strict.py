@@ -12,7 +12,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if c == 'counters': return s.out(500 if M.get('cnt') else 404, {})
         s.out(200, {'documents': []})
 sv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H); threading.Thread(target=sv.serve_forever, daemon=True).start()
-P30 = ['fleetx', 'prosx', 'proswk', 'migr', 'privstate', 'fleetarch']; P31 = ['dset', 'dsetlog', 'dsfl', 'dsref', 'dacct', 'dsgen', 'payacc', 'payacclog']
+P30 = ['fleetx', 'prosx', 'proswk', 'migr', 'privstate', 'fleetarch']; P31 = ['dset', 'dsetlog', 'dsfl', 'dsref', 'dacct', 'dsgen', 'payacc', 'payacclog', 'dsfix', 'dsfixlog', 'dspay', 'dspaylog']
 def run(name, want, env={}, **m):
     global bad; M.clear(); M.update({'deny': [], 'live': [], **m})
     e = {**os.environ, 'SPEED_TEST_BASE': f'http://127.0.0.1:{sv.server_port}/v1/projects/p/databases/(default)/documents', 'SPEED_TEST_TOKEN': 'x', 'SPEED_BACKUP_KEY': 'k' * 24, 'BACKUP_ALL': '1', **env}
