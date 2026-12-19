@@ -21,7 +21,7 @@ export async function sealed(env, cfg) {
   const k = canon(cfg); if (SEEN.k !== k) { SEEN.ok = (await seal(env, cfg)) === cfg.sig; SEEN.k = k; } return SEEN.ok;
 }
 /** attribution automatique taxi + repas : allumée, comme depuis #68 ; arrêtée seulement si le propriétaire l'a éteinte (auto = false). Rien à recocher après une mise à jour. */
-export const isAuto = cfg => !(cfg && cfg.auto === false);
+const isAuto = cfg => !(cfg && cfg.auto === false);
 /** regroupement V2 réel : variable du service, choix du propriétaire et sceau */
 export const isLive = async (env, cfg) => env.DISPATCH_LIVE === '1' && !!cfg && cfg.mode === 'live' && cfg.liveOn === true && await sealed(env, cfg);
 

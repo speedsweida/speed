@@ -651,7 +651,7 @@ service cloud.firestore {
     }
     match /fsinv/{code} {
       allow get: if authed();
-      allow list: if authed() && resource.data.fleet == me();
+      allow list: if (authed() && resource.data.fleet == me()) || canR('drivers');
       allow create: if authed() && request.resource.data.fleet == me() && request.resource.data.used == false && !request.resource.data.keys().hasAny(['usedBy', 'usedAt'])
                     && get(/databases/$(db)/documents/fleets/$(me())).data.get('status', '') == 'approved'
                     && request.resource.data.perms is list && request.resource.data.perms.size() >= 1 && request.resource.data.perms.hasOnly(['drivers', 'map', 'vehicles', 'accounts'])
