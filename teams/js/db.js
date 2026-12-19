@@ -2,7 +2,8 @@
 //  - firebase : base Speed (Firestore), avec réserve locale : les saisies faites sans réseau partent seules au retour de la connexion ;
 //  - local : démonstration sans base, données fictives gardées dans ce téléphone seulement.
 // Requêtes volontairement limitées à celles que Firestore sert SANS index composite (contrôlé par chk) : rien à créer dans la console.
-import { FIREBASE } from '../../js/config.js?v=__V__';
+import * as CFG from '../../js/config.js?v=__V__';
+const { FIREBASE } = CFG;
 export const INC = n => ({ __op: 'inc', n }), NOW = { __op: 'now' }, DEL = { __op: 'del' };
 const cut = p => { const i = p.lastIndexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
 /** q : { eq: {champ: valeur}, has: [champ, valeur], ids: [de, à], range: [champ, de, à], order: [champ, sens], after, lim } */
@@ -25,6 +26,8 @@ async function fire(emu) {
     if (q.range) { K.push(F.where(q.range[0], '>=', q.range[1]), F.where(q.range[0], '<=', q.range[2])); } if (q.ids) K.push(F.where(F.documentId(), '>=', q.ids[0]), F.where(F.documentId(), '<=', q.ids[1]));
     if (q.order) K.push(F.orderBy(q.order[0], q.order[1])); else if (!q.range && !q.has) K.push(F.orderBy(F.documentId())); if (q.after != null) K.push(F.startAfter(q.after)); K.push(F.limit(q.lim || 50)); return F.query(F.collection(db, c), ...K); };
   const wait = auth.authStateReady ? auth.authStateReady() : new Promise(r => { const s = A.onAuthStateChanged(auth, () => { s(); r(); }); }); await wait;
+  // alertes application fermée : après l'envoi réussi (même parti plus tard, au retour du réseau), le site prévient les téléphones des destinataires. Un échec ne gêne jamais l'appli.
+  const ring = async ops => { const n = ops.filter(o => o.op === 'set' && o.p.startsWith('tmNotif/')).map(({ d }) => ({ to: d.to, kind: d.kind, txt: d.txt, go: d.go })); if (!n.length || !CFG.TEAMS_VAPID || !auth.currentUser) return; try { await fetch('/api/push', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + await auth.currentUser.getIdToken() }, body: JSON.stringify({ n }) }); } catch (e) {} };
   let pend = 0; const on = new Set(), tell = e => on.forEach(f => f(pend, e));
   return {
     mode: 'firebase', me: () => auth.currentUser && !auth.currentUser.isAnonymous ? { uid: auth.currentUser.uid, email: auth.currentUser.email } : null,
@@ -41,7 +44,7 @@ async function fire(emu) {
     async commit(ops) {
       const b = F.writeBatch(db); M.w += ops.length;
       for (const o of ops) { const r = F.doc(db, o.p); if (o.op === 'del') b.delete(r); else if (o.op === 'upd') b.update(r, conv(o.d)); else b.set(r, conv(o.d), o.op === 'merge' ? { merge: true } : {}); }
-      pend++; tell(); let late = false; const run = b.commit().then(() => { pend--; tell(); return 'ok'; }, e => { pend--; tell(late ? e : null); throw e; });
+      pend++; tell(); let late = false; const run = b.commit().then(() => { pend--; tell(); ring(ops); return 'ok'; }, e => { pend--; tell(late ? e : null); throw e; });
       const r = await Promise.race([run, new Promise(z => setTimeout(() => z('queued'), navigator.onLine === false ? 250 : 12000))]); if (r === 'queued') { late = true; run.catch(() => {}); } return r;
     }
   };
