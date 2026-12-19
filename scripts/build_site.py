@@ -27,12 +27,43 @@ for app, (name, view, color, desc) in APPS.items():
 # --- 1) Fichiers plus légers : JavaScript et CSS minifiés (esbuild ; sans lui, le site reste tel quel) ---
 #     Les bibliothèques (vendor) le sont déjà. Le code source du dépôt ne change pas.
 import subprocess, hashlib
-def minify():
-    if os.environ.get('SPEED_MINIFY', '1') == '0': return 'désactivé'
+def esbuild():
+    if os.environ.get('SPEED_MINIFY', '1') == '0': return None
     cmd = os.environ.get('ESBUILD') or shutil.which('esbuild')
     if not cmd:
         for c in [os.path.join(R, 'node_modules', '.bin', 'esbuild'), os.path.join(R, 'tests', 'node_modules', '.bin', 'esbuild')]:
             if os.path.exists(c): cmd = c; break
+    return cmd
+# --- 0) Moins de fichiers au démarrage : les ~31 petits modules de app.js sont regroupés en quelques fichiers, et les 8 feuilles de style en
+#     une seule. Chaque fichier demandé est un risque : mesuré le 17/12/2026 sur speedsweida.com, une réponse sur ~1 000 reste bloquée 5 à 45 s.
+#     Les modules partagés entre une appli et ses modules à la demande restent en UN seul exemplaire (découpage d'esbuild). Les fichiers
+#     d'origine restent publiés (appli déjà ouverte pendant une mise à jour). Le code source du dépôt ne change pas.
+def bundle():
+    cmd = esbuild()
+    if not cmd: return 'non (esbuild absent ou désactivé)'
+    import tempfile
+    J, tmp = f'{out}/js', tempfile.mkdtemp(); src, dst = f'{tmp}/js', f'{tmp}/o'; os.makedirs(src); dyn = set()
+    for f in sorted(os.listdir(J)):
+        if not f.endswith('.js'): continue
+        x = open(f'{J}/{f}', encoding='utf-8').read(); dyn |= set(re.findall(r"import\('\./([\w-]+)\.js\?v=__V__'\)", x))
+        open(f'{src}/{f}', 'w', encoding='utf-8').write(re.sub(r"(['\"]\./[\w-]+\.js)\?v=__V__(['\"])", r'\1\2', x))
+    ent = ['app', 'supportapp'] + sorted(dyn - {'app', 'supportapp'})
+    r = subprocess.run([cmd] + [f'{src}/{e}.js' for e in ent] + ['--bundle', '--splitting', '--format=esm', f'--outdir={dst}', '--charset=utf8', '--tree-shaking=false', '--chunk-names=chunk-[hash]', '--log-level=error'], capture_output=True)
+    if r.returncode: print(r.stderr.decode()[:2000]); sys.exit(1)
+    IMP = re.compile(r'((?:from|import)\s*\(?\s*)([\'"])\./([\w-]+)\.js\2'); txt = {f[:-3]: open(f'{dst}/{f}', encoding='utf-8').read() for f in os.listdir(dst)}
+    names, todo = {}, list(ent)   # noms stables : part1, part2… dans l'ordre où l'appli les demande
+    while todo:
+        for m in IMP.finditer(txt[todo.pop(0)]):
+            k = m.group(3)
+            if k.startswith('chunk-') and k not in names: names[k] = f'part{len(names) + 1}'; todo.append(k)
+    for k, x in txt.items():
+        if k.startswith('chunk-') and k not in names: continue
+        open(f'{J}/{names.get(k, k)}.js', 'w', encoding='utf-8').write(IMP.sub(lambda m: f"{m.group(1)}'./{names.get(m.group(3), m.group(3))}.js?v=__V__'", x))
+    shutil.rmtree(tmp, ignore_errors=True); return f'{len(ent)} modules + {len(names)} parties communes'
+print('regroupement :', bundle())
+def minify():
+    if os.environ.get('SPEED_MINIFY', '1') == '0': return 'désactivé'
+    cmd = esbuild()
     if not cmd: return 'esbuild absent : fichiers non minifiés'
     n = 0
     for root, _, files in os.walk(out):
@@ -45,6 +76,26 @@ def minify():
             elif r.returncode != 0: print('minification ignorée', f, r.stderr.decode()[:200])
     return f'{n} fichiers minifiés'
 print('minification :', minify())
+# feuilles de style d'une page réunies dans l'ordre exact d'origine (les adresses relatives des images et polices sont recalculées)
+def one_css(page):
+    p = f'{out}/{page}.html'; t = open(p, encoding='utf-8').read(); L = re.findall(r'<link rel="stylesheet" href="([\w./-]+\.css)(?:\?v=__V__)?">\n?', t)
+    if len(L) < 2 or not esbuild(): return
+    parts = []
+    for f in L:
+        c, d = open(f'{out}/{f}', encoding='utf-8').read(), os.path.dirname(f); assert '@import' not in c and '@charset' not in c and c.count('{') == c.count('}'), f
+        parts.append(re.sub(r'url\((["\']?)(?!data:|https?:|#|/)([^)"\']+)\1\)', lambda m: f'url({os.path.relpath(os.path.normpath(os.path.join(d, m.group(2))), "css").replace(os.sep, "/")})', c))
+    open(f'{out}/css/all-{page}.css', 'w', encoding='utf-8').write('\n'.join(parts))
+    first = True
+    def sub(m):
+        nonlocal first; a, first = first, False; return f'<link rel="stylesheet" href="css/all-{page}.css?v=__V__">\n' if a else ''
+    open(p, 'w', encoding='utf-8').write(re.sub(r'<link rel="stylesheet" href="[\w./-]+\.css(?:\?v=__V__)?">\n?', sub, t))
+for _pg in ('index', 'support'): one_css(_pg)
+for _a in APPS:   # pages /driver/, /store/… : même feuille
+    _p = f'{out}/{_a}/index.html'
+    if _a != 'go' and os.path.isfile(f'{out}/css/all-index.css'):
+        _t = open(_p, encoding='utf-8').read(); _n = [0]
+        def _s(m): _n[0] += 1; return '<link rel="stylesheet" href="css/all-index.css?v=__V__">\n' if _n[0] == 1 else ''
+        open(_p, 'w', encoding='utf-8').write(re.sub(r'<link rel="stylesheet" href="[\w./-]+\.css(?:\?v=__V__)?">\n?', _s, _t))
 # --- 2) Version de chaque fichier = empreinte de son contenu (et de ce qu'il importe) ---
 #     Après une mise à jour, le téléphone ne retélécharge que les fichiers qui ont vraiment changé (au lieu de tout).
 REF = re.compile(r"(['\"(])((?:\.{1,2}/)?[\w./-]+\.(?:js|css))\?v=__V__")
@@ -95,6 +146,13 @@ for root, _, files in os.walk(out):
             own = {'store': lz('storehome', 'invoices'), 'fleet': lz('fleet'), 'driver': lz('fleet'), 'pro': lz('spro'), '': lz('admin', 'admin-i18n', 'invoices')}
             links += ('<script>try{var a=window.SPEED_APP||new URLSearchParams(location.search).get("app")||(/^pro\\./.test(location.hostname)?"pro":"");'
                       'if(!window.SPEED_PAGE&&(a||localStorage.getItem("osgo-adm")))(' + json.dumps(own) + '[a]||[]).forEach(function(h){var l=document.createElement("link");l.rel="modulepreload";l.href="js/"+h;document.head.appendChild(l)})}catch(e){}</script>')
+        t = re.sub(r'<img (?![^>]*loading=)', '<img loading="lazy" ', t)   # logos des autres applis (cachées) : plus téléchargés pour rien
+        # Garde-fou : si l'appli n'a pas démarré et que PLUS RIEN n'arrive depuis 6 s (réponse bloquée, pas réseau lent : un fichier en cours
+        # d'arrivée remet le compteur à zéro), on vérifie que le site répond puis on recharge une seule fois. Les fichiers déjà reçus sont gardés.
+        links = ('<script>(function(){var k="osgo-relance",l=performance.now(),n=0;function ok(){return (window.__boot&&__boot.s||[]).some(function(x){return x[0]==="modules"})||window.__speedDesk0}'
+                 'var i=setInterval(function(){if(ok()){clearInterval(i);return}var c=performance.getEntriesByType("resource").length;if(c!==n){n=c;l=performance.now()}'
+                 'if(performance.now()-l<6000||document.hidden)return;clearInterval(i);try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,"1")}catch(e){return}'
+                 'fetch("v.json?r="+Date.now(),{cache:"no-store"}).then(function(r){if(r.ok&&!ok())location.reload()}).catch(function(){})},500)})()</script>') + links
         open(p, 'w', encoding='utf-8').write(t.replace('</head>', links + '\n</head>', 1))
 # réserve du service worker pour les bibliothèques / polices / icônes / sons / images : renouvelée seulement si l'un d'eux change
 _h = hashlib.sha1()

@@ -3,6 +3,7 @@ import { OWNER_UID } from './config.js?v=__V__';
 import { createStore } from './store.js?v=__V__';
 import { initDesk, DESK_TX } from './supportdesk.js?v=__V__';
 import { SEC_URL } from './config.js?v=__V__';
+window.__speedDesk0 = true; // code chargé (garde-fou du démarrage, voir build_site.py)
 const $ = s => document.querySelector(s);
 const lsg = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, lss = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let lang = lsg('osgo-sdlang') || 'ar';
