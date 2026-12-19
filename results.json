@@ -1,0 +1,65 @@
+{
+  "url": "https://speedsweida.com/?app=driver",
+  "title": "Speed Driver – Soueïda",
+  "native": true,
+  "plugin": true,
+  "download_button_hidden": true,
+  "site_text": "Speed\nDriver\n🌙\nEnglish\nأهلاً بك في Speed 👋\n\nحساب واحد للطلب أو القيادة أو إدارة مطعمك.\n\nإنشاء حساب\nتسجيل الدخول\nالبريد الإلكتروني أو رقم الهاتف\nكلمة المرور (6",
+  "appInfo": {
+    "versionCode": 31,
+    "versionName": "1.0.31",
+    "id": "com.speedsweida.driver"
+  },
+  "appInfo_site": {
+    "versionCode": 31,
+    "versionName": "1.0.31",
+    "id": "com.speedsweida.driver"
+  },
+  "getCurrent": {
+    "lat": 32.709,
+    "lon": 36.566,
+    "acc": 5,
+    "speed": 0,
+    "heading": 0,
+    "at": 1797676441742
+  },
+  "start": {
+    "started": true
+  },
+  "service": true,
+  "notification_posted": true,
+  "screen_while_locked": "mWakefulness=Asleep",
+  "channel_orders_high": true,
+  "channel_info": true,
+  "notified_locked": true,
+  "locked_notification_posted": true,
+  "positions_total": 9,
+  "positions_received_while_locked": 8,
+  "positions_sample": [
+    {
+      "lat": 32.7135,
+      "lon": 36.572,
+      "rx": 1797676485752
+    },
+    {
+      "lat": 32.714398333333335,
+      "lon": 36.57319833333333,
+      "rx": 1797676490752
+    },
+    {
+      "lat": 32.71529833333334,
+      "lon": 36.574398333333335,
+      "rx": 1797676495753
+    },
+    {
+      "lat": 32.7162,
+      "lon": 36.5756,
+      "rx": 1797676505754
+    }
+  ],
+  "last_matches_last_fix": true,
+  "stop": {
+    "running": false
+  },
+  "ok": true
+}

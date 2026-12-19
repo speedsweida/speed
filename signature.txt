@@ -1,0 +1,90 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Speed, O=Speed Sweida, L=Sweida, C=SY
+V2 Signer: certificate SHA-256 digest: 5ccb5ef568cbc64257d23cb28490a03b12118f21becf8bdcf79fd8d109ff034c
+V2 Signer: certificate SHA-1 digest: 34054895154584173c5ffed21b77dbe11859d25d
+V2 Signer: certificate MD5 digest: 607e5301131da5aa1e268dc0e843af7f
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 0bf38f710843af75fde6e4bc2b95406aa519106b54e6d0b0a1e35a307e09105d
+V2 Signer: public key SHA-1 digest: d4dc5bdab7a4acc179efaf2efde5cd11e9fd8d6a
+V2 Signer: public key MD5 digest: d5a25fd8abe6353a5bcec548927198ff
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Speed, O=Speed Sweida, L=Sweida, C=SY
+V2 Signer: certificate SHA-256 digest: 5ccb5ef568cbc64257d23cb28490a03b12118f21becf8bdcf79fd8d109ff034c
+V2 Signer: certificate SHA-1 digest: 34054895154584173c5ffed21b77dbe11859d25d
+V2 Signer: certificate MD5 digest: 607e5301131da5aa1e268dc0e843af7f
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 0bf38f710843af75fde6e4bc2b95406aa519106b54e6d0b0a1e35a307e09105d
+V2 Signer: public key SHA-1 digest: d4dc5bdab7a4acc179efaf2efde5cd11e9fd8d6a
+V2 Signer: public key MD5 digest: d5a25fd8abe6353a5bcec548927198ff
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Speed, O=Speed Sweida, L=Sweida, C=SY
+V2 Signer: certificate SHA-256 digest: 5ccb5ef568cbc64257d23cb28490a03b12118f21becf8bdcf79fd8d109ff034c
+V2 Signer: certificate SHA-1 digest: 34054895154584173c5ffed21b77dbe11859d25d
+V2 Signer: certificate MD5 digest: 607e5301131da5aa1e268dc0e843af7f
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 0bf38f710843af75fde6e4bc2b95406aa519106b54e6d0b0a1e35a307e09105d
+V2 Signer: public key SHA-1 digest: d4dc5bdab7a4acc179efaf2efde5cd11e9fd8d6a
+V2 Signer: public key MD5 digest: d5a25fd8abe6353a5bcec548927198ff
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Speed, O=Speed Sweida, L=Sweida, C=SY
+V2 Signer: certificate SHA-256 digest: 5ccb5ef568cbc64257d23cb28490a03b12118f21becf8bdcf79fd8d109ff034c
+V2 Signer: certificate SHA-1 digest: 34054895154584173c5ffed21b77dbe11859d25d
+V2 Signer: certificate MD5 digest: 607e5301131da5aa1e268dc0e843af7f
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 0bf38f710843af75fde6e4bc2b95406aa519106b54e6d0b0a1e35a307e09105d
+V2 Signer: public key SHA-1 digest: d4dc5bdab7a4acc179efaf2efde5cd11e9fd8d6a
+V2 Signer: public key MD5 digest: d5a25fd8abe6353a5bcec548927198ff
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Speed, O=Speed Sweida, L=Sweida, C=SY
+V2 Signer: certificate SHA-256 digest: 5ccb5ef568cbc64257d23cb28490a03b12118f21becf8bdcf79fd8d109ff034c
+V2 Signer: certificate SHA-1 digest: 34054895154584173c5ffed21b77dbe11859d25d
+V2 Signer: certificate MD5 digest: 607e5301131da5aa1e268dc0e843af7f
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 0bf38f710843af75fde6e4bc2b95406aa519106b54e6d0b0a1e35a307e09105d
+V2 Signer: public key SHA-1 digest: d4dc5bdab7a4acc179efaf2efde5cd11e9fd8d6a
+V2 Signer: public key MD5 digest: d5a25fd8abe6353a5bcec548927198ff
