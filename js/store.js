@@ -29,8 +29,12 @@ async function firebaseStore() {
   const auth = A.getAuth(app);
   // cache local (IndexedDB) : l'appli s'ouvre tout de suite avec les dernières données, puis se met à jour ;
   // long-polling automatique pour les réseaux lents / proxys
-  let db; try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); }
-  catch (e) { db = F.getFirestore(app); }
+  // Comptes qui lisent l'argent ou les données d'AUTRES personnes (équipe Speed, flottes et leurs employés) : mémoire vive seulement, rien n'est gardé sur le téléphone
+  // (marque « osgo-mem »). Les copies laissées par une ancienne version sont effacées une fois.
+  const FLAG = 'osgo-mem', lget = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, lput = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  const open = m => { try { return F.initializeFirestore(app, { localCache: m ? F.memoryLocalCache() : F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }), experimentalAutoDetectLongPolling: true }); } catch (e) { return F.getFirestore(app); } };
+  const clean = async d => { try { await F.clearIndexedDbPersistence(d); return true; } catch (e) { console.warn('cache', e && e.code); return false; } };
+  let mem = !!lget(FLAG), db = open(mem); if (mem && lget(FLAG) !== '2' && await clean(db)) lput(FLAG, '2');
   // Garde la session existante (compte admin par e-mail) ; sinon connexion anonyme
   const user = await new Promise((res, rej) => {
     const stop = A.onAuthStateChanged(auth, u => { stop(); if (u) res(u); else A.signInAnonymously(auth).then(c => res(c.user)).catch(rej); });
@@ -38,6 +42,9 @@ async function firebaseStore() {
   // Compte d'administration : document admins/{uid} (role 'owner' ou 'staff', perms, active)
   let admin = null;
   if (!user.isAnonymous) { try { const d = await F.getDoc(F.doc(db, 'admins', user.uid)); if (d.exists() && d.data().active !== false) admin = d.data(); } catch (e) {} }
+  if (admin && !mem) { lput(FLAG, '1'); try { await F.terminate(db); if (await clean(db)) lput(FLAG, '2'); } catch (e) {} mem = true; db = open(true); }
+  // déconnexion : les copies de ce compte ne restent pas sur le téléphone ; une action pas encore envoyée (réseau coupé) est d'abord envoyée, sinon gardée
+  const leave = async () => { const sent = await Promise.race([F.waitForPendingWrites(db).then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 4000))]); await A.signOut(auth); lput(FLAG, null); if (sent) try { await F.terminate(db); await clean(db); } catch (e) {} };
   return {
     mode: 'firebase', fbApp: app, uid: user.uid, isAdmin: !!admin, admin, email: user.email || '', anon: !!user.isAnonymous,
     // jeton de la personne connectée (pour le service de recharge : il agit avec SES droits, vérifiés par les règles)
@@ -55,14 +62,16 @@ async function firebaseStore() {
       this.anon = false; this.email = email; this.uid = auth.currentUser.uid; return this.uid;
     },
     async userLogin(email, pw) { await A.signInWithEmailAndPassword(auth, email, pw); return auth.currentUser.uid; },
-    async userLogout() { await A.signOut(auth); },
+    async userLogout() { await leave(); },
     async signIn(email, pw) {
       const c = await A.signInWithEmailAndPassword(auth, email, pw);
       const d = await F.getDoc(F.doc(db, 'admins', c.user.uid)).catch(() => null);
       if (!d || !d.exists() || d.data().active === false) { await A.signOut(auth); throw new Error('not-admin'); }
       return true;
     },
-    async signOut() { await A.signOut(auth); },
+    async signOut() { await leave(); },
+    // compte flotte ou employé de flotte (connu après lecture de son profil) : passe en mémoire vive ; autre compte : cache normal à la prochaine ouverture
+    async sensitive(on) { if (on && !mem) { lput(FLAG, '1'); mem = true; try { await F.terminate(db); if (await clean(db)) lput(FLAG, '2'); } catch (e) {} location.reload(); } else if (!on && mem && !admin) lput(FLAG, null); },
     // Crée le compte (e-mail + mot de passe) d'un membre de l'équipe sans déconnecter le propriétaire
     async createUser(email, pw) {
       const sec = initializeApp(FIREBASE, 'sec' + Date.now());

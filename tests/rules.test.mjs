@@ -1328,6 +1328,15 @@ await env.withSecurityRulesDisabled(async c => { const f = c.firestore(); await 
   t2('rules.html reads the newest marker (list or single)', H.includes("allow get: if v (?:==|in) ([^;]+);/.exec(x)") && H.includes('L[L.length - 1]'), 'rules.html');
   t2('monitor reads the newest marker', M.includes('allow get: if v (?:==|in) ([^;]+);') && M.includes('[-1]'), 'monitor.py');
   t2('admin checks the newest marker', readFileSync('../js/admin.js', 'utf8').includes(`st.get('rulesv', '${last}')`), last); }
+{ // commandes closes : comptes figés pour l'équipe (v31)
+  await env.withSecurityRulesDisabled(async c => { const d = c.firestore(); await d.doc('admins/zord').set({ role: 'staff', active: true, perms: { orders: true } }); await d.doc('admins/zof').set({ role: 'staff', active: true, perms: { orders: true, finance: true } });
+    for (const [id, x] of [['cl3', { status: 3 }], ['cl1', { status: -1 }], ['clw', { status: -1, paid: 'wallet' }], ['cl0', { status: 1 }]]) await d.doc('orders/' + id).set({ cid: 'cli', pid: 'drv', total: 9, fee: 2, sub: 7, tip: 0, service: 'food', rid: 'res', rstatus: 'picked', cphone: '09', hist: [], ...x }); });
+  const zo = env.authenticatedContext('zord').firestore(), zf = env.authenticatedContext('zof').firestore();
+  for (const x of [{ total: 1 }, { fee: 0 }, { sub: 1 }, { tip: 5 }, { cdisc: 3 }, { paid: 'wallet' }, { stackPct: 10 }, { pid: 'drv2' }, { doneAt: 1 }, { status: 1 }, { fleet: 'f' }, { total: 1, hist: [{ a: 1 }] }]) await t('v31: closed order, orders staff cannot change ' + Object.keys(x), zo.doc('orders/cl3').update(x), false);
+  await t('v31: closed order, history note allowed', zo.doc('orders/cl3').update({ hist: [{ a: 'note' }] }), true); await t('v31: closed order, old phone number can be removed', zo.doc('orders/cl3').update({ cphone: '' }), true);
+  await t('v31: refund mark without its ledger entry refused', zo.doc('orders/clw').update({ refund: { amt: 9 } }), false); await t('v31: open order still managed by the team', zo.doc('orders/cl0').update({ total: 8, fee: 1 }), true);
+  await t('v31: staff cannot delete a finished order', zo.doc('orders/cl3').delete(), false); await t('v31: … nor a balance-paid one', zo.doc('orders/clw').delete(), false); await t('v31: staff deletes a cancelled unpaid order', zo.doc('orders/cl1').delete(), true);
+  await t('v31: finance alone gives no right on a closed order amount', zf.doc('orders/cl3').update({ total: 1 }), false); }
 console.log(`\n${pass} OK, ${fail} FAIL`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

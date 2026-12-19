@@ -27,8 +27,10 @@ export async function fleetOps(env, deps, tok, b = {}) {
   const me = u.localId, s = (await many(['fstaff/' + me]))['fstaff/' + me], fl = s && typeof s.fleet === 'string' ? s.fleet : '', perms = s && Array.isArray(s.perms) ? s.perms : [];
   if (!fl || !perms.some(p => ['drivers', 'map', 'vehicles', 'accounts'].includes(p))) return [403, 'non autorisé'];
   const M = await many(['fleets/' + fl, 'deleted/' + fl]), F = M['fleets/' + fl]; if (!F || M['deleted/' + fl]) return [403, 'non autorisé'];
-  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() }; if (F.status !== 'approved') return b.veh ? [403, 'flotte suspendue'] : [200, { ...out, full: true, orders: [] }];
-  if (b.veh) return perms.includes('vehicles') ? vehWrite(f, base, root, H, fl, b.veh) : [403, 'non autorisé'];
+  // flotte suspendue : l'employé apprend seulement qu'elle l'est ; ni nom, ni véhicules, ni droits, ni courses
+  if (F.status !== 'approved') return b.veh ? [403, 'flotte suspendue'] : [200, { fleet: { id: fl, name: '', status: String(F.status || ''), vehicles: [] }, perms: [], at: Date.now(), full: true, orders: [] }];
+  const eq = { stringValue: fl }, out = { fleet: opsFleet(fl, F), perms, at: Date.now() };
+  if (b.veh) return perms.includes('vehicles') ? vehWrite(f, base, root, H, fl, b.veh, me) : [403, 'non autorisé'];
   if (b.full) return [200, { ...out, full: true, orders: (await query([['fleet', 'EQUAL', eq]], 1500)).map(opsOrder) }];
   const L = await query([['fleet', 'EQUAL', eq], ['status', 'IN', { arrayValue: { values: [{ integerValue: '1' }, { integerValue: '2' }] } }]], 300), have = new Set(L.map(o => o.id));
   const ids = [...new Set(Array.isArray(b.ids) ? b.ids : [])].filter(i => /^[A-Za-z0-9_-]{1,64}$/.test(String(i)) && !have.has(i)).slice(0, 30);
@@ -36,20 +38,24 @@ export async function fleetOps(env, deps, tok, b = {}) {
   return [200, { ...out, orders: L.map(opsOrder) }];
 }
 
-/** écriture ciblée : liste relue, un seul véhicule changé, types Firebase des autres véhicules conservés ; refusée et reprise si la fiche a changé entre-temps */
-async function vehWrite(f, base, root, H, fl, w) {
+/** écriture ciblée : un seul véhicule changé, types Firebase des autres véhicules conservés. Droits de l'employé, flotte et marque de suppression sont relus
+ *  et verrouillés dans la MÊME transaction que l'écriture : un droit retiré entre-temps fait échouer l'écriture, qui recommence et est alors refusée. */
+async function vehWrite(f, base, root, H, fl, w, me) {
   const v = (w && w.v) || {}, id = String(v.id || ''); if (!['add', 'del', 'set'].includes(w.op) || !/^[A-Za-z0-9_-]{1,40}$/.test(id)) return [400, 'demande invalide'];
   const S = (x, n) => String(x ?? '').trim().slice(0, n), date = x => /^(\d{4}-\d{2}-\d{2})?$/.test(String(x)), n = { id };
   if (w.op === 'add') { Object.assign(n, { plate: S(v.plate, 20), model: S(v.model, 40), type: Math.max(0, Math.min(9, Math.trunc(+v.type) || 0)) }); if (!n.plate) return [400, 'plaque manquante']; }
   if (w.op === 'set') { for (const k of ['ins', 'reg']) if (k in v) { if (!date(v[k])) return [400, 'date invalide']; n[k] = String(v[k]); } if (Object.keys(n).length < 2) return [400, 'demande invalide']; }
   const en = x => typeof x === 'number' ? { integerValue: String(x) } : { stringValue: x };
   for (let i = 0; i < 4; i++) {
-    const r = await f(`${base}/fleets/${fl}?mask.fieldPaths=vehicles&mask.fieldPaths=status`, { headers: H }); if (!r.ok) throw new Error('lecture ' + r.status); const d = await r.json();
-    if (((d.fields || {}).status || {}).stringValue !== 'approved') return [403, 'flotte suspendue'];
+    const post = (p, b) => f(base + p, { method: 'POST', headers: H, body: JSON.stringify(b) }), T = await post(':beginTransaction', { options: { readWrite: {} } }); if (!T.ok) throw new Error('transaction ' + T.status); const transaction = (await T.json()).transaction;
+    const r = await post(':batchGet', { documents: ['fleets/' + fl, 'fstaff/' + me, 'deleted/' + fl].map(p => `${root}/${p}`), transaction }); if (!r.ok) { if (r.status === 409) continue; throw new Error('lecture ' + r.status); }
+    const M = {}; (await r.json()).forEach(x => { if (x.found) M[x.found.name.slice(root.length + 1)] = x.found; }); const d = M['fleets/' + fl], s = M['fstaff/' + me] && Object.fromEntries(Object.entries(M['fstaff/' + me].fields || {}).map(([k, v]) => [k, dec(v)])), end = async x => { await post(':rollback', { transaction }).catch(() => {}); return x; };
+    if (!s || s.fleet !== fl || !(s.perms || []).includes('vehicles') || M['deleted/' + fl] || !d) return end([403, 'non autorisé']);
+    if (((d.fields || {}).status || {}).stringValue !== 'approved') return end([403, 'flotte suspendue']);
     const raw = (((d.fields || {}).vehicles || {}).arrayValue || {}).values || [], L = raw.map((x, k) => ({ id: (((x.mapValue || {}).fields || {}).id || {}).stringValue, k })); let N;
-    try { N = vehApply(L, w.op, w.op === 'del' ? { id } : { ...n, nv: 1 }); } catch (e) { return [409, e.message]; }
+    try { N = vehApply(L, w.op, w.op === 'del' ? { id } : { ...n, nv: 1 }); } catch (e) { return end([409, e.message]); }
     const F = Object.fromEntries(Object.entries(n).map(([k, x]) => [k, en(x)])), values = N.map(x => x.k === undefined ? { mapValue: { fields: F } } : x.nv ? { mapValue: { fields: { ...raw[x.k].mapValue.fields, ...F } } } : raw[x.k]);
-    const c = await f(base + ':commit', { method: 'POST', headers: H, body: JSON.stringify({ writes: [{ update: { name: `${root}/fleets/${fl}`, fields: { vehicles: { arrayValue: { values } } } }, updateMask: { fieldPaths: ['vehicles'] }, currentDocument: { updateTime: d.updateTime } }] }) });
+    const c = await f(base + ':commit', { method: 'POST', headers: H, body: JSON.stringify({ transaction, writes: [{ update: { name: `${root}/fleets/${fl}`, fields: { vehicles: { arrayValue: { values } } } }, updateMask: { fieldPaths: ['vehicles'] }, currentDocument: { updateTime: d.updateTime } }] }) });
     if (c.ok) return [200, { done: true }]; if (![400, 409, 412].includes(c.status)) throw new Error('écriture ' + c.status);
   }
   return [409, 'réessayez'];
