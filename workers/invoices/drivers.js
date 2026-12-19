@@ -11,7 +11,7 @@
 import { restIO, ntfy } from './run.js';
 import { DAY, TZ, weekStart, C, week, lateOf, amounts, dsId, dsNo, moneyCfg, owedC, owedAdmC } from '../../js/drvcalc.js';
 import { rest, sendTo } from '../push/push.js';
-export const LAG = 2 * 36e5, PAGE = 100, DPAGE = 8, FIRSTMAX = 2, SCAN = 30, IDLE = 15 * 60e3, HIST = 5000, WDMAX = 3, LOOK = 12;
+export const LAG = 2 * 36e5, PAGE = 60, DPAGE = 2, FIRSTMAX = 1, SCAN = 30, IDLE = 15 * 60e3, HIST = 5000, WDMAX = 3, LOOK = 12;
 const MEM = { next: 0, err: 0 };
 export const resetMem = () => { MEM.next = 0; MEM.err = 0; };
 const fq = s => '`' + String(s).replace(/[`\\]/g, '') + '`', okPid = p => typeof p === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(p) && !p.startsWith('sample');
