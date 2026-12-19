@@ -39,6 +39,8 @@ export const MSG = {
   inv_validated: { ar: ['فاتورة أسبوعية جديدة 📄', n => `الفاتورة ${n} متاحة في Speed Store`], en: ['New weekly invoice 📄', n => `Invoice ${n} is available in Speed Store`], fr: ['Nouvelle facture hebdomadaire 📄', n => `La facture ${n} est disponible dans Speed Store`] },
   inv_due: { ar: ['فاتورة بانتظار الدفع 📄', n => `الفاتورة ${n}`], en: ['Invoice awaiting payment 📄', n => `Invoice ${n}`], fr: ['Facture en attente de paiement 📄', n => `Facture ${n}`] },
   dset_paid: { ar: ['تم دفع مستحقاتك ✅', n => `دُفع كشفك الأسبوعي ${n}. التفاصيل في المالية.`], en: ['You have been paid ✅', n => `Your weekly statement ${n} is paid. Details in Earnings.`], fr: ['Votre règlement est payé ✅', n => `Votre relevé ${n} est payé. Détails dans Finances.`] },
+  dset_tofl: { ar: ['تم دفع كشفك الأسبوعي ✅', n => `دُفع الكشف ${n} لصاحب أسطولك حسب اتفاقكما.`], en: ['Your weekly statement is paid ✅', n => `Statement ${n} was paid to your fleet owner, as you agreed.`], fr: ['Votre relevé est payé ✅', n => `Le relevé ${n} a été versé à votre flotte, selon votre accord.`] },
+  dset_fleet: { ar: ['وصلت دفعة سائق لأسطولك ✅', n => `${n}. التفاصيل في الحسابات.`], en: ['Driver payment sent to your fleet ✅', n => `${n}. Details in Accounts.`], fr: ['Règlement versé à votre flotte ✅', n => `${n}. Détails dans Comptes.`] },
   inv_paid: { ar: ['تمت تسوية الفاتورة ✅', n => `الفاتورة ${n} مدفوعة`], en: ['Invoice settled ✅', n => `Invoice ${n} is paid`], fr: ['Facture réglée ✅', n => `La facture ${n} est payée`] },
   // contrats électroniques (workers/contracts)
   ctr_docs: { ar: ['تمت الموافقة على وثائقك ✅', () => 'سنرسل لك العقد قريباً لتوقيعه داخل التطبيق.'], en: ['Documents approved ✅', () => 'Your contract will follow shortly, to sign in the app.'], fr: ['Documents acceptés ✅', () => 'Votre contrat arrive bientôt, à signer dans l’application.'] },
@@ -103,6 +105,9 @@ export async function sendTo(env, deps, db, uid, kind, n, data = {}) {
   return { sent, dropped: bad.length };
 }
 
+/** règlement payé : le chauffeur est prévenu ; si l'argent va à sa flotte (accord des deux), le message le dit et la flotte est prévenue aussi */
+export async function dsetNote(env, deps, db, v) { const fl = v.payee && v.payee !== v.uid; return [await sendTo(env, deps, db, v.uid, fl ? 'dset_tofl' : 'dset_paid', v.no || '', { id: v.id, url: '/?app=driver' }), ...(fl ? [await sendTo(env, deps, db, v.payee, 'dset_fleet', `${v.name || ''} · ${v.no || ''}`, { id: v.id, url: '/?app=fleet' })] : [])]; }
+
 // ---------- événements (vérifiés dans la base) ----------
 // Taxi / Repas : pas de notification de proposition à un chauffeur qui ne fait pas ce service (3 niveaux, comme les règles Firebase)
 export async function wsAllowed(db, pid, service) {
@@ -145,7 +150,7 @@ export async function pushEvent(env, deps, tok, b) {
     // règlement chauffeur payé : le chauffeur est prévenu une seule fois (si cet appel n'arrive pas, le service planifié s'en charge)
     const a = await db.get('admins/' + me); if (!(a && a.active !== false && ((a.role === 'owner' && me === OWNER()) || (a.role === 'staff' && a.perms && a.perms.setpay)))) return [403, 'non autorisé'];
     const v = await db.get('dset/' + id); if (!v) return [404, 'règlement introuvable'];
-    if (v.status === 'paid' && await db.once(`${id}_dset_paid`, { at: now })) out.push(await sendTo(env, deps, db, v.uid, 'dset_paid', v.no || '', { id, url: '/?app=driver' }));
+    if (v.status === 'paid' && await db.once(`${id}_dset_paid`, { at: now })) out.push(...(await dsetNote(env, deps, db, { ...v, id })));
   } else if (type === 'sup') {
     const c = await db.get('sup/' + id); if (!c) return [404, 'conversation introuvable'];
     const txt = String((c.last && c.last.txt) || '').slice(0, 120), at = (c.last && c.last.at) || 0;

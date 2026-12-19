@@ -15,7 +15,7 @@
 // Il n'écrit QUE inv, invlog, invprev, invdraft et l'état (invgen/state) : jamais les commandes, soldes ni paiements.
 // Offre gratuite : au plus ~12 requêtes vers Firebase par passage ; quand il n'y a rien à faire, une seule lecture
 // de l'état toutes les 15 minutes (mémoire du service).
-import { computeInvoice, weekStart, invId, rateFn, prevOf, sellerOf, C, DAY, TZ } from '../../js/invcalc.js';
+import { computeInvoice, promoAdj, weekStart, invId, rateFn, prevOf, sellerOf, C, DAY, TZ } from '../../js/invcalc.js';
 import { gtoken, PROJECT } from '../security/core.js';
 import { enc, dec } from '../push/push.js';
 import { PLD } from '../../js/places.js';
@@ -96,7 +96,7 @@ async function step(env, deps, f, now) {
     const by = {};
     rows.filter(o => o.status === 3 && o.rid && !String(o.rid).startsWith('sample') && typeof o.doneAt === 'number').forEach(o => {
       const k = weekStart(o.doneAt) + '_' + o.rid; (by[k] = by[k] || { wk: weekStart(o.doneAt), rid: o.rid, o: {} }).o[o.id] =
-        { sub: +o.sub || 0, paid: o.paid || '', src: o.src || '', no: String(o.no || ''), doneAt: o.doneAt, createdAt: o.createdAt || o.doneAt, status: 3 }; });
+        { sub: +o.sub || 0, paid: o.paid || '', src: o.src || '', no: String(o.no || ''), doneAt: o.doneAt, createdAt: o.createdAt || o.doneAt, status: 3, ...(o.cdby ? { cdby: String(o.cdby), cdisc: +o.cdisc || 0 } : {}) }; });
     const W = Object.entries(by).map(([k, d]) => ({ path: 'invdraft/' + k, data: d, mask: ['wk', 'rid', ...Object.keys(d.o).map(id => 'o.' + fq(id))] }));
     if (rows.length < PAGE) { st.cur = until; st.curId = ''; } else { const z = rows[rows.length - 1]; st.cur = z.doneAt; st.curId = z.id; }
     await save(W);
@@ -157,6 +157,7 @@ async function closeWeek(io, now, wk, list) {
       if (h.paidC > h.dueC) adj.push({ amtC: h.paidC - h.dueC, why: 'Trop-perçu antérieur (commissions en espèces)', kind: 'over', by: 'speed-auto', at: now });
       // les retraits refusés avant ce calcul sont déjà dans le solde : repris dans le solde antérieur (marqués, montant 0)
     } else wdbackC = myWd.reduce((a, w) => a + (+w.amt || 0), 0);
+    adj.push(...promoAdj(rid, wk, x.orders, 'speed-auto', now));
     const pv = (D['private/' + rid] || {}).resto || {};
     const c = computeInvoice({ rid, wk, orders: x.orders, rateAt, resto: r, prevC, prevDueC, wdbackC, adj });
     if (!c.n && !c.prevC && !c.prevDueC && !c.wdbackC && !c.adjC) continue;

@@ -12,12 +12,12 @@
 // ne fait AUCUN paiement : c'est un employé autorisé qui vire l'argent puis confirme.
 import { restIO, ntfy } from './run.js';
 import { DAY, TZ, weekStart, C, week, line, amounts, dsId, dsNo, moneyCfg, owedC, owedAdmC } from '../../js/drvcalc.js';
-import { rest, sendTo } from '../push/push.js';
-export const LAG = 2 * 36e5, PAGE = 100, DPAGE = 8, FIRSTMAX = 2, SCAN = 30, IDLE = 15 * 60e3, HIST = 5000, WDMAX = 3, BACK = 4;
+import { rest, dsetNote } from '../push/push.js';
+export const LAG = 2 * 36e5, PAGE = 60, DPAGE = 2, FIRSTMAX = 1, SCAN = 30, IDLE = 15 * 60e3, HIST = 5000, WDMAX = 3, BACK = 4;
 const MEM = { next: 0, err: 0 };
 export const resetMem = () => { MEM.next = 0; MEM.err = 0; };
 const fq = s => '`' + String(s).replace(/[`\\]/g, '') + '`', okPid = p => typeof p === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(p) && !p.startsWith('sample');
-const KEEP = ['pid', 'service', 'total', 'sub', 'fee', 'tip', 'cdisc', 'paid', 'stack', 'stackPct', 'fleet', 'no', 'createdAt', 'doneAt'];
+const KEEP = ['pid', 'service', 'total', 'sub', 'fee', 'tip', 'cdisc', 'cdby', 'paid', 'stack', 'stackPct', 'fleet', 'no', 'createdAt', 'doneAt'];
 const keep = o => ({ ...Object.fromEntries(KEEP.filter(k => o[k] !== undefined && o[k] !== null).map(k => [k, k === 'no' ? String(o[k]) : o[k]])), status: 3 });
 
 export async function runDrivers(env, deps = {}) {
@@ -90,7 +90,7 @@ async function step(env, deps, f, now) {
 /** Le chauffeur est prévenu une seule fois par règlement payé (marque « pushlog »). */
 export async function notifyPaid(env, deps, L, now) {
   const db = rest(env, deps.fetch || fetch); let n = 0;
-  for (const d of L) if (d.status === 'paid' && await db.once(`${d.id}_dset_paid`, { at: now })) { await sendTo(env, deps, db, d.uid, 'dset_paid', d.no || '', { id: d.id, url: '/?app=driver' }).catch(e => console.log('avis chauffeur', e.message)); n++; }
+  for (const d of L) if (d.status === 'paid' && await db.once(`${d.id}_dset_paid`, { at: now })) { await dsetNote(env, deps, db, d).catch(e => console.log('avis chauffeur', e.message)); n++; }
   return n;
 }
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, (i + 1) * n));
@@ -135,7 +135,7 @@ export async function closeWeek(io, now, wk, list) {
     // le solde lu doit être encore le bon au moment d'écrire (une part reçue pendant le calcul fait tout recommencer)
     if (wal) writes.push({ path: 'wallets/' + uid, data: { bal: +wal.bal || 0 }, mask: ['bal'], pre: { updateTime: wal._ut } });
     if (!w.tot.n && !A.shareC && !wds.length && !late.length) continue;   // rien de nouveau : aucun relevé vide
-    const pay = A.payC > 0 || A.shareC > 0, status = pay ? 'pending' : 'zero', prevC = A.shareC - (w.tot.walC - lateC);
+    const pay = A.payC > 0 || A.shareC > 0 || A.offC > 0, status = pay ? 'pending' : 'zero', prevC = A.shareC - (w.tot.walC - lateC);
     // payer la flotte seulement si tout l'argent vient de ses courses ; sinon (autres courses, ancien solde) le chauffeur reste bénéficiaire et l'écran le signale
     const pf = want(uid), live = pf && (FD['fleets/' + pf] || {}).status === 'approved' && !FD['deleted/' + pf], mix = live && (prevC > 0 || wds.length > 0 || [...w.lines, ...late].some(l => l.fl !== pf && (l.walC || l.promoC))), payee = live && !mix ? pf : uid;
     const fls = Object.keys(w.fl).concat(payee !== uid && !w.fl[payee] ? [payee] : []).filter(okPid).sort((a, b) => (b === payee) - (a === payee)).slice(0, 3);

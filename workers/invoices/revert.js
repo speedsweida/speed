@@ -5,7 +5,7 @@
 // chacune à condition que la fiche lue n'ait pas changé : deux acceptations en même temps, un double appui ou une coupure ne peuvent pas compter deux fois.
 import { idt } from '../security/core.js';
 import { restIO } from './run.js';
-import { revCan, revOk, revWrites, revIdx, revId, refKey } from '../../js/drvcalc.js';
+import { revCan, revOk, revWrites, overWrites, revIdx, revId, refKey } from '../../js/drvcalc.js';
 import { OWNER_UID } from '../../js/config.js';
 const ID = /^[A-Za-z0-9_-]{1,160}$/;
 
@@ -30,6 +30,7 @@ export async function revert(env, deps, tok, b = {}) {
     if (b.op === 'no' ? me === d.payBy && me !== q.by : !revCan(q, d, me)) return [403, 'une autre personne doit décider'];
     try {
       if (b.op === 'no') { await io.commit([{ path: 'dsrev/' + q.id, data: { st: 'no', okBy: me, okByName: who.name, okAt: now, no2: String(b.why || '').trim().slice(0, 200) }, mask: ['st', 'okBy', 'okByName', 'okAt', 'no2'], pre: { updateTime: q._ut } }]); return [200, { id: q.id }]; }
+      if (q.sentC > (d.paidC || 0)) { if (await io.get('cashset/dsx_' + d.id)) return [409, 'déjà corrigé']; const X = overWrites({ set: d, req: q }, who, now); await io.commit(X.W); return [200, { id: q.id, over: X.over }]; } // trop versé
       const rk = d.payMode === 'sham' ? refKey(d.payRef) : '', K = ['wallets/' + d.uid, 'dset/' + revId(d.id, revIdx(d.id) + 1), ...(rk ? ['dsref/' + rk] : []), ...(d.wds || []).map(x => 'wd/' + x), ...(d.fls || []).map(x => `dsfl/${d.id}_${x}`)], M = await io.getAll(K);
       if (M[K[1]]) return [409, 'déjà corrigé'];
       const wds = (d.wds || []).map(x => M['wd/' + x]).filter(Boolean); if (wds.length !== (d.wds || []).length || wds.some(x => x.status !== 'done' || x.set !== d.id)) return [409, 'ancienne demande modifiée : correction impossible automatiquement'];
