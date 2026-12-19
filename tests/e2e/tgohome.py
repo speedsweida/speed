@@ -67,7 +67,7 @@ with sync_playwright() as p:
     C.evaluate("document.querySelector('#v-client .gnav [data-t=\"c-list\"]').click()"); C.wait_for_timeout(300); assert vis('#v-client .gnav .gcart'), 'panier flottant'; C.click('#v-client .gnav [data-gx="cart"]'); C.wait_for_timeout(800)
     assert C.query_selector('#crecap:not([hidden])'), 'récapitulatif avant confirmation'
     rc = C.inner_text('#crecap'); print(rc.replace('\n', ' | '))
-    rows = [num(x.inner_text().split('\n')[-1]) for x in C.query_selector_all('#crecap .sumrow')]
+    rows = [num(x) for x in C.evaluate("[...document.querySelectorAll('#crecap .sumrow > b')].map(b => b.textContent)")]  # lus d'un seul coup : un redessin entre deux lectures collait « −15 % » au montant
     items, promo, fee, tot = rows[0], rows[1], rows[2], rows[-1]
     rate = items / 5  # 2 × 2 $ + 1 × 1 $ en livres affichées
     assert abs(items - promo + fee - tot) <= 2, ('total = articles − réduction + livraison', rows)
