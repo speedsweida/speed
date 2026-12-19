@@ -4,7 +4,7 @@
 name: Speed Teams (essai)
 on:
   push:
-    branches: ["service/speed-teams", "essai/teams", "teams/officiel"]
+    branches: ["service/speed-teams", "service/speed-teams-secours", "essai/teams", "teams/officiel"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
           (cd tests && npm ci --no-audit --no-fund > /dev/null) && ln -s ../tests/node_modules teams/node_modules
           npm i -g esbuild@0.24.0 --no-audit --no-fund > /dev/null; pip install -q playwright==1.63.0; python -m playwright install --with-deps chromium webkit > /dev/null
       - name: Règles métier et textes
-        run: node teams/tests/logic.test.mjs && node teams/tests/lint.mjs
+        run: node teams/tests/logic.test.mjs && node teams/tests/lint.mjs && node teams/tests/push.test.mjs
       - name: Permissions (règles Speed + Speed Teams sur émulateur)
         run: |
           python3 teams/scripts/rules.py firestore.rules /tmp/teams.rules && cp firebase.json /tmp/fb-rules.json
@@ -50,13 +50,13 @@ jobs:
           (cd tests && npx firebase emulators:exec --only firestore,auth --project speed-test "node rules.test.mjs") | tail -5; S=${PIPESTATUS[0]}
           cp /tmp/orig.rules firestore.rules; git diff --exit-code firestore.rules; exit $S
       - name: Parcours en démonstration
-        run: python3 teams/scripts/build.py /tmp/demo demo && python3 teams/tests/iphone.py /tmp/demo && python3 teams/tests/e2e.py demo /tmp/demo
+        run: python3 teams/scripts/build.py /tmp/demo demo && python3 teams/tests/iphone.py /tmp/demo && python3 teams/tests/e2e.py demo /tmp/demo && python3 teams/tests/sw_push.py /tmp/demo
       - name: Parcours réels (SDK Firebase, 4 personnes, émulateurs Auth et Firestore), sauvegarde et restauration
         run: |
           echo '{"firebase":{"apiKey":"essai-local","projectId":"speed-teams-e2e","authDomain":"localhost"},"owner_uid":"ownerE2Eteams0000000000000001"}' > /tmp/e.json
           python3 teams/scripts/build.py /tmp/emu test /tmp/e.json
           sed "s/\(function ownerUid() { return '\)[^']*/\1ownerE2Eteams0000000000000001/" /tmp/teams.rules > teams-merged.rules
-          cd tests && npx firebase emulators:exec --config ../fb-teams.json --only firestore,auth --project speed-teams-e2e "python3 ../teams/tests/e2e.py emu /tmp/emu && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/restore.mjs /tmp/teams-backup.json speed-teams-restore"
+          cd tests && npx firebase emulators:exec --config ../fb-teams.json --only firestore,auth --project speed-teams-e2e "python3 ../teams/tests/e2e.py emu /tmp/emu && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/restore.mjs /tmp/teams-backup.json speed-teams-restore && GCLOUD_PROJECT=speed-teams-e2e FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/backup.mjs /tmp/auto.json && FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node ../teams/scripts/restore.mjs /tmp/auto.json speed-teams-auto"
       - name: Projet Firebase propre à Speed Teams (règles seules), droits, parcours à 4 personnes, contrôle provisoire
         run: |
           python3 teams/scripts/rules.py seul /tmp/seul.rules ownerE2Eteams0000000000000001; cp /tmp/seul.rules teams-merged.rules
@@ -92,6 +92,7 @@ jobs:
       - name: Site d'essai (projet Cloudflare Pages d'essai, gratuit, adresse propre à Speed Teams)
         run: |
           npx --yes wrangler@3 pages project create speed-essai --production-branch=main 2>/dev/null || true
+          [ ! -s /tmp/vapid ] || npx --yes wrangler@3 pages secret put TEAMS_VAPID --project-name=speed-essai --env=preview < /tmp/vapid > /dev/null; rm -f /tmp/vapid
           npx --yes wrangler@3 pages deploy _teams --project-name=speed-essai --branch=teams --commit-dirty=true
       - name: Contrôle en ligne (code exigé, site ouvert avec le code, aucune adresse de production)
         run: |
@@ -153,6 +154,7 @@ jobs:
           ACCORD_PROPRIETAIRE=oui python3 teams/scripts/build.py _teams prod essai.json
           mkdir -p _teams/apk _teams/.well-known; cp out/SpeedTeams.apk _teams/apk/; cp out/assetlinks.json _teams/.well-known/
           npx --yes wrangler@3 pages project create speed-teams --production-branch=main 2>/dev/null || true
+          [ ! -s /tmp/vapid ] || npx --yes wrangler@3 pages secret put TEAMS_VAPID --project-name=speed-teams < /tmp/vapid > /dev/null; rm -f /tmp/vapid
           npx --yes wrangler@3 pages deploy _teams --project-name=speed-teams --branch=main --commit-dirty=true
       - name: Adresse teams.speedsweida.com (cette adresse seulement)
         run: python3 teams/scripts/domaine.py

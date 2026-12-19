@@ -29,6 +29,7 @@ def docx():
 class U:
     def __init__(s, br, name, w=390, h=844):
         s.c = br.new_context(viewport={'width': w, 'height': h}, locale='ar', timezone_id='Asia/Damascus', accept_downloads=True, geolocation={'latitude': 32.709, 'longitude': 36.569}, permissions=['geolocation'], service_workers='block'); s.n = name
+        if not EMU: import datetime; s.c.clock.install(time=datetime.datetime.combine((datetime.datetime.utcnow() + datetime.timedelta(hours=3)).date(), datetime.time(5, 0), datetime.timezone.utc))   # 8 h à Damas : la démonstration compte la journée en cours après 11 h, le contrôle ne dépend plus de l'heure
         if EMU: s.c.add_init_script('window.__EMU=1;window.__OWNER=%s' % json.dumps(OW))
         s.g = s.c.new_page(); s.g.set_default_timeout(15000); s.g.on('pageerror', lambda e: ERR.append(f'{name}: {e}')); s.g.on('console', lambda m: ERR.append(f'{name}: {m.text[:200]}') if 'Content Security' in m.text else (print('   ·', name, m.text[:160]) if m.type in ('warning', 'error') else None)); s.g.goto(B)
     def login(s, em, pw): s.g.fill('#em', em); s.g.fill('#pw', pw); s.g.click('#lg [type=submit]'); s.g.wait_for_selector('#pg .hm', timeout=30000); return s

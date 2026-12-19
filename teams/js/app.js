@@ -1,10 +1,11 @@
 // Speed Teams — démarrage, connexion, menu, notifications
 import { X, act, $, $$, t, esc, ic, btn, toast, can, who, save, notify, sheet, sheetClosed, closeSheet, errTxt, drop, fdt, fday, NOW, loadUsers, g, q, rtl, empty, holders } from './core.js?v=__V__';
+import * as CFG from '../../js/config.js?v=__V__';
 import { openDb } from './db.js?v=__V__';
 import { PERMS, dayOf, hourOf, rid, missing, addDays } from './logic.js?v=__V__';
 const MENU0 = [['home', 'home'], ['ok', 'ok', 'reports,expenses'], ['tasks', 'tasks'], ['team', 'team'], ['work', 'work'], ['stats', 'chart', 'stats'], ['crm', 'crm'], ['docs', 'docs'], ['rep', 'rep'], ['exp', 'exp'], ['cal', 'cal'], ['chat', 'chat'], ['set', 'set']], menu = () => MENU0.filter(m => !m[2] || m[2].split(',').some(can)), boss = () => can('stats') && can('tasks');
 const MOD = { home: 'home', ok: 'home', stats: 'home', work: 'work', tasks: 'tasks', crm: 'crm', docs: 'docs', rep: 'rep', exp: 'exp', cal: 'tasks', chat: 'chat', team: 'team', set: 'team' };
-const CACHE = {}; let cur = '', off = null, seq = 0; const N = { L: [], stop: null, calc: [] };
+const TEAMS_VAPID = CFG.TEAMS_VAPID || ''; const CACHE = {}; let cur = '', off = null, seq = 0; const N = { L: [], stop: null, calc: [] };
 export const route = () => { const [p, ...a] = location.hash.slice(1).split('/'); return [MOD[p] ? p : 'home', a.map(decodeURIComponent)]; };
 export const go = h => { if (location.hash.slice(1) === h) paint(); else location.hash = h; }; X.go = go; act.go = v => { closeSheet(); go(v); };
 
@@ -40,14 +41,23 @@ const net = () => { const e = $('#net'); if (!e) return; const n = X.db.pending(
 addEventListener('online', () => { net(); if (X.me) toast(t('online')); }); addEventListener('offline', net);
 
 // ---------- notifications : 1 écoute sur ses propres alertes non lues, coupée quand l'écran est caché ----------
-const sys = (title, body) => { try { if (window.Notification && Notification.permission === 'granted' && document.hidden) navigator.serviceWorker ? navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'teams/icons/teams-192.png', tag: body })) : new Notification(title, { body }); } catch (e) {} };
+const sys = (title, body) => { try { if (X.pushOn) return; /* déjà affichée par sw.js */ if (window.Notification && Notification.permission === 'granted' && document.hidden) navigator.serviceWorker ? navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'teams/icons/teams-192.png', tag: body })) : new Notification(title, { body }); } catch (e) {} };
+// application fermée : cet appareil s'inscrit une fois (renouvelé chaque semaine) ; titres des alertes gardés dans la langue de la personne
+const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), dev = () => { let d = ''; try { d = localStorage.getItem('tm-dev') || ''; if (!d) localStorage.setItem('tm-dev', d = rid().replace(/[^A-Za-z0-9]/g, '').slice(0, 16)); } catch (e) {} return d; };
+const push = async () => { try {
+  if (!TEAMS_VAPID || X.db.mode !== 'firebase' || !X.me || !window.PushManager || !navigator.serviceWorker || Notification.permission !== 'granted') return; const id = dev(); if (!id) return;
+  const c = await caches.open('tcfg'); await c.put('/__n', new Response(JSON.stringify(Object.fromEntries(['task', 'late', 'report', 'partner', 'signed', 'goal', 'event', 'msg', 'annonce'].map(k => [k, t('n_' + k)])))));
+  const r = await navigator.serviceWorker.ready; let s = await r.pushManager.getSubscription(); const sk = s && s.options && s.options.applicationServerKey, me = un64(TEAMS_VAPID); if (s && sk && new Uint8Array(sk).some((b, i) => b !== me[i])) { await s.unsubscribe(); s = null; } s = s || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: me });
+  const j = s.toJSON(), v = { e: j.endpoint, p: j.keys.p256dh, a: j.keys.auth, at: Date.now() }; X.pushOn = true; const old = ((await X.db.get('tmPush/' + X.me.id)) || {}).d || {}; if (old[id] && old[id].e === v.e && v.at - old[id].at < 6048e5) return;
+  const L = Object.entries({ ...old, [id]: v }).filter(([k, x]) => v.at - x.at < 5184e6 && (k === id || x.e !== v.e)).sort((a, b) => b[1].at - a[1].at).slice(0, 5); await X.db.commit([{ p: 'tmPush/' + X.me.id, op: 'set', d: { d: Object.fromEntries(L) } }]); } catch (e) {} };
+const pushOff = async () => { try { if (!X.pushOn || !X.me) return; const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); const { [dev()]: _, ...d } = ((await X.db.get('tmPush/' + X.me.id)) || {}).d || {}; await X.db.commit([{ p: 'tmPush/' + X.me.id, op: 'set', d: { d } }]); if (s) await s.unsubscribe(); } catch (e) {} X.pushOn = false; };
 const listen = () => { if (N.stop || !X.me) return; let first = true; N.stop = X.db.watch('tmNotif', { eq: { to: X.me.id, read: false }, lim: 30 }, L => { const old = new Set(N.L.map(x => x.id + x.ts)), nw = L.filter(x => !old.has(x.id + x.ts)); N.L = L; dots(); if (!first && nw.length) drop(); /* une alerte = quelque chose a changé ailleurs : les lectures gardées en mémoire sont refaites */ if (!first) for (const x of nw.slice(0, 3)) { const s = t('n_' + x.kind); toast(s + (x.txt ? ' : ' + x.txt : '')); sys(s, x.txt); } first = false; X.bus && X.bus(L); }, () => { N.stop = null; }); };
 const mute = () => { if (N.stop) N.stop(); N.stop = null; };
 document.addEventListener('visibilitychange', () => { if (!X.me) return; clearTimeout(N.tm); if (document.hidden) N.tm = setTimeout(mute, 120000); else { listen(); reminders(); } });
 const dots = () => { const n = N.L.length + N.calc.length, c = N.L.filter(x => x.kind === 'msg').length; $$('.bell .dot').forEach(e => { e.hidden = !n; e.textContent = n > 9 ? '9+' : n; }); $$('[data-m=chat] .dot').forEach(e => { e.hidden = !c; e.textContent = c; }); };
 X.read = async f => { const L = N.L.filter(f); if (L.length) await X.db.commit(L.map(x => ({ p: 'tmNotif/' + x.id, op: 'del' }))).catch(() => {}); };
 act.bell = () => sheet(t('notifs'), `${N.calc.map(x => `<button type="button" class="nt warn" data-a="go" data-v="${esc(x.go)}">${ic('warn')}<span><b>${esc(x.t)}</b></span></button>`).join('')}${[...N.L].sort((a, b) => b.ts - a.ts).map(x => `<button type="button" class="nt" data-a="nOpen" data-v="${x.id}">${ic('bell')}<span><b>${esc(t('n_' + x.kind))}</b><em dir="auto">${esc(x.txt)}</em><small>${esc(who(x.by))} · ${fdt(x.ts)}</small></span></button>`).join('') || (N.calc.length ? '' : empty(t('noNotif')))}${N.L.length ? `<div class="row end">${btn('nAll', t('readAll'))}</div>` : ''}${window.Notification && Notification.permission === 'default' ? `<div class="box">${esc(t('askNotif'))} ${btn('nPerm', t('allow'), { c: 'pri' })}</div>` : ''}`);
-act.nOpen = async v => { const x = N.L.find(n => n.id === v); closeSheet(); if (x) { X.read(n => n.id === v); go(x.go || 'home'); } }; act.nAll = async () => { await X.read(() => true); closeSheet(); }; act.nPerm = async () => { await Notification.requestPermission(); closeSheet(); };
+act.nOpen = async v => { const x = N.L.find(n => n.id === v); closeSheet(); if (x) { X.read(n => n.id === v); go(x.go || 'home'); } }; act.nAll = async () => { await X.read(() => true); closeSheet(); }; act.nPerm = async () => { await Notification.requestPermission(); push(); closeSheet(); };
 /** Rappels calculés sur l'appareil : rapport non envoyé, missions en retard */
 async function reminders() {
   try { const now = Date.now(), td = dayOf(now), from = addDays(td, -7), me = X.me.id, [D, R, T] = await Promise.all([q('tmDay', { eq: { uid: me }, ids: [me + '_' + from, me + '_' + td] }, 600000), q('tmReports', { eq: { uid: me }, ids: [me + '_d' + from, me + '_d' + td] }, 600000), q('tmTasks', { has: ['to', me], lim: 200 }, 600000)]);
@@ -70,7 +80,7 @@ function loginView(err) {
 }
 act.demo = async v => { X.db.as(v); await enter(); }; act.wipe = async () => { await X.db.wipe(); location.reload(); };
 act.forgot = async () => { const m = $('#em').value.trim(); if (!m) return toast(t('eReqF', t('email')), 1); await X.db.reset(m).catch(() => {}); toast(t('resetOk')); };
-X.logout = async () => { if (X.db.pending() && navigator.onLine === false) { toast(t('outWait'), 1); return; } mute(); await X.db.logout(); location.hash = ''; location.reload(); };
+X.logout = async () => { if (X.db.pending() && navigator.onLine === false) { toast(t('outWait'), 1); return; } mute(); await Promise.race([pushOff(), new Promise(r => setTimeout(r, 4000))]); await X.db.logout(); location.hash = ''; location.reload(); };
 /** Session : fiche d'équipe obligatoire. Premier passage du propriétaire : sa fiche et les deux espaces communs sont créés. */
 async function enter() {
   const a = X.db.me(); if (!a) return loginView(); let u = null; try { u = await X.db.get('tmUsers/' + a.uid); } catch (e) { if (!/permission|denied/.test(e.code || '')) throw e; }
@@ -78,6 +88,6 @@ async function enter() {
     for (const id of ['general', 'annonces']) if (!await X.db.get('tmConv/' + id).catch(() => null)) await X.db.commit([{ p: 'tmConv/' + id, op: 'set', d: { type: id, name: id, all: true, mem: [], by: a.uid, at: Date.now() } }]); u = await X.db.get('tmUsers/' + a.uid); }
   if (!u || !u.active) { await X.db.logout(); X.me = null; if (X.db.mode !== 'local') { X.db = await openDb(X.emu); } return loginView(t('noAccess')); }
   X.me = u; if (!X.ls.get('tm-lang') && u.lang) X.lang = u.lang; X.db.onPending((n, e) => { net(); if (e) toast(t('lost') + ' ' + errTxt(e), 1); });
-  const [, c] = await Promise.all([loadUsers(), g('tmConf/main', 600000).catch(() => null)]); X.conf = c || {}; shell(); listen(); await paint(); setTimeout(reminders, 1500);
+  const [, c] = await Promise.all([loadUsers(), g('tmConf/main', 600000).catch(() => null)]); X.conf = c || {}; shell(); listen(); await paint(); setTimeout(reminders, 1500); push();
 }
 (async () => { try { X.db = await openDb(X.emu); await enter(); } catch (e) { console.error(e); $('#app').innerHTML = `<div class="login"><section class="lf">${empty(errTxt(e))}<button type="button" class="b pri" onclick="location.reload()">${esc(t('retry'))}</button></section></div>`; } document.documentElement.classList.add('ready'); if ('serviceWorker' in navigator && !X.emu && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); })();

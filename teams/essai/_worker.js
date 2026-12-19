@@ -20,6 +20,7 @@ export default {
       return new Response('', { status: 204, headers: { 'Set-Cookie': `teamsessai=${t}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`, 'Cache-Control': 'no-store' } });
     }
     if (!await good(c)) return new Response(PAGE, { status: 401, headers: { ...H, 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'" } });
+    if (u.pathname === '/api/push') return teamsPush(req, env); // ajouté par build.py (teams/push/push.js)
     const r = await env.ASSETS.fetch(req), h = new Headers(r.headers); h.set('Content-Security-Policy', CSP); h.set('X-Robots-Tag', 'noindex, nofollow'); h.set('X-Frame-Options', 'SAMEORIGIN'); h.set('Cache-Control', 'no-cache');
     return new Response(r.body, { status: r.status, headers: h });
   }

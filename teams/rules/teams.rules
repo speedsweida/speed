@@ -194,6 +194,12 @@
       allow update: if (tIn() && resource.data.to == me() && changes(['read'])) || (tIn() && resource.data.by == me() && nd().to == resource.data.to && shape());
       allow delete: if tIn() && resource.data.to == me();
     }
+    // appareils qui reçoivent les alertes application fermée : chacun écrit les siens ; un membre actif les lit seulement pour prévenir un collègue (sans la clé du site, une adresse ne sert à rien)
+    match /tmPush/{uid} {
+      allow get: if tIn();
+      allow list: if false;
+      allow write: if tIn() && uid == me() && (request.resource == null || (request.resource.data.keys().hasOnly(['d']) && request.resource.data.d is map && request.resource.data.d.size() <= 5));
+    }
     match /tmEv/{id} {
       allow read: if tIn() && (me() in resource.data.mem || tp('stats'));
       allow create: if tMem() && request.resource.data.by == me() && tNew() && me() in request.resource.data.mem && request.resource.data.mem.size() <= 50 && tStr(request.resource.data.title, 200) && request.resource.data.at is int;
