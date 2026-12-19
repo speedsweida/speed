@@ -91,3 +91,10 @@ Dans l'essai seulement, le propriétaire d'essai allume Speed Admin › Règleme
 | R3 | Approuver avec un employé, confirmer avec un autre et un n° fictif | Le solde baisse une seule fois, le chauffeur est prévenu |
 | R4 | Confirmer le même relevé sur deux téléphones en même temps, puis réutiliser le même n° de virement | Un seul paiement passe ; le n° déjà utilisé est refusé |
 | R5 | Éteindre l'interrupteur | Plus aucun nouveau relevé ; l'écran du solde redevient comme avant |
+| R6 | Sur chaque téléphone (Android Google, Huawei, iPhone) : Speed Admin › Règlements chauffeurs › « Notification d'essai », puis écran verrouillé | La notification apparaît avec son en quelques secondes. Impossible dans la démonstration (pas de serveur) |
+| R7 | « PDF d'essai », puis un vrai relevé dans Speed Driver et le relevé financier dans Speed Admin ; l'ouvrir et le partager par WhatsApp | Le fichier s'ouvre, l'arabe est lisible, les pages sont complètes. Possible aussi dans la démonstration |
+| R8 | Commande en espèces avec un code payé par Speed, puis une avec un code payé par le restaurant | Le relevé du chauffeur rembourse la réduction ; la 2e apparaît sur la facture du restaurant, pas la 1re |
+| R9 | La flotte demande à recevoir l'argent ; le chauffeur accepte dans Speed Driver | Dès la semaine suivante, un seul relevé, versé à la flotte ; le chauffeur le voit |
+| R10 | Confirmer un paiement par erreur, demander la correction, essayer de l'approuver avec le même compte, puis avec un autre | Refusé, puis accepté une seule fois ; l'original reste ; le reste dû apparaît dans un relevé « -C » |
+| R11 | Couper Internet au moment de « Confirmer : paiement effectué » et de « Approuver la correction » | Message clair ; après le retour du réseau, une seule opération enregistrée |
+| R12 | Terminer une course en espèces hors ligne, rallumer le téléphone après le lundi | La commission est dans le relevé suivant, une seule fois |

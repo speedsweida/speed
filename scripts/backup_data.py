@@ -35,7 +35,7 @@ CORE = ['private', 'pros', 'restos', 'fleets', 'staff', 'fstaff', 'fleetperm', '
 # créées par les règles v30 : refusées tant qu'elles ne sont pas publiées (elles n'existent pas encore)
 V30 = ['fleetx', 'prosx', 'proswk', 'migr', 'privstate', 'fleetarch']
 # créées par les règles v31 : règlements des chauffeurs (relevés, historique, comptes de paiement, n° de virement, cumul de dette, état du service)
-V31 = ['dset', 'dsetlog', 'dsfl', 'dsref', 'dacct', 'dsgen', 'payacc', 'payacclog']
+V31 = ['dset', 'dsetlog', 'dsfl', 'dsref', 'dacct', 'dsgen', 'payacc', 'payacclog', 'dsfix', 'dsfixlog', 'dspay', 'dspaylog']
 # le reste de la base (BACKUP_ALL) : aide, messages, pièces, avis, réglages d'affichage, journaux techniques
 REST = ['contacts', 'dphone', 'tickets', 'dsim', 'dstat', 'sup', 'agents', 'assist', 'secacct', 'seclog', 'banners', 'announce', 'sos', 'perf', 'hcodes', 'dcodes', 'chats',
         'offers', 'alerts', 'chreq', 'rush', 'demand', 'errlog', 'bugs', 'vcard', 'vcallstats', 'connectusage']

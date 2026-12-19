@@ -13,6 +13,6 @@ export function mem(seed) {
     async commit(W) { cnt.q++; if (io.hook) { const h = io.hook; io.hook = null; await h(); }
       const seen = new Set(); for (const w of W) { if (seen.has(w.path)) throw new Error('double écriture ' + w.path); seen.add(w.path); const e = M.get(w.path); if (w.pre && ((w.pre.exists === false && e) || (w.pre.updateTime && (!e || e.v !== w.pre.updateTime)))) throw Object.assign(new Error('refus'), { status: 409 }); }
       if (io.cut) { io.cut = false; throw new Error('coupure'); }
-      for (const w of W) { cnt.w++; const e = M.get(w.path), d = w.mask ? { ...(e ? e.d : {}) } : {}; if (!w.mask) Object.assign(d, w.data); else w.mask.forEach(k => { if (k.startsWith('o.`')) { d.o = { ...(d.o || {}), [k.slice(3, -1)]: w.data.o[k.slice(3, -1)] }; } else d[k] = w.data[k]; }); M.set(w.path, { d: structuredClone(d), v: 'v' + v++ }); } } };
+      for (const w of W) { cnt.w++; const e = M.get(w.path), d = w.mask ? { ...(e ? e.d : {}) } : {}; if (!w.mask) Object.assign(d, w.data); else w.mask.forEach(k => { const M2 = /^(\w+)\.`(.*)`$/.exec(k); if (M2) { d[M2[1]] = { ...(d[M2[1]] || {}), [M2[2]]: w.data[M2[1]][M2[2]] }; } else d[k] = w.data[k]; }); M.set(w.path, { d: structuredClone(d), v: 'v' + v++ }); } } };
   io.d = p => (M.get(p) || {}).d; io.up = (p, x) => M.set(p, { d: { ...(io.d(p) || {}), ...x }, v: 'v' + v++ }); io.all = c => [...M].filter(([p]) => p.startsWith(c + '/')).map(([p, e]) => ({ id: p.split('/')[1], ...e.d })); return io;
 }
